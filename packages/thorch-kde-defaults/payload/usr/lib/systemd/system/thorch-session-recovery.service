@@ -1,9 +1,10 @@
 [Unit]
 Description=Recover from failed Thorch session switches
 After=display-manager.service systemd-user-sessions.service
+ConditionPathExists=/var/lib/thorch/session/pending
 
 [Service]
-Type=oneshot
+Type=exec
 ExecStart=/usr/bin/thorch-session-recovery
 
 [Install]

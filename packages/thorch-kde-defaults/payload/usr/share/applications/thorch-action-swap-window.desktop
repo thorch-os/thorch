@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Swap Active Window Between Screens
+Exec=/usr/bin/thorch-windowctl swap-active
+NoDisplay=true
+OnlyShowIn=KDE;

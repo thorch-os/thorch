@@ -145,7 +145,7 @@ resolve_fex_rootfs() {
   return 1
 }
 
-install_rocknix_guest_freedreno() {
+install_guest_freedreno() {
   local rootfs_name rootfs_path source_lib
 
   IFS=$'\t' read -r rootfs_path rootfs_name < <(resolve_fex_rootfs) || return 0
@@ -431,5 +431,5 @@ replace_symlink ../vgui2_s.so "${steam_root}/steamrtarm64/bin/vgui2_s.dll" || tr
 replace_symlink ../filesystem_stdio.so "${steam_root}/steamrtarm64/bin/FileSystem_Steam.dll" || true
 install_steam_icon
 install_steamos_compat_stubs
-install_rocknix_guest_freedreno
+install_guest_freedreno
 echo "Steam ARM64 setup complete."

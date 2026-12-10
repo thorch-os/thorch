@@ -25,10 +25,8 @@ VERSION_FUNCTION_RE = re.compile(
 STATIC_VERSION_RE = re.compile(r"^[A-Za-z0-9._+~-]+$")
 PROFILE_NAMES = {"build", "image", "release"}
 BUILD_INPUT_VARIABLES = {
-    "THORCH_FIRMWARE_DIR",
+    "THORCH_KERNEL_OUT_DIR",
     "THORCH_ROCKNIX_DIR",
-    "THORCH_ROCKNIX_KERNEL_DIR",
-    "THORCH_ROCKNIX_RUNTIME_DIR",
 }
 
 

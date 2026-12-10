@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$#" -eq 0 ]]; then
+  echo "usage: thorch-run-bottom COMMAND [ARGS...]" >&2
+  exit 2
+fi
+
+bottom_output="${THORCH_BOTTOM_OUTPUT:-DSI-1}"
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR="${runtime_dir}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${runtime_dir}/bus}"
+
+if ! command -v qdbus6 >/dev/null 2>&1 || [[ ! -S "${runtime_dir}/bus" ]]; then
+  exec "$@"
+fi
+
+"$@" &
+child_pid=$!
+
+move_pid_window() {
+  local script_id="thorch-run-bottom-${child_pid}"
+  local script_path="${runtime_dir}/${script_id}.js"
+  local python_bin output_json
+
+  python_bin="$(command -v python3 || command -v python || true)"
+  [[ -n "${python_bin}" ]] || return 0
+  output_json="$("${python_bin}" -c 'import json, sys; print(json.dumps(sys.argv[1]))' "${bottom_output}")"
+  install -d -m 0700 "${runtime_dir}"
+  cat >"${script_path}" <<EOF
+"use strict";
+const targetOutputName = ${output_json};
+const targetPid = ${child_pid};
+function bottomOutput() {
+    for (const out of (workspace.screens || [])) {
+        if (out && out.name && out.name.toString() === targetOutputName) {
+            return out;
+        }
+    }
+    return null;
+}
+function routeWindow(w) {
+    if (!w || (!w.normalWindow && !w.dialog)) {
+        return;
+    }
+    if (w.pid !== targetPid) {
+        return;
+    }
+    const out = bottomOutput();
+    if (out && w.output !== out) {
+        const fs = !!w.fullScreen;
+        try {
+            w.fullScreen = false;
+            workspace.sendClientToScreen(w, out);
+            w.fullScreen = fs;
+        } catch (e) {}
+    }
+}
+workspace.windowAdded.connect(routeWindow);
+for (const w of workspace.windowList()) {
+    routeWindow(w);
+}
+EOF
+  timeout 3s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "${script_path}" "${script_id}" >/dev/null 2>&1 || true
+  timeout 3s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null 2>&1 || true
+}
+
+move_pid_window
+wait "${child_pid}"
+rc=$?
+timeout 3s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "thorch-run-bottom-${child_pid}" >/dev/null 2>&1 || true
+rm -f -- "${runtime_dir}/thorch-run-bottom-${child_pid}.js"
+exit "${rc}"

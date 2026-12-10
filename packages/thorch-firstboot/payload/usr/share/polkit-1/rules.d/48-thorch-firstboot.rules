@@ -1,8 +1,13 @@
 polkit.addRule(function(action, subject) {
-  if (action.id == "org.freedesktop.policykit.exec" &&
-      action.lookup("program") == "/usr/bin/thorch-firstbootctl" &&
-      subject.active &&
-      subject.isInGroup("wheel")) {
-    return polkit.Result.YES;
-  }
+    if (action.id === "org.thorch.firstboot.apply" &&
+        subject.active &&
+        subject.local &&
+        subject.isInGroup("wheel")) {
+        try {
+            polkit.spawn(["/bin/test", "!", "-e", "/var/lib/thorch/firstboot.done"]);
+            return polkit.Result.YES;
+        } catch (err) {
+            return polkit.Result.NOT_HANDLED;
+        }
+    }
 });

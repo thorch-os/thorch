@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Toggle Bottom Screen Power
+Exec=/usr/bin/thorch-screenctl bottom toggle
+NoDisplay=true
+OnlyShowIn=KDE;

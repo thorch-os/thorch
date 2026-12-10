@@ -246,8 +246,15 @@ write_multicolor_leds() {
   done
 }
 
+last_applied_rgb=""
+
 apply_rgb() {
   local red="$1" green="$2" blue="$3"
+  local cache_key="${brightness}:${red}:${green}:${blue}"
+
+  if [[ "${cache_key}" == "${last_applied_rgb}" ]]; then
+    return 0
+  fi
 
   require_byte "red" "${red}"
   require_byte "green" "${green}"
@@ -261,6 +268,8 @@ apply_rgb() {
     write_color_channel g "${green}"
     write_color_channel b "${blue}"
   fi
+
+  last_applied_rgb="${cache_key}"
 }
 
 detect_power_supply() {

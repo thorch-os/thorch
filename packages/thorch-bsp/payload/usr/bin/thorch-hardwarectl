@@ -5,7 +5,6 @@ config="${THORCH_HARDWARE_CONFIG:-/etc/thorch/hardware.conf}"
 systemctl_cmd="${THORCH_HARDWARE_SYSTEMCTL:-systemctl}"
 rgb_cmd="${THORCH_HARDWARE_RGB:-/usr/bin/thorch-rgb}"
 hw_defaults_cmd="${THORCH_HARDWARE_DEFAULTS:-/usr/bin/thorch-hw-defaults}"
-kdialog_cmd="${THORCH_HARDWARE_KDIALOG:-kdialog}"
 legacy_dir="${THORCH_HARDWARE_LEGACY_DIR:-/etc/thorch}"
 
 cpu_boost="1"
@@ -459,112 +458,6 @@ set_rgb_color() {
   set_rgb_state static "${rgb_brightness}" "${red}" "${green}" "${blue}"
 }
 
-select_cpu_boost_menu() {
-  local value
-  load_config
-  value="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "CPU boost" \
-    on "Enabled" "$([[ "${cpu_boost}" == "1" ]] && echo on || echo off)" \
-    off "Disabled" "$([[ "${cpu_boost}" == "0" ]] && echo on || echo off)")" || return 0
-  "${0}" set cpu-boost "${value}"
-}
-
-select_scheduler_menu() {
-  local scheduler value
-  scheduler="$(current_scheduler)"
-  value="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "Game scheduler" \
-    lavd "LAVD smooth frame pacing" "$([[ "${scheduler}" == "lavd" ]] && echo on || echo off)" \
-    regular "Regular Linux scheduler" "$([[ "${scheduler}" == "regular" ]] && echo on || echo off)")" || return 0
-  "${0}" set scheduler "${value}"
-}
-
-select_cpu_governor_menu() {
-  local value
-  load_config
-  value="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "CPU governor" \
-    performance "Maximum clocks" "$([[ "${cpu_governor}" == "performance" ]] && echo on || echo off)" \
-    schedutil "Scheduler-driven" "$([[ "${cpu_governor}" == "schedutil" ]] && echo on || echo off)" \
-    ondemand "Load-driven" "$([[ "${cpu_governor}" == "ondemand" ]] && echo on || echo off)" \
-    powersave "Lower clocks" "$([[ "${cpu_governor}" == "powersave" ]] && echo on || echo off)" \
-    auto "Leave unchanged" "$([[ "${cpu_governor}" == "auto" ]] && echo on || echo off)")" || return 0
-  "${0}" set cpu-governor "${value}"
-}
-
-select_gpu_governor_menu() {
-  local value
-  load_config
-  value="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "GPU governor" \
-    performance "Maximum clocks" "$([[ "${gpu_governor}" == "performance" ]] && echo on || echo off)" \
-    simple_ondemand "Load-driven" "$([[ "${gpu_governor}" == "simple_ondemand" ]] && echo on || echo off)" \
-    powersave "Lower clocks" "$([[ "${gpu_governor}" == "powersave" ]] && echo on || echo off)" \
-    userspace "Manual devfreq" "$([[ "${gpu_governor}" == "userspace" ]] && echo on || echo off)" \
-    auto "Leave unchanged" "$([[ "${gpu_governor}" == "auto" ]] && echo on || echo off)")" || return 0
-  "${0}" set gpu-governor "${value}"
-}
-
-select_fan_profile_menu() {
-  local value
-  load_config
-  value="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "Fan profile" \
-    quiet "Quieter ramp" "$([[ "${fan_profile}" == "quiet" ]] && echo on || echo off)" \
-    moderate "Balanced default" "$([[ "${fan_profile}" == "moderate" || "${fan_profile}" == "auto" ]] && echo on || echo off)" \
-    aggressive "Earlier cooling" "$([[ "${fan_profile}" == "aggressive" ]] && echo on || echo off)" \
-    custom "Manual thresholds" "$([[ "${fan_profile}" == "custom" ]] && echo on || echo off)")" || return 0
-  "${0}" set fan-profile "${value}"
-}
-
-select_rgb_mode_menu() {
-  local value
-  load_config
-  value="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "RGB mode" \
-    battery "Battery status" "$([[ "${rgb_mode}" == "battery" ]] && echo on || echo off)" \
-    static "Static color" "$([[ "${rgb_mode}" == "static" ]] && echo on || echo off)" \
-    off "Off" "$([[ "${rgb_mode}" == "off" ]] && echo on || echo off)")" || return 0
-  "${0}" set rgb-mode "${value}"
-}
-
-select_rgb_color_menu() {
-  local color red green blue
-  load_config
-  color="$("${kdialog_cmd}" --title "Thorch Hardware" --getcolor --default "#$(printf '%02X%02X%02X' "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}")")" || return 0
-  [[ "${color}" =~ ^#([0-9A-Fa-f]{6})$ ]] || return 0
-  red=$((16#${BASH_REMATCH[1]:0:2}))
-  green=$((16#${BASH_REMATCH[1]:2:2}))
-  blue=$((16#${BASH_REMATCH[1]:4:2}))
-  "${0}" set rgb-color "${red}" "${green}" "${blue}"
-}
-
-menu() {
-  command -v "${kdialog_cmd}" >/dev/null 2>&1 || die "kdialog is not installed"
-  while true; do
-    load_config
-    local choice
-    choice="$("${kdialog_cmd}" --title "Thorch Hardware" --menu "Choose a hardware setting" \
-      scheduler "Game scheduler: $(current_scheduler)" \
-      cpu "CPU boost: $([[ "${cpu_boost}" == "1" ]] && printf 'enabled' || printf 'disabled')" \
-      cpugov "CPU governor: ${cpu_governor}" \
-      gpugov "GPU governor: ${gpu_governor}" \
-      fan "Fan profile: ${fan_profile}" \
-      sensor "Fan sensor mode: ${fan_sensor_mode}" \
-      rgb "RGB mode: ${rgb_mode}" \
-      color "RGB static color: ${rgb_static_r},${rgb_static_g},${rgb_static_b}")" || break
-    case "${choice}" in
-      scheduler) select_scheduler_menu ;;
-      cpu) select_cpu_boost_menu ;;
-      cpugov) select_cpu_governor_menu ;;
-      gpugov) select_gpu_governor_menu ;;
-      fan) select_fan_profile_menu ;;
-      sensor)
-        choice="$("${kdialog_cmd}" --title "Thorch Hardware" --radiolist "Fan sensor mode" \
-          max "Use hottest sensor" "$([[ "${fan_sensor_mode}" == "max" ]] && echo on || echo off)" \
-          average "Use average sensor temperature" "$([[ "${fan_sensor_mode}" == "average" ]] && echo on || echo off)")" || continue
-        "${0}" set fan-sensor-mode "${choice}"
-        ;;
-      rgb) select_rgb_mode_menu ;;
-      color) select_rgb_color_menu ;;
-    esac
-  done
-}
-
 cmd="${1:-status}"
 case "${cmd}" in
   status)
@@ -634,9 +527,6 @@ case "${cmd}" in
         usage
         ;;
     esac
-    ;;
-  menu)
-    menu
     ;;
   *)
     usage

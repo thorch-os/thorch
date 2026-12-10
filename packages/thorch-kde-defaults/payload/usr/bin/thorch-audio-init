@@ -3,6 +3,7 @@ set -eu
 
 card_name="alsa_card.platform-sound"
 speaker_sink="alsa_output.platform-sound.HiFi__Speaker__sink"
+eq_sink="thorch_speaker_eq"
 mic_source="alsa_input.platform-sound.HiFi__Mic__source"
 preferred_profile="HiFi (Headphones, Mic, Speaker)"
 fallback_profile="HiFi (Headphones, Speaker)"
@@ -88,16 +89,37 @@ case "${profile}" in
 		;;
 esac
 
+state_home="${XDG_STATE_HOME:-${HOME}/.local/state}"
+init_marker="${THORCH_AUDIO_INIT_MARKER:-${state_home}/thorch/audio-init-v1.complete}"
+
 if ! wait_for_name sinks "${speaker_sink}"; then
 	warn "speaker sink ${speaker_sink} did not appear"
 	exit 0
 fi
 
-pactl set-default-sink "${speaker_sink}" >/dev/null 2>&1 || true
-pactl set-sink-mute "${speaker_sink}" 0 >/dev/null 2>&1 || true
-pactl set-sink-volume "${speaker_sink}" 35% >/dev/null 2>&1 || true
+target_sink="${speaker_sink}"
+if has_short_name sinks "${eq_sink}"; then
+	target_sink="${eq_sink}"
+fi
+
+pactl set-default-sink "${target_sink}" >/dev/null 2>&1 || true
+if [ ! -f "${init_marker}" ]; then
+	pactl set-sink-mute "${speaker_sink}" 0 >/dev/null 2>&1 || true
+	pactl set-sink-volume "${speaker_sink}" 35% >/dev/null 2>&1 || true
+	if [ "${target_sink}" = "${eq_sink}" ]; then
+		pactl set-sink-mute "${eq_sink}" 0 >/dev/null 2>&1 || true
+		pactl set-sink-volume "${eq_sink}" 100% >/dev/null 2>&1 || true
+	fi
+fi
 
 if wait_for_name sources "${mic_source}"; then
 	pactl set-default-source "${mic_source}" >/dev/null 2>&1 || true
-	pactl set-source-volume "${mic_source}" 100% >/dev/null 2>&1 || true
+	if [ ! -f "${init_marker}" ]; then
+		pactl set-source-volume "${mic_source}" 100% >/dev/null 2>&1 || true
+	fi
+fi
+
+if [ ! -f "${init_marker}" ]; then
+	mkdir -p "${init_marker%/*}"
+	: >"${init_marker}" 2>/dev/null || true
 fi

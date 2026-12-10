@@ -174,6 +174,8 @@ build_runtime_path
 export STEAM_BASE_FOLDER="${steam_root}"
 export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
+export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF="${STEAMLINK_V4L2_RESET_AFTER_LAST_BUF:-1}"
+export GAMESCOPE_INTERNAL_DEVICE_ID="${GAMESCOPE_INTERNAL_DEVICE_ID:-thor}"
 cd "${steam_root}/steamrtarm64"
 
 case "${preflight,,}" in
@@ -203,6 +205,17 @@ case "${mode}" in
     ;;
 esac
 
+if [[ "${THORCH_STEAM_PIN_CORES:-1}" != "0" ]] && command -v taskset >/dev/null 2>&1; then
+  cpu_count="$(nproc 2>/dev/null || echo 0)"
+  if [[ "${cpu_count}" =~ ^[0-9]+$ ]] && (( cpu_count >= 8 )); then
+    steam_affinity_prefix=(taskset -c "${THORCH_STEAM_CPU_AFFINITY:-3-7}")
+  else
+    steam_affinity_prefix=()
+  fi
+else
+  steam_affinity_prefix=()
+fi
+
 if command -v gamescope >/dev/null 2>&1 && [[ "${use_gamescope}" == 1 ]]; then
   gamescope_args=(
     -W "${gamescope_width}"
@@ -228,11 +241,11 @@ if command -v gamescope >/dev/null 2>&1 && [[ "${use_gamescope}" == 1 ]]; then
     if gamescope_supports_option "--use-rotation-shader"; then
       gamescope_args+=(--use-rotation-shader)
     fi
-    run_with_fex_binfmt_suspended env -u WAYLAND_DISPLAY gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"
+    run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" env -u WAYLAND_DISPLAY gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"
     exit $?
   fi
-  run_with_fex_binfmt_suspended gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"
+  run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"
   exit $?
 fi
 
-run_with_fex_binfmt_suspended ./steam "${steam_args[@]}" "$@"
+run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" ./steam "${steam_args[@]}" "$@"

@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/share/thorch/openabl/*
+
+[Action]
+Description = Refreshing Thorch OpenABL install kit on /boot (no bootloader flash)...
+When = PostTransaction
+Exec = /usr/bin/thorch-refresh-abl-kit

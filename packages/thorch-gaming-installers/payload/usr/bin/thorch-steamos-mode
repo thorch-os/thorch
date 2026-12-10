@@ -280,13 +280,21 @@ supervisor_running() {
   [[ "${args}" == *"thorch-steamos-mode run"* ]]
 }
 
+set_second_screen_for_mode() {
+  local desired="$1"
+  [[ "${backend}" == "drm" || "${THORCH_STEAMOS_DISABLE_SECOND_SCREEN:-0}" == "1" ]] || return 0
+  command -v thorch-second-screen >/dev/null 2>&1 || return 0
+  thorch-second-screen "${desired}" >/dev/null 2>&1 || true
+}
+
 run_mode() {
   local attempt elapsed rc started_at
 
   ensure_session_env
   install -d -m 0755 "${log_dir}"
   echo "$$" > "${pid_file}"
-  trap 'rm -f "${pid_file}"' EXIT
+  trap 'set_second_screen_for_mode on; rm -f "${pid_file}"' EXIT
+  set_second_screen_for_mode off
 
   for attempt in 1 2 3; do
     echo "Starting SteamOS mode attempt ${attempt} on ${steam_output}..."
@@ -407,6 +415,7 @@ stop_mode() {
   pkill -KILL -u "${uid}" -f '/usr/bin/FEX .*/\.local/share/Steam/steamapps/common/' >/dev/null 2>&1 || true
   rm -f "${pid_file}"
   unload_kwin_mode_script
+  set_second_screen_for_mode on
   echo "Stopped SteamOS mode."
 }
 

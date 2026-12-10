@@ -1,0 +1,18 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -709,15 +709,13 @@
+     CODE "
+       execute_process(COMMAND ${CMAKE_COMMAND} --build . --target install
+         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/Guest)"
+-    DEPENDS guest-libs
+     COMPONENT Runtime)
+ 
+   install(
+     CODE "message(\"-- Installing: guest-libs-32\")"
+     CODE "
+       execute_process(COMMAND ${CMAKE_COMMAND} --build . --target install
+         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/Guest_32)"
+-    DEPENDS guest-libs-32
+     COMPONENT Runtime)
+ 
+   add_custom_target(uninstall_guest-libs

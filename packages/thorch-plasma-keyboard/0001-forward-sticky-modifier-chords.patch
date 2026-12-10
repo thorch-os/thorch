@@ -1,0 +1,446 @@
+diff --git a/autotests/CMakeLists.txt b/autotests/CMakeLists.txt
+index e660766..51d25eb 100644
+--- a/autotests/CMakeLists.txt
++++ b/autotests/CMakeLists.txt
+@@ -4,6 +4,11 @@
+ find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test WaylandCompositor)
+ include(ECMAddTests)
+ 
++ecm_add_test(keycodehelpertest.cpp LINK_LIBRARIES
++    PkgConfig::XKBCommon
++    Qt::Test
++)
++
+ file(GENERATE
+     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/mockinputmethodcompositor_config.h
+     CONTENT "#pragma once\n#define PLASMA_KEYBOARD_BINARY_PATH \"$<TARGET_FILE:plasma-keyboard>\"\n"
+diff --git a/autotests/keycodehelpertest.cpp b/autotests/keycodehelpertest.cpp
+new file mode 100644
+index 0000000..6cae198
+--- /dev/null
++++ b/autotests/keycodehelpertest.cpp
+@@ -0,0 +1,76 @@
++/*
++    SPDX-FileCopyrightText: 2026 Thorch contributors
++
++    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++*/
++
++#include "../src/keycodehelper_p.h"
++
++#include <QtTest/QTest>
++
++#include <linux/input-event-codes.h>
++
++class KeycodeHelperTest : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void mapsUnicodeEncodedLatinKeysym()
++    {
++        xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
++        QVERIFY(context);
++
++        const xkb_rule_names names = {
++            .rules = "evdev",
++            .model = "pc105",
++            .layout = "us",
++        };
++        xkb_keymap *keymap = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
++        QVERIFY(keymap);
++        xkb_state *state = xkb_state_new(keymap);
++        QVERIFY(state);
++
++        // This is how QXkbCommon::toKeysym() encodes a text-empty Qt::Key_C.
++        const auto upperCode = ThorchKeycodeHelper::keyCodeForKeysym(keymap, state, 0x01000043);
++        const auto lowerCode = ThorchKeycodeHelper::keyCodeForKeysym(keymap, state, 0x01000063);
++        QVERIFY(upperCode.has_value());
++        QVERIFY(lowerCode.has_value());
++        QCOMPARE(*upperCode, uint32_t(KEY_C));
++        QCOMPARE(*lowerCode, uint32_t(KEY_C));
++
++        xkb_state_unref(state);
++        xkb_keymap_unref(keymap);
++        xkb_context_unref(context);
++    }
++
++    void mapsModifierKeysyms()
++    {
++        xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
++        QVERIFY(context);
++
++        const xkb_rule_names names = {
++            .rules = "evdev",
++            .model = "pc105",
++            .layout = "us",
++        };
++        xkb_keymap *keymap = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
++        QVERIFY(keymap);
++        xkb_state *state = xkb_state_new(keymap);
++        QVERIFY(state);
++
++        const auto controlCode = ThorchKeycodeHelper::keyCodeForKeysym(keymap, state, XKB_KEY_Control_L);
++        const auto shiftCode = ThorchKeycodeHelper::keyCodeForKeysym(keymap, state, XKB_KEY_Shift_L);
++        QVERIFY(controlCode.has_value());
++        QVERIFY(shiftCode.has_value());
++        QCOMPARE(*controlCode, uint32_t(KEY_LEFTCTRL));
++        QCOMPARE(*shiftCode, uint32_t(KEY_LEFTSHIFT));
++
++        xkb_state_unref(state);
++        xkb_keymap_unref(keymap);
++        xkb_context_unref(context);
++    }
++};
++
++QTEST_GUILESS_MAIN(KeycodeHelperTest)
++
++#include "keycodehelpertest.moc"
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 8114b89..6ed2d95 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -19,6 +19,7 @@ target_sources(plasma-keyboard PRIVATE
+     inputpanelrole.h
+     inputlisteneritem.cpp
+     inputlisteneritem.h
++    keycodehelper_p.h
+     inputmethod.cpp
+     inputmethod_p.h
+     inputpanelwindow.cpp
+diff --git a/src/inputlisteneritem.cpp b/src/inputlisteneritem.cpp
+index ca6bb6a..9786a56 100644
+--- a/src/inputlisteneritem.cpp
++++ b/src/inputlisteneritem.cpp
+@@ -336,6 +336,10 @@ void InputListenerItem::keyPressEvent(QKeyEvent *event)
+         return;
+     }
+ 
++    if (forwardModifiedKeyEvent(event, InputPlugin::Pressed)) {
++        return;
++    }
++
+     const QList<xkb_keysym_t> keys = QXkbCommon::toKeysym(event);
+     for (auto key : keys) {
+         // Simulate key press only if it's not textual
+@@ -351,6 +355,10 @@ void InputListenerItem::keyReleaseEvent(QKeyEvent *event)
+         return;
+     }
+ 
++    if (forwardModifiedKeyEvent(event, InputPlugin::Released)) {
++        return;
++    }
++
+     const QList<xkb_keysym_t> keys = QXkbCommon::toKeysym(event);
+     for (auto key : keys) {
+         if (event->text().isEmpty() || key == XKB_KEY_Return) { // (return is technically "\n")
+@@ -363,6 +371,43 @@ void InputListenerItem::keyReleaseEvent(QKeyEvent *event)
+     }
+ }
+ 
++bool InputListenerItem::forwardModifiedKeyEvent(QKeyEvent *event, InputPlugin::KeyState state)
++{
++    constexpr Qt::KeyboardModifiers chordModifiers =
++        Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier | Qt::GroupSwitchModifier;
++    if (!(event->modifiers() & chordModifiers)) {
++        return false;
++    }
++
++    const QList<xkb_keysym_t> keySymbols = QXkbCommon::toKeysym(event);
++    QList<quint32> keyCodes;
++    keyCodes.reserve(keySymbols.size());
++
++    for (const xkb_keysym_t symbol : keySymbols) {
++        const auto code = m_input.keyCodeForKeysym(symbol);
++        if (!code) {
++            return false;
++        }
++        keyCodes.append(*code);
++    }
++
++    if (state == InputPlugin::Pressed) {
++        if (!m_input.setModifiers(event->modifiers() & chordModifiers)) {
++            return false;
++        }
++        for (const quint32 code : keyCodes) {
++            m_input.key(InputPlugin::Pressed, code);
++        }
++    } else {
++        for (auto code = keyCodes.crbegin(); code != keyCodes.crend(); ++code) {
++            m_input.key(InputPlugin::Released, *code);
++        }
++        m_input.setModifiers(Qt::NoModifier);
++    }
++
++    return true;
++}
++
+ void InputListenerItem::inputMethodEvent(QInputMethodEvent *event)
+ {
+     // Don't forward events from Qt VKBD to KWin if the keyboard window isn't open
+diff --git a/src/inputlisteneritem.h b/src/inputlisteneritem.h
+index 1478c67..69c4fd7 100644
+--- a/src/inputlisteneritem.h
++++ b/src/inputlisteneritem.h
+@@ -55,6 +55,8 @@ Q_SIGNALS:
+     void keyNavigationReleased(int key);
+ 
+ private:
++    bool forwardModifiedKeyEvent(QKeyEvent *event, InputPlugin::KeyState state);
++
+     InputPlugin m_input;
+     OverlayController *m_overlayController = nullptr;
+     bool m_keyboardNavigationActive = false;
+diff --git a/src/inputmethod.cpp b/src/inputmethod.cpp
+index c632b5f..9e744a0 100644
+--- a/src/inputmethod.cpp
++++ b/src/inputmethod.cpp
+@@ -5,6 +5,7 @@
+ */
+ 
+ #include "inputmethod_p.h"
++#include "keycodehelper_p.h"
+ #include "logging.h"
+ 
+ #include <QDateTime>
+@@ -128,6 +129,64 @@ Keyboard::~Keyboard()
+     //        release();
+ }
+ 
++std::optional<uint32_t> Keyboard::keyCodeForKeysym(xkb_keysym_t keysym) const
++{
++    return ThorchKeycodeHelper::keyCodeForKeysym(mXkbKeymap.get(), mXkbState.get(), keysym);
++}
++
++std::optional<Keyboard::ModifierState> Keyboard::modifierStateWith(Qt::KeyboardModifiers modifiers) const
++{
++    if (!mXkbKeymap || !mXkbState) {
++        return std::nullopt;
++    }
++
++    QXkbCommon::ScopedXKBState state(xkb_state_new(mXkbKeymap.get()));
++    if (!state) {
++        return std::nullopt;
++    }
++
++    const auto locked = xkb_state_serialize_mods(mXkbState.get(), XKB_STATE_MODS_LOCKED);
++    const auto group = xkb_state_serialize_layout(mXkbState.get(), XKB_STATE_LAYOUT_EFFECTIVE);
++    // KWin echoes modifier requests back through the keyboard grab. Do not
++    // seed depressed or latched state from that grab, otherwise a synthetic
++    // Ctrl/Shift chord becomes the baseline and cannot be released cleanly.
++    // The QKeyEvent contains the complete active chord; only lock and layout
++    // state need to survive between requests.
++    xkb_state_update_mask(state.get(), 0, 0, locked, 0, 0, group);
++
++    const auto pressModifier = [this, &state](xkb_keysym_t keysym) {
++        const auto code = keyCodeForKeysym(keysym);
++        if (!code) {
++            return false;
++        }
++        xkb_state_update_key(state.get(), *code + 8, XKB_KEY_DOWN);
++        return true;
++    };
++
++    if ((modifiers & Qt::ControlModifier) && !pressModifier(XKB_KEY_Control_L)) {
++        return std::nullopt;
++    }
++    if ((modifiers & Qt::AltModifier) && !pressModifier(XKB_KEY_Alt_L)) {
++        return std::nullopt;
++    }
++    if ((modifiers & Qt::MetaModifier) && !pressModifier(XKB_KEY_Super_L)) {
++        return std::nullopt;
++    }
++    if ((modifiers & Qt::GroupSwitchModifier) && !pressModifier(XKB_KEY_ISO_Level3_Shift)) {
++        return std::nullopt;
++    }
++    if ((modifiers & Qt::ShiftModifier) && !pressModifier(XKB_KEY_Shift_L)) {
++        return std::nullopt;
++    }
++
++    return ModifierState{
++        .depressed = xkb_state_serialize_mods(state.get(), XKB_STATE_MODS_DEPRESSED),
++        .latched = xkb_state_serialize_mods(state.get(), XKB_STATE_MODS_LATCHED),
++        .locked = xkb_state_serialize_mods(state.get(), XKB_STATE_MODS_LOCKED),
++        .group = xkb_state_serialize_layout(state.get(), XKB_STATE_LAYOUT_EFFECTIVE),
++    };
++}
++
+ void Keyboard::keyboard_keymap(uint32_t format, int32_t fd, uint32_t size)
+ {
+     mKeymapFormat = format;
+diff --git a/src/inputmethod_p.h b/src/inputmethod_p.h
+index 895165a..54453d3 100644
+--- a/src/inputmethod_p.h
++++ b/src/inputmethod_p.h
+@@ -12,6 +12,7 @@
+ #include <QtWaylandClient/QWaylandClientExtensionTemplate>
+ 
+ #include <memory>
++#include <optional>
+ #include <qwayland-input-method-unstable-v1.h>
+ #include <qwayland-wayland.h>
+ 
+@@ -91,9 +92,19 @@ class Keyboard : public QObject, public QtWayland::wl_keyboard
+ {
+     Q_OBJECT
+ public:
++    struct ModifierState {
++        uint32_t depressed;
++        uint32_t latched;
++        uint32_t locked;
++        uint32_t group;
++    };
++
+     Keyboard(::wl_keyboard *keyboard, InputMethodContext *parent);
+     ~Keyboard();
+ 
++    std::optional<uint32_t> keyCodeForKeysym(xkb_keysym_t keysym) const;
++    std::optional<ModifierState> modifierStateWith(Qt::KeyboardModifiers modifiers) const;
++
+ Q_SIGNALS:
+     void keyPressed(QKeyEvent *keyEvent);
+     void keyReleased(QKeyEvent *keyEvent);
+diff --git a/src/inputplugin.cpp b/src/inputplugin.cpp
+index 9b14cbf..69b7a8c 100644
+--- a/src/inputplugin.cpp
++++ b/src/inputplugin.cpp
+@@ -114,6 +114,29 @@ void InputPlugin::key(KeyState state, quint32 scancode)
+     m_context->key(m_context->m_lastKeyboardSerial, m_context->m_lastKeyboardTime, scancode, static_cast<uint32_t>(state));
+ }
+ 
++std::optional<quint32> InputPlugin::keyCodeForKeysym(quint32 keysym) const
++{
++    if (!m_keyboard) {
++        return std::nullopt;
++    }
++    return m_keyboard->keyCodeForKeysym(keysym);
++}
++
++bool InputPlugin::setModifiers(Qt::KeyboardModifiers modifiers) const
++{
++    if (!m_context || !m_keyboard) {
++        return false;
++    }
++
++    const auto state = m_keyboard->modifierStateWith(modifiers);
++    if (!state) {
++        return false;
++    }
++
++    m_context->modifiers(m_context->m_latestSerial, state->depressed, state->latched, state->locked, state->group);
++    return true;
++}
++
+ InputPlugin::ContentHint InputPlugin::contentHint() const
+ {
+     if (!m_context) {
+diff --git a/src/inputplugin.h b/src/inputplugin.h
+index 9a51153..7f28368 100644
+--- a/src/inputplugin.h
++++ b/src/inputplugin.h
+@@ -10,6 +10,7 @@
+ #include <QKeyEvent>
+ #include <QObject>
+ #include <memory>
++#include <optional>
+ 
+ class InputMethod;
+ class Keyboard;
+@@ -78,6 +79,8 @@ public:
+     };
+     void keysym(uint timestamp, uint sym, KeyState state, uint modifiers);
+     void key(KeyState state, quint32 scancode);
++    std::optional<quint32> keyCodeForKeysym(quint32 keysym) const;
++    bool setModifiers(Qt::KeyboardModifiers modifiers) const;
+ 
+     ContentHint contentHint() const;
+     ContentPurpose contentPurpose() const;
+diff --git a/src/keycodehelper_p.h b/src/keycodehelper_p.h
+new file mode 100644
+index 0000000..d8132bd
+--- /dev/null
++++ b/src/keycodehelper_p.h
+@@ -0,0 +1,83 @@
++/*
++    SPDX-FileCopyrightText: 2026 Thorch contributors
++
++    SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
++*/
++
++#pragma once
++
++#include <array>
++#include <optional>
++
++#include <xkbcommon/xkbcommon.h>
++
++namespace ThorchKeycodeHelper
++{
++
++inline xkb_keysym_t canonicalKeysym(xkb_keysym_t keysym)
++{
++    // QXkbCommon::toKeysym() represents text-empty printable QKeyEvents as
++    // Unicode keysyms. XKB keymaps use the legacy value for Latin-1 symbols,
++    // so canonicalize before looking the symbol up in the keymap.
++    constexpr xkb_keysym_t unicodePrefix = 0x01000000;
++    constexpr xkb_keysym_t unicodeMask = 0xff000000;
++    if ((keysym & unicodeMask) == unicodePrefix) {
++        return xkb_utf32_to_keysym(keysym & ~unicodeMask);
++    }
++    return keysym;
++}
++
++inline std::optional<uint32_t> keyCodeForKeysym(xkb_keymap *keymap, xkb_state *state, xkb_keysym_t keysym)
++{
++    if (!keymap || !state) {
++        return std::nullopt;
++    }
++
++    const xkb_keysym_t canonical = canonicalKeysym(keysym);
++    const std::array candidates = {
++        canonical,
++        xkb_keysym_to_lower(canonical),
++        xkb_keysym_to_upper(canonical),
++    };
++
++    const auto findInLayout = [keymap, &candidates](xkb_layout_index_t layout) -> std::optional<uint32_t> {
++        const xkb_keycode_t minKeycode = xkb_keymap_min_keycode(keymap);
++        const xkb_keycode_t maxKeycode = xkb_keymap_max_keycode(keymap);
++
++        for (xkb_keycode_t keycode = minKeycode; keycode <= maxKeycode; ++keycode) {
++            const xkb_level_index_t levelCount = xkb_keymap_num_levels_for_key(keymap, keycode, layout);
++            for (xkb_level_index_t level = 0; level < levelCount; ++level) {
++                const xkb_keysym_t *symbols = nullptr;
++                const int symbolCount = xkb_keymap_key_get_syms_by_level(keymap, keycode, layout, level, &symbols);
++                for (int index = 0; index < symbolCount; ++index) {
++                    for (const xkb_keysym_t candidate : candidates) {
++                        if (symbols[index] == candidate && keycode >= 8) {
++                            return keycode - 8;
++                        }
++                    }
++                }
++            }
++        }
++
++        return std::nullopt;
++    };
++
++    const xkb_layout_index_t effectiveLayout = xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE);
++    if (const auto code = findInLayout(effectiveLayout)) {
++        return code;
++    }
++
++    const xkb_layout_index_t layoutCount = xkb_keymap_num_layouts(keymap);
++    for (xkb_layout_index_t layout = 0; layout < layoutCount; ++layout) {
++        if (layout == effectiveLayout) {
++            continue;
++        }
++        if (const auto code = findInLayout(layout)) {
++            return code;
++        }
++    }
++
++    return std::nullopt;
++}
++
++}

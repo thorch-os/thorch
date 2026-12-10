@@ -6,7 +6,7 @@ if ! command -v FEX >/dev/null 2>&1; then
 FEX is required but is not installed.
 
 Install the Thorch package first:
-  pacman -S --needed --noconfirm thorch-fex-bin
+  pacman -S --needed --noconfirm thorch-fex
 EOF
   exit 1
 fi
@@ -145,7 +145,7 @@ unpack_fex_rootfs_for_freedreno() {
     exit 1
   }
 
-  # Keep a writable tree so the matching ROCKNIX x86_64 Freedreno guest library
+  # Keep a writable tree so the matching x86_64 Freedreno guest library
   # can replace the generic FEX image copy. Fetch the compressed image first,
   # then unpack it atomically at idle I/O priority so the SD card remains
   # responsive while several GiB of rootfs data are written.
@@ -246,7 +246,7 @@ restore_guest_freedreno_from_rootfs() {
   fi
 }
 
-install_rocknix_guest_freedreno() {
+install_guest_freedreno() {
   local rootfs_dir="$1" rootfs_file="$2" rootfs_tree="$3" guest_lib source_lib
 
   guest_lib="${rootfs_tree}/usr/lib/libvulkan_freedreno.so"
@@ -301,7 +301,7 @@ if command -v FEXRootFSFetcher >/dev/null 2>&1; then
     exit 1
   fi
   unpack_fex_rootfs_for_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
-  install_rocknix_guest_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
+  install_guest_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
 else
   echo "FEXRootFSFetcher is missing from the installed FEX package." >&2
   exit 1

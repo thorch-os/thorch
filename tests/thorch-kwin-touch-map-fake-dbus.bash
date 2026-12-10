@@ -5,7 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mapper="${root}/packages/thorch-kde-defaults/payload/usr/bin/thorch-kwin-touch-map"
 legacy_autostart="${root}/packages/thorch-kde-defaults/payload/etc/skel/.config/autostart/thorch-kwin-touch-map.desktop"
 package_install="${root}/packages/thorch-kde-defaults/thorch-kde-defaults.install"
-udev_rule="${root}/packages/thorch-kde-defaults/payload/usr/lib/udev/rules.d/90-thorch-touchscreen-calibration.rules"
+udev_rule="${root}/packages/thorch-kde-defaults/payload/usr/lib/udev/rules.d/90-thorch-touchscreen.rules"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -74,8 +74,9 @@ THORCH_TEST_DBUS_MODE=wrong run_mapper || fail "mapper failed while correcting s
 [[ "$(wc -l <"${tmp}/dbus.log")" -eq 2 ]] ||
   fail "mapper rewrote unchanged input properties"
 
-[[ "$(grep -c 'LIBINPUT_CALIBRATION_MATRIX.*0 -1 1 1 0 0' "${udev_rule}")" -eq 2 ]] ||
-  fail "touch rotation is not a static libinput default for both panels"
+if grep -q 'LIBINPUT_CALIBRATION_MATRIX' "${udev_rule}"; then
+  fail "static LIBINPUT_CALIBRATION_MATRIX override breaks compositor-managed touch rotation"
+fi
 grep -q 'platform-a90000.i2c.*WL_OUTPUT}="DSI-2"' "${udev_rule}" ||
   fail "top touchscreen is not routed to DSI-2"
 grep -q 'platform-98c000.i2c.*WL_OUTPUT}="DSI-1"' "${udev_rule}" ||

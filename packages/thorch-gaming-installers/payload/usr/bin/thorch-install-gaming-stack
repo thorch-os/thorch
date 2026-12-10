@@ -5,8 +5,7 @@ cat <<'EOF'
 Thorch gaming setup installs launchers and required compatibility tools.
 
 Steam, FEX rootfs, and third-party payloads are fetched during setup. Thorch
-ships the FEX runtime imported from the matching ROCKNIX image but does not
-redistribute the Steam client.
+ships the source-built FEX runtime but does not redistribute the Steam client.
 EOF
 
 install_root_packages() {

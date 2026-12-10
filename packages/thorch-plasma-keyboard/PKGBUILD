@@ -1,0 +1,112 @@
+# Maintainer: Thorch contributors
+#
+# Upstream Plasma Keyboard 6.8.4 tuned for AYN Thor's lower OLED touchscreen:
+# compact desktop/utility layout, sticky modifier chord forwarding, OLED dark
+# palette, and runtime output integration via thorch-vkbd-output.
+
+pkgname=thorch-plasma-keyboard
+_upstream=plasma-keyboard
+epoch=1
+pkgver=6.8.4
+pkgrel=1
+pkgdesc='Thorch-tuned Plasma on-screen keyboard (compact bottom-display layout & chords)'
+arch=(aarch64)
+url='https://invent.kde.org/plasma/plasma-keyboard'
+license=(GPL-2.0-or-later GPL-3.0-only)
+provides=("plasma-keyboard=${pkgver}")
+conflicts=(plasma-keyboard)
+replaces=(plasma-keyboard)
+depends=(
+  glibc
+  kcmutils
+  kconfig
+  kcoreaddons
+  kcrash
+  ki18n
+  kirigami
+  kirigami-addons
+  kitemmodels
+  libplasma
+  libstdc++
+  libxkbcommon
+  qt6-base
+  qt6-declarative
+  qt6-virtualkeyboard
+  wayland
+)
+makedepends=(
+  extra-cmake-modules
+  qt6-wayland
+  wayland-protocols
+)
+groups=(plasma)
+source=(
+  "https://download.kde.org/stable/plasma/${pkgver}/${_upstream}-${pkgver}.tar.xz"
+  0001-forward-sticky-modifier-chords.patch
+  0002-thorch-settings-layout-and-oled-style.patch
+  0003-headless-compositor-and-layout-smoke-test.patch
+)
+sha256sums=(
+  '8f18f37ea125fc27e0bf5db7f7c8cc05f936a50de184b5297eabbe52a5bd966e'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+)
+
+prepare() {
+  cd "${_upstream}-${pkgver}"
+  patch -Np1 -i "${srcdir}/0001-forward-sticky-modifier-chords.patch"
+  patch -Np1 -i "${srcdir}/0002-thorch-settings-layout-and-oled-style.patch"
+  patch -Np1 -i "${srcdir}/0003-headless-compositor-and-layout-smoke-test.patch"
+}
+
+build() {
+  cmake -B build -S "${_upstream}-${pkgver}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_TESTING=ON
+  cmake --build build
+}
+
+check() {
+  local test_data="${srcdir}/thorch-test-data"
+  local test_layouts="${test_data}/plasma/keyboard/layouts"
+  local runtime_dir="${srcdir}/runtime-builder"
+
+  install -d "${test_layouts}"
+  install -d -m 0700 "${runtime_dir}"
+  cp -a "${_upstream}-${pkgver}/src/layouts/." "${test_layouts}/"
+  install -m644 "${startdir}"/layouts/*.qml "${test_layouts}/fallback/"
+
+  XDG_RUNTIME_DIR="${runtime_dir}" \
+    QT_QPA_PLATFORM=offscreen \
+    ctest --test-dir build --output-on-failure
+
+  XDG_RUNTIME_DIR="${runtime_dir}" \
+    LANG=C.UTF-8 \
+    PLASMA_KEYBOARD_TEST_QML="${startdir}/tests/ThorchLayoutSmoke.qml" \
+    QML_IMPORT_PATH="${srcdir}/build/bin" \
+    QT_FORCE_STDERR_LOGGING=1 \
+    QT_QPA_PLATFORM=offscreen \
+    QT_QUICK_BACKEND=software \
+    QT_IM_MODULE=qtvirtualkeyboard \
+    QT_VIRTUALKEYBOARD_FORCE_EVENTS_WITHOUT_FOCUS=1 \
+    QT_VIRTUALKEYBOARD_LAYOUT_PATH="${test_layouts}" \
+    QT_VIRTUALKEYBOARD_STYLE=default \
+    timeout 12 "${srcdir}/build/bin/plasma-keyboard"
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+
+  local layout_dir="${pkgdir}/usr/share/plasma/keyboard/layouts/fallback"
+  install -Dm644 "${startdir}/layouts/main.qml" "${layout_dir}/main.qml"
+  install -m644 \
+    "${startdir}/layouts/ThorchKey.qml" \
+    "${startdir}/layouts/ThorchModifierKey.qml" \
+    "${startdir}/layouts/ThorchShiftKey.qml" \
+    "${startdir}/layouts/ThorchPageKey.qml" \
+    "${startdir}/layouts/ThorchUtilityRow.qml" \
+    "${startdir}/layouts/ThorchSettingsKey.qml" \
+    "${startdir}/layouts/ThorchHideKey.qml" \
+    "${layout_dir}/"
+}

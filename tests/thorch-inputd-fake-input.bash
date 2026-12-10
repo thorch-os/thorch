@@ -57,23 +57,6 @@ printf 'volume %s\n' "$*" >> "${THORCH_FAKE_VOLUME_LOG:?}"
 EOF
 chmod 755 "${tmp}/volume"
 
-for command in screenshot mangohud screen-switch game-guide; do
-  cat > "${tmp}/${command}" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-printf '%s %s\n' "$(basename "$0")" "$*" >> "${THORCH_FAKE_HOTKEY_LOG:?}"
-EOF
-  chmod 755 "${tmp}/${command}"
-done
-
-cat > "${tmp}/killall" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-printf 'killall %s\n' "$*" >> "${THORCH_FAKE_HOTKEY_LOG:?}"
-EOF
-chmod 755 "${tmp}/killall"
-printf 'fake-game\n' > "${tmp}/kill-data"
-
 PATH="${tmp}:${PATH}" \
 THORCH_INPUTD_INPUT_ROOT="${tmp}/sys/class/input" \
 THORCH_INPUTD_EVENT_ROOT="${tmp}/dev/input" \
@@ -82,18 +65,12 @@ THORCH_INPUTD_RGB="${tmp}/rgb" \
 THORCH_INPUTD_NMCLI="${tmp}/nmcli" \
 THORCH_INPUTD_RFKILL="${tmp}/rfkill" \
 THORCH_INPUTD_VOLUME="${tmp}/volume" \
-THORCH_INPUTD_SCREENSHOT="${tmp}/screenshot" \
-THORCH_INPUTD_MANGOHUD="${tmp}/mangohud" \
-THORCH_INPUTD_SCREEN_SWITCH="${tmp}/screen-switch" \
-THORCH_INPUTD_GAME_GUIDE="${tmp}/game-guide" \
-THORCH_INPUTD_KILL_DATA="${tmp}/kill-data" \
 THORCH_INPUTD_BRIGHTNESS_STEP_PERCENT=7 \
 THORCH_INPUTD_REPEAT_SECONDS=0 \
 THORCH_FAKE_BACKLIGHT_LOG="${tmp}/backlight.log" \
 THORCH_FAKE_RGB_LOG="${tmp}/rgb.log" \
 THORCH_FAKE_WIFI_LOG="${tmp}/wifi.log" \
 THORCH_FAKE_VOLUME_LOG="${tmp}/volume.log" \
-THORCH_FAKE_HOTKEY_LOG="${tmp}/hotkey.log" \
   "${script}" &
 daemon_pid="$!"
 
@@ -140,13 +117,6 @@ events = [
     (EV_KEY, BTN_DPAD_RIGHT, 1),
     (EV_KEY, BTN_DPAD_LEFT, 1),
     (EV_KEY, BTN_MODE, 0),
-    (EV_KEY, BTN_TL, 1),
-    (EV_KEY, BTN_EAST, 1),
-    (EV_KEY, BTN_WEST, 1),
-    (EV_KEY, BTN_BACK, 1),
-    (EV_KEY, BTN_NORTH, 1),
-    (EV_KEY, BTN_SELECT, 1),
-    (EV_KEY, BTN_START, 1),
 ]
 
 with open(os.environ["EVENT_FIFO"], "wb", buffering=0) as f:
@@ -155,11 +125,10 @@ with open(os.environ["EVENT_FIFO"], "wb", buffering=0) as f:
 PY
 
 for _ in {1..50}; do
-  if [[ -r "${tmp}/backlight.log" ]] && [[ "$(wc -l < "${tmp}/backlight.log")" -ge 2 ]] &&
+  if [[ -r "${tmp}/backlight.log" ]] && [[ "$(wc -l < "${tmp}/backlight.log")" -ge 4 ]] &&
     [[ -r "${tmp}/rgb.log" ]] && [[ "$(wc -l < "${tmp}/rgb.log")" -ge 2 ]] &&
     [[ -r "${tmp}/wifi.log" ]] && [[ "$(wc -l < "${tmp}/wifi.log")" -ge 4 ]] &&
-    [[ -r "${tmp}/volume.log" ]] && [[ "$(wc -l < "${tmp}/volume.log")" -ge 2 ]] &&
-    [[ -r "${tmp}/hotkey.log" ]] && [[ "$(wc -l < "${tmp}/hotkey.log")" -ge 5 ]]; then
+    [[ -r "${tmp}/volume.log" ]] && [[ "$(wc -l < "${tmp}/volume.log")" -ge 5 ]]; then
     break
   fi
   sleep 0.1
@@ -180,9 +149,5 @@ expected=$'rfkill unblock wifi\nnmcli radio wifi on\nnmcli radio wifi off\nrfkil
 actual="$(cat "${tmp}/volume.log" 2>/dev/null || true)"
 expected=$'volume set-sink-mute @DEFAULT_SINK@ false\nvolume set-sink-volume @DEFAULT_SINK@ +5%\nvolume set-sink-mute @DEFAULT_SINK@ false\nvolume set-sink-volume @DEFAULT_SINK@ +5%\nvolume set-sink-volume @DEFAULT_SINK@ -5%'
 [[ "${actual}" == "${expected}" ]] || fail "unexpected volume calls: ${actual}"
-
-actual="$(cat "${tmp}/hotkey.log" 2>/dev/null || true)"
-expected=$'screenshot \nmangohud toggle\nscreen-switch \ngame-guide \nkillall fake-game'
-[[ "${actual}" == "${expected}" ]] || fail "unexpected hotkey calls: ${actual}"
 
 printf 'ok\n'

@@ -48,12 +48,6 @@ remove_legacy_companion_autostart() {
   done
 }
 
-enable_custom_action_drawer() {
-  [ -z "${install_root}" ] || return 0
-  [ -x /usr/lib/thorch/plasma-mobile-action-drawer-mode ] || return 0
-  /usr/lib/thorch/plasma-mobile-action-drawer-mode enable >/dev/null 2>&1 || true
-}
-
 remove_legacy_touch_mapper_autostart() {
   local home_root="${THORCH_HOME_ROOT:-${install_root}/home}"
   local autostart
@@ -574,11 +568,27 @@ restore_legacy_sddm_autologin() {
   rm -f "${migration_file}"
 }
 
+repair_activity_config() {
+  local home_root="${THORCH_HOME_ROOT:-${install_root}/home}"
+  local cfg tmp
+
+  for cfg in "${home_root}"/*/.config/kactivitymanagerdrc; do
+    [ -f "${cfg}" ] || continue
+    grep -Fq '13154e3b-b7ed-4b2c-84d5-5928e5cad640=Default' "${cfg}" || continue
+    grep -Eq '^currentActivity=' "${cfg}" && continue
+    tmp="$(mktemp "${cfg}.thorch.XXXXXX")" || continue
+    cat "${cfg}" > "${tmp}"
+    printf '\n[main]\ncurrentActivity=13154e3b-b7ed-4b2c-84d5-5928e5cad640\n' >> "${tmp}"
+    preserve_file_metadata "${cfg}" "${tmp}"
+    mv -f -- "${tmp}" "${cfg}"
+  done
+}
+
 post_install() {
   apply_bluetooth_default
+  repair_activity_config
   stop_legacy_companion_panel
   remove_legacy_companion_autostart
-  enable_custom_action_drawer
   stop_legacy_touch_mapper
   remove_legacy_touch_mapper_autostart
   remove_legacy_display_setup_autostart
@@ -597,9 +607,9 @@ post_upgrade() {
   remove_legacy_desktop_launchers "${2:-}"
   restore_legacy_sddm_autologin
   apply_bluetooth_default
+  repair_activity_config
   stop_legacy_companion_panel
   remove_legacy_companion_autostart
-  enable_custom_action_drawer
   stop_legacy_touch_mapper
   remove_legacy_touch_mapper_autostart
   remove_legacy_display_setup_autostart

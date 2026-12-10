@@ -1,106 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() {
-  echo "usage: thorch-check-boot [--boot-dir /boot] [--kernel PATH] [--root-uuid UUID]" >&2
-}
+BOOT_DIR="${BOOT_DIR:-${THORCH_BOOT_DIR:-/boot}}"
+ROOT_DIR="${ROOT_DIR:-/}"
+ROOT_PARTUUID="${ROOT_PARTUUID:-}"
+DTB_NAME="${THORCH_DTB_DEFAULT:-qcs8550-ayn-thor.dtb}"
 
-require_value() {
-  local opt="$1" value="${2:-}"
-  [[ -n "${value}" ]] || {
-    usage
-    echo "${opt} requires a value" >&2
-    exit 2
-  }
-}
+die() { echo "thorch-check-boot: ERROR $*" >&2; exit 1; }
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-boot_tool="${THORCH_BOOT_IMAGE_TOOL:-${script_dir}/../lib/thorch/boot_image.py}"
-boot_dir=/boot
-kernel_path=""
-root_uuid="${THORCH_BOOT_ROOT_UUID:-}"
-
-while [[ "$#" -gt 0 ]]; do
-  case "$1" in
-    --boot-dir)
-      require_value "$1" "${2:-}"
-      boot_dir="$2"
-      shift 2
-      ;;
-    --kernel)
-      require_value "$1" "${2:-}"
-      kernel_path="$2"
-      shift 2
-      ;;
-    --root-uuid)
-      require_value "$1" "${2:-}"
-      root_uuid="$2"
-      shift 2
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      usage
-      echo "unknown argument: $1" >&2
-      exit 2
-      ;;
-  esac
-done
-
-boot_dir="${boot_dir%/}"
-[[ -n "${boot_dir}" ]] || boot_dir=/
-kernel_path="${kernel_path:-${boot_dir}/KERNEL}"
-initramfs_path="${boot_dir}/initramfs-linux-thorch.img"
-failures=0
-
-if [[ -z "${root_uuid}" && "${boot_dir}" == "/boot" ]] && command -v findmnt >/dev/null 2>&1; then
-  root_uuid="$(findmnt -nro UUID / 2>/dev/null || true)"
+if [[ ! -d "${BOOT_DIR}" ]]; then
+  die "missing boot directory ${BOOT_DIR}"
 fi
-if [[ -z "${root_uuid}" && "${boot_dir}" == "/boot" ]]; then
-  cmdline="$(cat /proc/cmdline 2>/dev/null || true)"
-  if [[ "${cmdline}" =~ (^|[[:space:]])root=UUID=([^[:space:]]+)($|[[:space:]]) ]]; then
-    root_uuid="${BASH_REMATCH[2]}"
+
+if [[ "${ROOT_DIR}" == "/" ]] && ! mountpoint -q "${BOOT_DIR}" && [[ "${THORCH_CHECK_BOOT_ALLOW_UNMOUNTED:-0}" != "1" ]]; then
+  die "${BOOT_DIR} is not mounted"
+fi
+
+[[ -s "${BOOT_DIR}/Image" ]] || die "missing kernel ${BOOT_DIR}/Image"
+[[ -s "${BOOT_DIR}/dtbs/${DTB_NAME}" ]] || die "missing DTB ${BOOT_DIR}/dtbs/${DTB_NAME}"
+[[ -f "${BOOT_DIR}/loader/loader.conf" ]] || die "missing ${BOOT_DIR}/loader/loader.conf"
+entry="${BOOT_DIR}/loader/entries/thorch.conf"
+[[ -f "${entry}" ]] || die "missing BLS entry ${entry}"
+
+grep -Fxq 'default thorch.conf' "${BOOT_DIR}/loader/loader.conf" ||
+  die "${BOOT_DIR}/loader/loader.conf does not default to thorch.conf"
+grep -Eq '^linux[[:space:]]+/Image$' "${entry}" ||
+  die "${entry} does not specify linux /Image"
+grep -Eq "^devicetree[[:space:]]+/dtbs/${DTB_NAME}$" "${entry}" ||
+  die "${entry} does not specify devicetree /dtbs/${DTB_NAME}"
+grep -Eq '^options[[:space:]]+.*root=PARTUUID=' "${entry}" ||
+  die "${entry} does not pin root=PARTUUID="
+
+if [[ -z "${ROOT_PARTUUID}" && "${ROOT_DIR}" == "/" ]]; then
+  root_src="$(findmnt -no SOURCE / 2>/dev/null | sed 's/\[.*//' || true)"
+  if [[ -n "${root_src}" ]]; then
+    ROOT_PARTUUID="$(blkid -s PARTUUID -o value "${root_src}" 2>/dev/null || true)"
   fi
 fi
-if [[ -z "${root_uuid}" ]]; then
-  printf 'FAIL: expected root UUID (pass --root-uuid for an offline boot directory)\n' >&2
-  failures=$((failures + 1))
+if [[ -n "${ROOT_PARTUUID}" ]]; then
+  grep -Eq "^options[[:space:]]+.*root=PARTUUID=${ROOT_PARTUUID}( |$)" "${entry}" ||
+    die "${entry} root PARTUUID does not match active root (${ROOT_PARTUUID})"
 fi
 
-check_file() {
-  local label="$1" path="$2"
-  if [[ -s "${path}" ]]; then
-    printf 'ok: %s\n' "${label}"
-  else
-    printf 'FAIL: %s (%s)\n' "${label}" "${path}" >&2
-    failures=$((failures + 1))
-  fi
-}
+[[ -s "${BOOT_DIR}/openabl/abl_signed-SM8550.elf" ]] ||
+  die "missing OpenABL payload ${BOOT_DIR}/openabl/abl_signed-SM8550.elf"
+[[ ! -d "${BOOT_DIR}/boot/grub" ]] ||
+  die "legacy ${BOOT_DIR}/boot/grub directory still present"
 
-check_file "Thorch initramfs" "${initramfs_path}"
-check_file "Android boot image KERNEL" "${kernel_path}"
-check_file "canonical boot-image validator" "${boot_tool}"
-
-if [[ -f "${kernel_path}" && -f "${boot_tool}" && -n "${root_uuid}" ]]; then
-  if python3 "${boot_tool}" validate "${kernel_path}" \
-    --expect-root-uuid "${root_uuid}" \
-    --require-cmdline fbcon=rotate:1 \
-    --require-cmdline allow_mismatched_32bit_el0 \
-    --require-symbols \
-    --require-thor \
-    --forbid-aim300 \
-    --expect-ramdisk "${initramfs_path}"; then
-    printf 'ok: Android boot image invariants\n'
-  else
-    failures=$((failures + 1))
-  fi
-fi
-
-if [[ "${failures}" -ne 0 ]]; then
-  echo "Thorch boot validation failed: ${failures} issue(s)" >&2
-  exit 1
-fi
-
-echo "Thorch boot validation passed"
+echo "thorch-check-boot: OK (${BOOT_DIR}, entry=${entry})"

@@ -192,23 +192,11 @@ if cache_tmpfs_enabled; then
 fi
 thorch_user_q="$(printf '%q' "${THORCH_USER}")"
 
-rocknix_kernel_artifacts_ready() {
-  local kernel_dir="${root}/${THORCH_ROCKNIX_KERNEL_DIR}"
-  rocknix_kernel_artifacts_current "${kernel_dir}" &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/a740_sqe.fw" ]] &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/gmu_gen70200.bin" ]] &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/sm8550/a740_zap.mbn" ]]
-}
-
-if [[ ! -d "${root}/${THORCH_FIRMWARE_DIR}/qcom/sm8550/ayn/thor" ]]; then
-  log "syncing public ROCKNIX SM8550 firmware"
-  "${script_dir}/sync-rocknix-sources.sh" --ref "${ROCKNIX_REF}" --with-firmware
+if ! thorch_kernel_artifacts_current "${root}/${THORCH_KERNEL_OUT_DIR}"; then
+  log "source-building Thorch Linux kernel artifacts"
+  "${script_dir}/build-thorch-kernel.sh"
 fi
-if ! rocknix_kernel_artifacts_ready; then
-  log "syncing ROCKNIX runtime and source-building Thorch SM8550 kernel artifacts"
-  "${script_dir}/sync-rocknix-kernel.sh"
-fi
-validate_rocknix_kernel_provenance "${root}/${THORCH_ROCKNIX_KERNEL_DIR}"
+validate_thorch_kernel_provenance "${root}/${THORCH_KERNEL_OUT_DIR}"
 
 if [[ "${skip_package_build}" -eq 0 ]]; then
   image_packages_csv="$(IFS=,; printf '%s' "${image_packages[*]}")"
@@ -316,8 +304,11 @@ EOF
 }
 
 image_boot_transaction_hook_names=(
-  60-thorch-boot-transaction-prepare.hook
-  95-thorch-boot-transaction-commit.hook
+  60-mkinitcpio-remove.hook
+  90-mkinitcpio-install.hook
+  90-linux-thorch.hook
+  91-thorch-cmdline.hook
+  95-thorch-openabl.hook
 )
 
 mask_image_boot_transaction_hooks() {
@@ -385,10 +376,6 @@ install_image_packages() {
   unmask_image_boot_transaction_hooks || status=$?
   [[ "${status}" -eq 0 ]] || return "${status}"
   verify_image_package_versions
-
-  # Finish the legacy-mask migration only after pacman has released its lock.
-  # The delivered image is then guarded for every future kernel transaction.
-  run_rootfs "thorch-update-bootstrap >/dev/null"
 }
 
 unstage_image_repository() {
@@ -628,8 +615,11 @@ done
 if (( ${#unexpected_stock_packages[@]} > 0 )); then
   die "unexpected stock kernel/firmware packages installed: ${unexpected_stock_packages[*]}"
 fi
-run_rootfs "test -f /usr/lib/firmware/qcom/a740_sqe.fw && test -f /usr/lib/firmware/qcom/gmu_gen70200.bin && test -f /usr/lib/firmware/qcom/sm8550/a740_zap.mbn" || \
-  die "missing ROCKNIX Adreno firmware files"
+run_rootfs "test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/adsp.mbn && test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/battmgr.jsn && test -f /usr/lib/firmware/updates/ath12k/WCN7850/hw2.0/amss.bin && compgen -G '/usr/lib/firmware/qcom/a740_sqe.fw*' >/dev/null && compgen -G '/usr/lib/firmware/qcom/gmu_gen70200.bin*' >/dev/null" || \
+  die "missing Thorch SM8550 / Adreno firmware files"
+if [[ -f "${rootfs_dir}/usr/lib/thorch/os-release" ]]; then
+  install -Dm0644 "${rootfs_dir}/usr/lib/thorch/os-release" "${rootfs_dir}/etc/os-release"
+fi
 
 log "configuring Thorch user and services"
 cat > "${rootfs_dir}/etc/locale.conf" <<'EOF'
@@ -660,9 +650,10 @@ run_rootfs "chown -R ${THORCH_USER}:${THORCH_USER} /home/${THORCH_USER}"
 # The ALARM tarball may not include an empty /boot entry once boot contents are excluded.
 install -d "${rootfs_dir}/boot"
 root_uuid="$(uuidgen)"
+boot_partuuid="$(uuidgen)"
+root_partuuid="$(uuidgen)"
 fat_id="$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"
 fat_id="${fat_id^^}"
-boot_uuid="${fat_id:0:4}-${fat_id:4:4}"
 cache_tmpfs_fstab=
 if cache_tmpfs_enabled; then
   thorch_uid="$(run_rootfs_cmd /usr/bin/id -u "${THORCH_USER}" | strip_control_output)"
@@ -673,20 +664,26 @@ if cache_tmpfs_enabled; then
 fi
 
 cat > "${rootfs_dir}/etc/fstab" <<EOF
-UUID=${root_uuid} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
-UUID=${boot_uuid} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
+PARTUUID=${root_partuuid} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
+PARTUUID=${boot_partuuid} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
 ${cache_tmpfs_fstab}
 EOF
-rocknix_kernver="$(find "${root}/${THORCH_ROCKNIX_KERNEL_DIR}/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | head -n1 || true)"
-[[ -n "${rocknix_kernver}" ]] || die "unable to determine imported ROCKNIX kernel release"
-install -Dm644 "${root}/${THORCH_ROCKNIX_KERNEL_DIR}/boot/Image" \
-  "${rootfs_dir}/usr/lib/modules/${rocknix_kernver}/Image"
-run_rootfs "mkinitcpio -P"
-install -Dm644 "${root}/${THORCH_ROCKNIX_KERNEL_DIR}/boot/KERNEL" \
-  "${rootfs_dir}/usr/share/thorch/rocknix/KERNEL"
-run_rootfs "thorch-rebuild-abl-kernel --root-uuid ${root_uuid} --rootfstype ${root_fstype}"
-rm -f "${rootfs_dir}/boot/Image"
-run_rootfs "thorch-check-boot --root-uuid ${root_uuid}"
+BOOT_DIR="${rootfs_dir}/boot" \
+SRCROOT="${rootfs_dir}" \
+THORCH_BLS_REQUIRE_MOUNT=0 \
+ROOT_PARTUUID="${root_partuuid}" \
+ROOT_FSTYPE="${root_fstype}" \
+ROOT_FLAGS="${root_mount_options}" \
+  "${rootfs_dir}/usr/bin/thorch-bls-deploy"
+BOOT_DIR="${rootfs_dir}/boot" \
+SRCROOT="${rootfs_dir}" \
+THORCH_ABL_REQUIRE_MOUNT=0 \
+  "${rootfs_dir}/usr/bin/thorch-refresh-abl-kit"
+BOOT_DIR="${rootfs_dir}/boot" \
+ROOT_DIR="${rootfs_dir}" \
+ROOT_PARTUUID="${root_partuuid}" \
+THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \
+  "${rootfs_dir}/usr/bin/thorch-check-boot"
 # Product service defaults live with their owning packages. Applying presets
 # here composes those policies without duplicating the service inventory.
 ssh_build_preset="${rootfs_dir}/etc/systemd/system-preset/00-thorch-build-ssh.preset"
@@ -712,7 +709,7 @@ install -d "${boot_stage}"
 rsync -a "${rootfs_dir}/boot/." "${boot_stage}/"
 find "${rootfs_dir}/boot" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 truncate -s "${boot_size}" "${boot_img}"
-mkfs.vfat -F 32 -n ROCKNIX -i "${fat_id}" "${boot_img}" >/dev/null
+mkfs.vfat -F 32 -n "${THORCH_BOOT_LABEL}" -i "${fat_id}" "${boot_img}" >/dev/null
 shopt -s nullglob dotglob
 boot_entries=("${boot_stage}"/*)
 if [[ "${#boot_entries[@]}" -gt 0 ]]; then
@@ -765,8 +762,8 @@ sfdisk "${image}" >/dev/null <<EOF
 label: gpt
 unit: sectors
 
-start=${first_lba}, size=${boot_sectors}, type=${rocknix_boot_type}, name=system, attrs=LegacyBIOSBootable
-start=${root_start}, size=${root_sectors}, type=linux, name=storage
+start=${first_lba}, size=${boot_sectors}, type=${rocknix_boot_type}, uuid=${boot_partuuid}, name=system, attrs=LegacyBIOSBootable
+start=${root_start}, size=${root_sectors}, type=linux, uuid=${root_partuuid}, name=${THORCH_ROOT_LABEL}
 EOF
 
 dd if="${boot_img}" of="${image}" bs="${sector_size}" seek="${first_lba}" conv=notrunc status=none

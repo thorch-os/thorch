@@ -52,7 +52,7 @@ fake_query_log="$(mktemp)"
 fake_installed_packages=(
   linux-firmware
   linux-firmware-qcom
-  thorch-firmware-rocknix
+  thorch-firmware-sm8550
 )
 run_aarch64_rootfs_cmd() {
   if [[ "$4" == -Qq ]]; then
@@ -73,7 +73,7 @@ remove_chroot_packages_if_installed \
 
 : > "${fake_query_log}"
 fake_removal_seen=0
-fake_installed_packages=(thorch-firmware-rocknix)
+fake_installed_packages=(thorch-firmware-sm8550)
 remove_chroot_packages_if_installed \
   /fake/root fake-machine linux-firmware
 [[ "$(wc -l < "${fake_query_log}")" -eq 1 && "${fake_removal_seen}" -eq 0 ]] ||

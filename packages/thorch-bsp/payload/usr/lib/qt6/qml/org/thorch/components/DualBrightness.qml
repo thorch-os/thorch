@@ -36,6 +36,10 @@ Item {
     implicitHeight: brightnessColumn.implicitHeight
     visible: topMaximum > 0 || bottomMaximum > 0
 
+    Component.onCompleted: requestStatus()
+    onVisibleChanged: if (visible)
+        requestStatus()
+
     function bounded(value, maximum) {
         return Math.max(1, Math.min(maximum, Math.round(value)));
     }
@@ -188,10 +192,9 @@ Item {
     }
 
     Timer {
-        interval: 1000
-        running: true
+        interval: 2000
+        running: root.visible
         repeat: true
-        triggeredOnStart: true
         onTriggered: root.requestStatus()
     }
 

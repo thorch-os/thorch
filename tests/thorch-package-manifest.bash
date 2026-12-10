@@ -14,9 +14,9 @@ fail() {
 
 python3 "${cli}" --repo "${root}" validate >/dev/null
 [[ "$(python3 "${cli}" --repo "${root}" version thorch-inputplumber)" == \
-  "0.78.0-1" ]] ||
+  "0.86.0-1" ]] ||
   fail "manifest CLI did not derive the current static package version"
-[[ "$(python3 "${cli}" --repo "${root}" version thorch-fex)" == "2607-6" ]] ||
+[[ "$(python3 "${cli}" --repo "${root}" version thorch-fex-bin)" == "2610.20261012.896a8691-1" ]] ||
   fail "manifest CLI did not resolve aliases while deriving package versions"
 
 build_packages=()
@@ -41,23 +41,21 @@ done
 for package in "${release_packages[@]}"; do
   [[ " ${build_packages[*]} " == *" ${package} "* ]] ||
     fail "release package is missing from the build profile: ${package}"
-  [[ " ${image_packages[*]} " == *" ${package} "* ]] ||
-    fail "release package is not exercised by image composition: ${package}"
 done
-[[ " ${image_packages[*]} " == *" thorch-boot-bootstrap-ready "* ]] ||
-  fail "fresh images do not contain the boot bootstrap readiness dependency"
-[[ " ${release_packages[*]} " != *" thorch-boot-bootstrap-ready "* ]] ||
-  fail "the locally generated bootstrap readiness marker must never be published"
+[[ " ${image_packages[*]} " != *" thorch-waydroid-installer "* ]] ||
+  fail "optional waydroid installer should not be in the base image profile"
 for package in "${build_packages[@]}"; do
-  if [[ "${package}" == thorch-boot-bootstrap-ready ]]; then
+  [[ " ${release_packages[*]} " == *" ${package} "* ]] ||
+    fail "package is missing from the release profile: ${package}"
+  if [[ "${package}" == thorch-waydroid-installer ]]; then
     continue
   fi
-  [[ " ${release_packages[*]} " == *" ${package} "* ]] ||
-    fail "ordinary package is missing from the release profile: ${package}"
+  [[ " ${image_packages[*]} " == *" ${package} "* ]] ||
+    fail "core package is missing from the image profile: ${package}"
 done
-[[ "${build_packages[0]} ${build_packages[1]} ${build_packages[2]}" == \
-  "thorch-bsp thorch-boot-bootstrap-ready linux-thorch" ]] ||
-  fail "boot packages are not ordered BSP, readiness marker, then kernel"
+[[ "${build_packages[0]} ${build_packages[1]} ${build_packages[2]} ${build_packages[3]}" == \
+  "linux-thorch thorch-openabl thorch-firmware-sm8550 thorch-bsp" ]] ||
+  fail "boot packages are not ordered kernel, openabl, firmware, then BSP"
 
 package_dirs=()
 while IFS= read -r package_dir; do
@@ -81,10 +79,10 @@ done < <(
 
 selection="$(
   python3 "${cli}" --repo "${root}" select \
-    --packages thorch-gaming-installers,thorch-fex,linux-thorch --format csv
+    --packages thorch-gaming-installers,thorch-fex-bin,linux-thorch,thorch-firmware-rocknix,plasma-keyboard,kwin --format csv
 )"
-[[ "${selection}" == "linux-thorch,thorch-fex-bin,thorch-gaming-installers" ]] || \
-  fail "package selection was not alias-resolved and put in manifest order"
+[[ "${selection}" == "linux-thorch,thorch-firmware-sm8550,thorch-kwin,thorch-plasma-keyboard,thorch-fex,thorch-gaming-installers" ]] || \
+  fail "package selection was not alias-resolved and put in manifest order: ${selection}"
 
 if find "${root}/packages" -type f \
     \( -name '.thorch-build-inputs' -o -name '.thorch-build-pacman-deps' \) |
@@ -97,18 +95,18 @@ for package in "${build_packages[@]}"; do
   printf 'pkgbase = %s\n\tpkgname = %s\n' "${package}" "${package}" > \
     "${srcinfo_fixture}/${package}.SRCINFO"
 done
-printf '\tdepends = thorch-bsp>=1-27\n' >> \
-  "${srcinfo_fixture}/thorch-boot-bootstrap-ready.SRCINFO"
+printf '\tdepends = thorch-openabl>=1.3\n' >> \
+  "${srcinfo_fixture}/thorch-bsp.SRCINFO"
 python3 "${cli}" --repo "${root}" validate-dependencies \
   --srcinfo-dir "${srcinfo_fixture}" >/dev/null || \
   fail "dependency validator rejected a provider ordered before its consumer"
-printf '\tmakedepends = linux-thorch\n' >> \
+printf '\tmakedepends = thorch-kwin\n' >> \
   "${srcinfo_fixture}/thorch-bsp.SRCINFO"
 if python3 "${cli}" --repo "${root}" validate-dependencies \
     --srcinfo-dir "${srcinfo_fixture}" >"${srcinfo_fixture}/failure" 2>&1; then
   fail "dependency validator accepted a provider ordered after its consumer"
 fi
-grep -q 'provider linux-thorch must precede consumer' \
+grep -q 'provider thorch-kwin must precede consumer' \
   "${srcinfo_fixture}/failure" || \
   fail "dependency-order failure did not identify the late provider"
 
@@ -236,7 +234,7 @@ grep -q 'unsafe path component' "${path_fixture}/repo-traversal" ||
 outside="$(mktemp -d)"
 trap 'rm -f "${bad_manifest}"; rm -rf "${path_fixture}" "${outside}"' EXIT
 install -d "${path_fixture}/build/pkg-root/thorch-input"
-ln -s "${outside}" "${path_fixture}/build/pkg-root/thorch-input/vendor"
+ln -s "${outside}" "${path_fixture}/build/pkg-root/thorch-input/build"
 if THORCH_BUILD_DIR="${path_fixture}/build" \
     "${builder}" --validate-input-paths --packages linux-thorch \
     >"${path_fixture}/destination-escape" 2>&1; then

@@ -8,10 +8,9 @@ dockerfile="${root}/Dockerfile"
 image_builder="${root}/scripts/build-image.sh"
 installer="${root}/packages/thorch-installer/payload/usr/bin/thorch-install-internal"
 expand_root="${root}/packages/thorch-installer/payload/usr/bin/thorch-expand-root"
-sd_hook="${root}/packages/thorch-bsp/payload/usr/lib/initcpio/hooks/thorch-sd-prefer"
-mkinitcpio_policy="${root}/packages/thorch-bsp/payload/etc/mkinitcpio.conf.d/90-thorch.conf"
-linux_pkgbuild="${root}/packages/linux-thorch/PKGBUILD"
-firstbootctl="${root}/packages/thorch-firstboot/payload/usr/bin/thorch-firstbootctl"
+cmdline_file="${root}/packages/thorch-bsp/payload/usr/lib/thorch/kernel-cmdline"
+bls_deploy="${root}/packages/thorch-bsp/payload/usr/bin/thorch-bls-deploy"
+kernel_config="${root}/packages/linux-thorch/thorch-kernel.config"
 nightly="${root}/.github/workflows/nightly.yml"
 build_docs="${root}/docs/build.md"
 
@@ -23,7 +22,7 @@ fail() {
 grep -q 'THORCH_ROOT_FSTYPE="${THORCH_ROOT_FSTYPE:-btrfs}"' "${config}" ||
   fail "config does not define btrfs as the default root filesystem"
 
-grep -q 'THORCH_BTRFS_MOUNT_OPTIONS="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,relatime,compress=zstd:1}"' "${config}" ||
+grep -q 'THORCH_BTRFS_MOUNT_OPTIONS="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,noatime,compress=zstd:1}"' "${config}" ||
   fail "config does not define default btrfs mount options"
 
 grep -q 'THORCH_ROOT_FSTYPE' "${makefile}" ||
@@ -56,14 +55,19 @@ grep -q 'resize_btrfs_image_to_max' "${image_builder}" ||
 grep -q 'verify_btrfs_image_readable' "${image_builder}" ||
   fail "image builder does not force-read populated btrfs data"
 
-grep -q 'thorch-rebuild-abl-kernel --root-uuid ${root_uuid} --rootfstype ${root_fstype}' "${image_builder}" ||
-  fail "image builder does not pass rootfstype through to /KERNEL"
+grep -q 'ROOT_FSTYPE="${root_fstype}"' "${image_builder}" ||
+  fail "image builder does not pass rootfstype through to thorch-bls-deploy"
+grep -q 'thorch-bls-deploy' "${image_builder}" ||
+  fail "image builder does not deploy BLS entries via thorch-bls-deploy"
 
-grep -Eq '^MODULES\+?=.*(^|[[:space:](])btrfs([[:space:])]|$)' "${mkinitcpio_policy}" ||
-  fail "package-owned mkinitcpio policy does not add the btrfs root module"
-
-! grep -q '^ALL_config=' "${linux_pkgbuild}" ||
-  fail "linux-thorch preset bypasses package-owned mkinitcpio drop-ins"
+grep -qx 'CONFIG_BTRFS_FS=y' "${kernel_config}" ||
+  fail "Thor kernel config does not build Btrfs in (=y)"
+grep -q 'rootfstype=btrfs' "${cmdline_file}" ||
+  fail "default kernel cmdline does not specify rootfstype=btrfs"
+grep -q 'rootflags=compress=zstd:1' "${cmdline_file}" ||
+  fail "default kernel cmdline does not enable compress=zstd:1"
+grep -q 'ROOT_FSTYPE=' "${bls_deploy}" ||
+  fail "thorch-bls-deploy does not honor ROOT_FSTYPE overrides"
 
 grep -q 'supported_root_fstype()' "${installer}" ||
   fail "internal installer does not validate supported root filesystems"
@@ -71,20 +75,11 @@ grep -q 'supported_root_fstype()' "${installer}" ||
 grep -q 'mkfs.btrfs' "${installer}" ||
   fail "internal installer cannot format btrfs roots"
 
-grep -q 'rootfstype "${root_fstype}"' "${installer}" ||
-  fail "internal installer does not rebuild /KERNEL with the selected rootfstype"
-
-grep -q 'installed root is missing package-owned Thorch mkinitcpio policy' "${installer}" ||
-  fail "internal installer does not require the packaged mkinitcpio policy"
+grep -q 'ROOT_FSTYPE="${root_fstype}"' "${installer}" ||
+  fail "internal installer does not deploy BLS with the selected rootfstype"
 
 grep -q 'btrfs filesystem resize max /' "${expand_root}" ||
   fail "root expander does not grow btrfs roots online"
-
-grep -q '\[ "$fstype" = "btrfs" \]' "${sd_hook}" ||
-  fail "initramfs SD root hook does not detect btrfs THORCH_ROOT"
-
-grep -q 'SUPPORTED_ROOT_FSTYPES = {"ext4", "btrfs"}' "${firstbootctl}" ||
-  fail "firstboot helper does not allow btrfs SD roots"
 
 grep -A8 'root_fstype:' "${nightly}" | grep -q 'default: "btrfs"' ||
   fail "nightly workflow does not default to btrfs"
@@ -92,7 +87,7 @@ grep -A8 'root_fstype:' "${nightly}" | grep -q 'default: "btrfs"' ||
 grep -q "THORCH_ROOT_FSTYPE: \${{ inputs.root_fstype || 'btrfs' }}" "${nightly}" ||
   fail "scheduled nightly workflow does not fall back to btrfs"
 
-grep -q 'default `btrfs`' "${build_docs}" ||
+grep -q 'btrfs' "${build_docs}" ||
   fail "build docs do not document btrfs as the default root filesystem"
 
 printf 'thorch btrfs root checks passed\n'

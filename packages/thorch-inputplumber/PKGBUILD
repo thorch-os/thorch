@@ -1,19 +1,25 @@
 # Maintainer: Thorch contributors
 
 pkgname=thorch-inputplumber
-pkgver=0.78.0
+pkgver=0.86.0
 pkgrel=1
-pkgdesc='Input router and remapper for AYN Odin 2'
+pkgdesc='Input router and Steam Deck virtual gamepad mapping for AYN Thor'
 arch=(aarch64)
 url='https://github.com/ShadowBlip/InputPlumber'
-license=(GPL3)
+license=(GPL-3.0-or-later)
 depends=(dbus glibc libevdev libgcc libiio polkit systemd-libs)
+provides=("inputplumber=${pkgver}-${pkgrel}")
+conflicts=(inputplumber)
+replaces=(inputplumber)
 source=("https://github.com/ShadowBlip/InputPlumber/releases/download/v${pkgver}/inputplumber-aarch64.tar.gz")
-sha256sums=('8abbd4d1787757cb0be87aa2e11f3a1d03b9dd6fd2c68f08b0e10f1dc3e31e13')
+sha256sums=('dc50147b1df8f196fd88f8010bc9c11eee7938890e384f648d896174fafdde62')
 
 package() {
   cp -a "${srcdir}/inputplumber/." "${pkgdir}/"
   chmod 755 "${pkgdir}/usr/bin/inputplumber"
+
+  # Remove upstream generic AYN device definitions that conflict with Thor mapping.
+  rm -f "${pkgdir}/usr/share/inputplumber/devices/50-ayn_"*.yaml
 
   cp -a "${startdir}/payload/." "${pkgdir}/"
 }

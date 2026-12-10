@@ -1,0 +1,64 @@
+# Maintainer: Thorch contributors
+
+pkgname=thorch-openabl
+pkgver=1.3
+pkgrel=1
+pkgdesc='OpenABL v1.3 bootloader kit and safe updater for AYN Thor (SM8550)'
+arch=(any)
+url='https://github.com/OpenHandheldCollective/OpenABL'
+license=('GPL-3.0-or-later' 'BSD-3-Clause')
+depends=(bash coreutils util-linux)
+options=('!strip')
+source=(
+  "https://github.com/OpenHandheldCollective/OpenABL/releases/download/v${pkgver}/openabl-v${pkgver}.tar.gz"
+  'README'
+  'backup_abl.sh'
+  'flash_abl.sh.template'
+  'restore_backup_abl.sh'
+  'openabl-update'
+  'thorch-refresh-abl-kit'
+  'thorch-update-abl'
+  '95-thorch-openabl.hook'
+)
+sha256sums=(
+  'f8f67da02124cd8e57a248461e119484b870469600d13fd406fcd0326fb7dcee'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+)
+
+prepare() {
+  (
+    cd "${srcdir}/openabl-v${pkgver}/SM8550"
+    sha256sum -c abl_signed-SM8550.elf.sha256
+  )
+  sed 's/%DEVICE%/SM8550/g' "${srcdir}/flash_abl.sh.template" > "${srcdir}/flash_abl.sh"
+  printf '%s\n' "${pkgver}" > "${srcdir}/version"
+}
+
+package() {
+  local kit="${pkgdir}/usr/share/thorch/openabl"
+
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/SM8550/abl_signed-SM8550.elf" "${kit}/abl_signed-SM8550.elf"
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/SM8550/abl_signed-SM8550.elf.sha256" "${kit}/abl_signed-SM8550.elf.sha256"
+  install -Dm644 "${srcdir}/README" "${kit}/README"
+  install -Dm644 "${srcdir}/version" "${kit}/version"
+  install -Dm755 "${srcdir}/backup_abl.sh" "${kit}/backup_abl.sh"
+  install -Dm755 "${srcdir}/flash_abl.sh" "${kit}/flash_abl.sh"
+  install -Dm755 "${srcdir}/restore_backup_abl.sh" "${kit}/restore_backup_abl.sh"
+
+  install -Dm755 "${srcdir}/openabl-update" "${pkgdir}/usr/bin/openabl-update"
+  install -Dm755 "${srcdir}/thorch-refresh-abl-kit" "${pkgdir}/usr/bin/thorch-refresh-abl-kit"
+  install -Dm755 "${srcdir}/thorch-update-abl" "${pkgdir}/usr/bin/thorch-update-abl"
+  install -Dm644 "${srcdir}/95-thorch-openabl.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/95-thorch-openabl.hook"
+
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/LICENSES.md" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSES.md"
+  cp -a "${srcdir}/openabl-v${pkgver}/LICENSES" "${pkgdir}/usr/share/licenses/${pkgname}/"
+}

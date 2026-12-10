@@ -1,0 +1,11 @@
+[services][thorch-action-move-top.desktop]
+_launch=Meta+Shift+Up
+
+[services][thorch-action-move-bottom.desktop]
+_launch=Meta+Shift+Down
+
+[services][thorch-action-swap-window.desktop]
+_launch=Meta+Shift+S
+
+[services][thorch-action-toggle-bottom-screen.desktop]
+_launch=Meta+Shift+B

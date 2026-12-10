@@ -1,14 +1,14 @@
 # Maintainer: Thorch contributors
 #
-# Trimmed SM8550 Mesa recipe adapted from shuuri-labs/pocknix-os. Thorch only
-# needs Freedreno GL, Turnip Vulkan, Zink, and the software fallback; building
-# those locally also prevents the older ROCKNIX image driver from replacing the
-# current Arch Mesa stack.
+# Mesa 26.3.1 trimmed to Freedreno GL + Turnip Vulkan + Zink + softpipe,
+# CPU-tuned for SM8550 with UBWC and host-coherent sync optimizations.
+# epoch=2 outranks Arch Linux ARM's epoch=1 mesa/vulkan-freedreno packages.
 
 pkgname=thorch-mesa
-pkgver=26.1.6
+epoch=2
+pkgver=26.3.1
 pkgrel=1
-pkgdesc='Mesa 26.1.6 trimmed and tuned for AYN Thor / Qualcomm SM8550'
+pkgdesc='Mesa 26.3.1 trimmed and tuned for AYN Thor / Qualcomm SM8550'
 arch=(aarch64)
 url='https://www.mesa3d.org/'
 license=('MIT AND BSD-3-Clause AND SGI-B-2.0')
@@ -46,30 +46,43 @@ makedepends=(
   xorgproto
 )
 provides=(
-  "mesa=${pkgver}"
-  "mesa-libgl=${pkgver}"
-  "vulkan-freedreno=${pkgver}"
+  "mesa=${epoch}:${pkgver}-${pkgrel}"
+  "mesa-libgl=${epoch}:${pkgver}-${pkgrel}"
+  "vulkan-freedreno=${epoch}:${pkgver}-${pkgrel}"
   opengl-driver
   vulkan-driver
 )
 conflicts=(mesa vulkan-freedreno)
 replaces=(mesa vulkan-freedreno)
 options=(!lto)
-source=("https://archive.mesa3d.org/mesa-${pkgver}.tar.xz")
-sha256sums=('5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606')
+source=(
+  "https://archive.mesa3d.org/mesa-${pkgver}.tar.xz"
+  '0011-tu-z-mutable-ubwc.patch'
+  '0012-tu-z-mutable-ubwc-copy-format.patch'
+  '0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch'
+)
+sha256sums=(
+  '4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+  '8e1d91bcc60459079a59964b27f3c14c5eb1e2950359a00a1375c5a4f95244cf'
+  'f17a188f8068344add40eca7622fdc4a9010fcd9bd4ec02675ee9f2ec211fbb3'
+  'SKIP'
+)
 
 prepare() {
   cd "mesa-${pkgver}"
 
-  # Include the local release in Mesa's version string so Chromium/CEF drops
-  # stale GPU caches after a driver package update.
-  printf '%s\n' "${pkgver}-thorch${pkgrel}" > VERSION
+  patch -p1 < "${srcdir}/0011-tu-z-mutable-ubwc.patch"
+  patch -p1 < "${srcdir}/0012-tu-z-mutable-ubwc-copy-format.patch"
+  patch -p1 < "${srcdir}/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch"
+
+  # Invalidate Chromium/CEF GPU shader caches across driver updates.
+  printf '%s\n' "${pkgver}-thorch${epoch}.${pkgrel}" > VERSION
 }
 
 build() {
-  local rocknix_tune='-march=armv9-a+fp16+crypto+i8mm+bf16+memtag+sm4+sha3+nosve+nosve2 -mtune=cortex-x3 -mno-outline-atomics'
-  export CFLAGS="${CFLAGS} ${rocknix_tune}"
-  export CXXFLAGS="${CXXFLAGS} ${rocknix_tune}"
+  local sm8550_tune='-march=armv9-a+fp16+crypto+i8mm+bf16+memtag+sm4+sha3+nosve+nosve2 -mtune=cortex-x3 -mno-outline-atomics'
+  export CFLAGS="${CFLAGS} ${sm8550_tune}"
+  export CXXFLAGS="${CXXFLAGS} ${sm8550_tune}"
 
   meson setup build "mesa-${pkgver}" \
     --prefix=/usr \
@@ -105,7 +118,6 @@ build() {
 package() {
   meson install -C build --destdir "${pkgdir}" --no-rebuild
 
-  # GLVND expects this alias for indirect GLX rendering under XWayland.
   ln -sr "${pkgdir}"/usr/lib/libGLX_{mesa,indirect}.so.0
   install -Dm644 "mesa-${pkgver}/docs/license.rst" \
     "${pkgdir}/usr/share/licenses/${pkgname}/license.rst"

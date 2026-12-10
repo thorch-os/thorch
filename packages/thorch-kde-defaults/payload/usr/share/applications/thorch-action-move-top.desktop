@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Move Active Window to Top Screen
+Exec=/usr/bin/thorch-windowctl move-active-top
+NoDisplay=true
+OnlyShowIn=KDE;

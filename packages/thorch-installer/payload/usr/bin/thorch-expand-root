@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-usage: thorch-expand-root [--force] [--yes]
+usage: thorch-expand-root [--force] [--yes] [--once]
 
 Expand the currently booted ext4 or btrfs root partition to the end of its
 parent block device, then grow the mounted filesystem online.
 
   --force   override removable/Thorch SD root safety checks
   --yes     do not ask for interactive confirmation
+  --once    record completion sentinel and skip if already expanded
 EOF
 }
 
@@ -43,7 +44,7 @@ is_thorch_sd_root() {
 
   # Thor's SD slot can report RM=0. Accept only the expected Thorch SD image
   # shape as the fallback: root on mmcblk*, THORCH_ROOT root label, and a
-  # ROCKNIX /boot partition on the same two-partition mmc disk.
+  # THORCH (or legacy ROCKNIX) /boot partition on the same two-partition mmc disk.
   [[ "${disk_name}" == mmcblk* ]] || return 1
   part_count="$(lsblk -nrpo TYPE "${disk}" 2>/dev/null | awk '$1 == "part" { count++ } END { print count + 0 }')"
   [[ "${part_count}" == "2" ]] || return 1
@@ -60,11 +61,13 @@ is_thorch_sd_root() {
   [[ "${boot_parent}" == "${disk_name}" ]] || return 1
 
   boot_label="$(blkid -s LABEL -o value "${boot_dev}" 2>/dev/null || true)"
-  [[ "${boot_label}" == "ROCKNIX" ]]
+  [[ "${boot_label}" == "THORCH" || "${boot_label}" == "ROCKNIX" ]]
 }
 
 force=0
 yes=0
+once=0
+stamp_file="${THORCH_EXPAND_ROOT_STAMP:-/var/lib/thorch/root-expanded}"
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --force)
@@ -73,6 +76,10 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --yes|-y)
       yes=1
+      shift
+      ;;
+    --once)
+      once=1
       shift
       ;;
     -h|--help)
@@ -87,6 +94,9 @@ while [[ "$#" -gt 0 ]]; do
 done
 
 [[ "${EUID}" -eq 0 ]] || die "this command must run as root"
+if [[ "${once}" -eq 1 && -f "${stamp_file}" ]]; then
+  exit 0
+fi
 require_cmd awk blkid blockdev findfs findmnt lsblk partprobe sfdisk udevadm
 
 root_source="$(findmnt -no SOURCE /)"
@@ -125,6 +135,19 @@ root_mount_opts="$(findmnt -no OPTIONS /)"
 
 part_size_before="$(blockdev --getsize64 "${root_dev}")"
 disk_bytes="$(blockdev --getsize64 "${disk}")"
+
+if [[ "${once}" -eq 1 ]]; then
+  part_start_sectors="$(cat "/sys/class/block/$(basename "${root_dev}")/start" 2>/dev/null || lsblk -dnro START "${root_dev}" | awk 'NF {print $1; exit}')"
+  if [[ "${part_start_sectors:-}" =~ ^[0-9]+$ ]]; then
+    tail_bytes=$(( disk_bytes - (part_start_sectors * 512 + part_size_before) ))
+    if (( tail_bytes < 67108864 )); then
+      install -d -m 0755 "$(dirname "${stamp_file}")"
+      : > "${stamp_file}"
+      echo "Root partition already fills ${disk}; skipping expansion."
+      exit 0
+    fi
+  fi
+fi
 
 cat <<EOF
 
@@ -177,3 +200,7 @@ else
   echo "Root partition size is ${part_size_after} bytes."
 fi
 echo "Mounted root filesystem size is now ${fs_blocks}."
+if [[ "${once}" -eq 1 ]]; then
+  install -d -m 0755 "$(dirname "${stamp_file}")"
+  : > "${stamp_file}"
+fi

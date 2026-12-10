@@ -1,0 +1,575 @@
+diff --git a/kcm/plasmakeyboardkcm.cpp b/kcm/plasmakeyboardkcm.cpp
+index d04e451..86f9ab2 100644
+--- a/kcm/plasmakeyboardkcm.cpp
++++ b/kcm/plasmakeyboardkcm.cpp
+@@ -8,8 +8,38 @@
+ #include "plasmakeyboardkcm.h"
+ #include "../src/layoutpathhelper.h"
+ 
++#include <algorithm>
++#include <QDir>
++#include <QFile>
+ #include <qqml.h>
+ 
++namespace
++{
++QString normalizedPanelOutput(const QString &output)
++{
++    if (output.compare(QLatin1StringView("auto"), Qt::CaseInsensitive) == 0) {
++        return QStringLiteral("auto");
++    }
++    if (output == QLatin1StringView("DSI-2")) {
++        return QStringLiteral("DSI-2");
++    }
++    return QStringLiteral("DSI-1");
++}
++
++void writeRuntimePanelOutput(const QString &output)
++{
++    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++    if (runtimeDir.isEmpty()) {
++        return;
++    }
++    QDir().mkpath(runtimeDir);
++    QFile file(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
++    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
++        file.write(output.toUtf8() + '\n');
++    }
++}
++}
++
+ K_PLUGIN_CLASS_WITH_JSON(PlasmaKeyboardKcm, "kcm_plasmakeyboard.json")
+ 
+ PlasmaKeyboardKcm::PlasmaKeyboardKcm(QObject *parent, const KPluginMetaData &metaData)
+@@ -132,6 +162,93 @@ bool PlasmaKeyboardKcm::diacriticsPopupEnabled() const
+     return m_diacriticsPopupEnabled;
+ }
+ 
++QString PlasmaKeyboardKcm::panelOutput() const
++{
++    return m_panelOutput;
++}
++
++void PlasmaKeyboardKcm::setPanelOutput(const QString &panelOutput)
++{
++    const QString normalized = normalizedPanelOutput(panelOutput);
++    if (normalized == m_panelOutput) {
++        return;
++    }
++
++    m_panelOutput = normalized;
++    Q_EMIT panelOutputChanged();
++
++    setNeedsSave(true);
++}
++
++bool PlasmaKeyboardKcm::panelFillScreenWidth() const
++{
++    return m_panelFillScreenWidth;
++}
++
++void PlasmaKeyboardKcm::setPanelFillScreenWidth(bool panelFillScreenWidth)
++{
++    if (panelFillScreenWidth == m_panelFillScreenWidth) {
++        return;
++    }
++
++    m_panelFillScreenWidth = panelFillScreenWidth;
++    Q_EMIT panelFillScreenWidthChanged();
++
++    setNeedsSave(true);
++}
++
++int PlasmaKeyboardKcm::panelHeightPercent() const
++{
++    return m_panelHeightPercent;
++}
++
++void PlasmaKeyboardKcm::setPanelHeightPercent(int panelHeightPercent)
++{
++    panelHeightPercent = std::clamp(panelHeightPercent, 50, 100);
++    if (panelHeightPercent == m_panelHeightPercent) {
++        return;
++    }
++
++    m_panelHeightPercent = panelHeightPercent;
++    Q_EMIT panelHeightPercentChanged();
++
++    setNeedsSave(true);
++}
++
++bool PlasmaKeyboardKcm::showFunctionRow() const
++{
++    return m_showFunctionRow;
++}
++
++void PlasmaKeyboardKcm::setShowFunctionRow(bool showFunctionRow)
++{
++    if (showFunctionRow == m_showFunctionRow) {
++        return;
++    }
++
++    m_showFunctionRow = showFunctionRow;
++    Q_EMIT showFunctionRowChanged();
++
++    setNeedsSave(true);
++}
++
++bool PlasmaKeyboardKcm::showNumberRow() const
++{
++    return m_showNumberRow;
++}
++
++void PlasmaKeyboardKcm::setShowNumberRow(bool showNumberRow)
++{
++    if (showNumberRow == m_showNumberRow) {
++        return;
++    }
++
++    m_showNumberRow = showNumberRow;
++    Q_EMIT showNumberRowChanged();
++
++    setNeedsSave(true);
++}
++
+ void PlasmaKeyboardKcm::setDiacriticsPopupEnabled(bool enabled)
+ {
+     if (enabled == m_diacriticsPopupEnabled) {
+@@ -175,6 +292,11 @@ void PlasmaKeyboardKcm::load()
+     Q_EMIT enabledLocalesChanged();
+     setKeyboardNavigationEnabled(PlasmaKeyboardSettings::self()->keyboardNavigationEnabled());
+     setAutoCapitalizationEnabled(PlasmaKeyboardSettings::self()->autoCapitalizationEnabled());
++    setPanelOutput(PlasmaKeyboardSettings::self()->panelOutput());
++    setPanelFillScreenWidth(PlasmaKeyboardSettings::self()->panelFillScreenWidth());
++    setPanelHeightPercent(PlasmaKeyboardSettings::self()->panelHeightPercent());
++    setShowFunctionRow(PlasmaKeyboardSettings::self()->showFunctionRow());
++    setShowNumberRow(PlasmaKeyboardSettings::self()->showNumberRow());
+     setDiacriticsPopupEnabled(PlasmaKeyboardSettings::self()->diacriticsPopupEnabled());
+     setDiacriticsHoldThresholdMs(PlasmaKeyboardSettings::self()->diacriticsHoldThresholdMs());
+ 
+@@ -188,10 +310,17 @@ void PlasmaKeyboardKcm::save()
+     PlasmaKeyboardSettings::self()->setEnabledLocales(m_enabledLocales);
+     PlasmaKeyboardSettings::self()->setKeyboardNavigationEnabled(m_keyboardNavigationEnabled);
+     PlasmaKeyboardSettings::self()->setAutoCapitalizationEnabled(m_autoCapitalizationEnabled);
++    PlasmaKeyboardSettings::self()->setPanelOutput(m_panelOutput);
++    PlasmaKeyboardSettings::self()->setPanelFillScreenWidth(m_panelFillScreenWidth);
++    PlasmaKeyboardSettings::self()->setPanelHeightPercent(m_panelHeightPercent);
++    PlasmaKeyboardSettings::self()->setShowFunctionRow(m_showFunctionRow);
++    PlasmaKeyboardSettings::self()->setShowNumberRow(m_showNumberRow);
+     PlasmaKeyboardSettings::self()->setDiacriticsPopupEnabled(m_diacriticsPopupEnabled);
+     PlasmaKeyboardSettings::self()->setDiacriticsHoldThresholdMs(m_diacriticsHoldThresholdMs);
+     PlasmaKeyboardSettings::self()->save();
+ 
++    writeRuntimePanelOutput(m_panelOutput);
++
+     setNeedsSave(false);
+ }
+ 
+diff --git a/kcm/plasmakeyboardkcm.h b/kcm/plasmakeyboardkcm.h
+index 469bcd6..33b9acd 100644
+--- a/kcm/plasmakeyboardkcm.h
++++ b/kcm/plasmakeyboardkcm.h
+@@ -19,6 +19,11 @@ class PlasmaKeyboardKcm : public KQuickManagedConfigModule
+     Q_PROPERTY(QStringList enabledLocales READ enabledLocales NOTIFY enabledLocalesChanged)
+     Q_PROPERTY(bool keyboardNavigationEnabled READ keyboardNavigationEnabled WRITE setKeyboardNavigationEnabled NOTIFY keyboardNavigationEnabledChanged)
+     Q_PROPERTY(bool autoCapitalizationEnabled READ autoCapitalizationEnabled WRITE setAutoCapitalizationEnabled NOTIFY autoCapitalizationEnabledChanged)
++    Q_PROPERTY(QString panelOutput READ panelOutput WRITE setPanelOutput NOTIFY panelOutputChanged)
++    Q_PROPERTY(bool panelFillScreenWidth READ panelFillScreenWidth WRITE setPanelFillScreenWidth NOTIFY panelFillScreenWidthChanged)
++    Q_PROPERTY(int panelHeightPercent READ panelHeightPercent WRITE setPanelHeightPercent NOTIFY panelHeightPercentChanged)
++    Q_PROPERTY(bool showFunctionRow READ showFunctionRow WRITE setShowFunctionRow NOTIFY showFunctionRowChanged)
++    Q_PROPERTY(bool showNumberRow READ showNumberRow WRITE setShowNumberRow NOTIFY showNumberRowChanged)
+     Q_PROPERTY(bool diacriticsPopupEnabled READ diacriticsPopupEnabled WRITE setDiacriticsPopupEnabled NOTIFY diacriticsPopupEnabledChanged)
+     Q_PROPERTY(int diacriticsHoldThresholdMs READ diacriticsHoldThresholdMs WRITE setDiacriticsHoldThresholdMs NOTIFY diacriticsHoldThresholdMsChanged)
+ 
+@@ -42,6 +47,21 @@ public:
+     bool autoCapitalizationEnabled() const;
+     void setAutoCapitalizationEnabled(bool autoCapitalizationEnabled);
+ 
++    QString panelOutput() const;
++    void setPanelOutput(const QString &panelOutput);
++
++    bool panelFillScreenWidth() const;
++    void setPanelFillScreenWidth(bool panelFillScreenWidth);
++
++    int panelHeightPercent() const;
++    void setPanelHeightPercent(int panelHeightPercent);
++
++    bool showFunctionRow() const;
++    void setShowFunctionRow(bool showFunctionRow);
++
++    bool showNumberRow() const;
++    void setShowNumberRow(bool showNumberRow);
++
+     bool diacriticsPopupEnabled() const;
+     void setDiacriticsPopupEnabled(bool enabled);
+ 
+@@ -60,6 +80,11 @@ Q_SIGNALS:
+     void enabledLocalesChanged();
+     void keyboardNavigationEnabledChanged();
+     void autoCapitalizationEnabledChanged();
++    void panelOutputChanged();
++    void panelFillScreenWidthChanged();
++    void panelHeightPercentChanged();
++    void showFunctionRowChanged();
++    void showNumberRowChanged();
+     void diacriticsPopupEnabledChanged();
+     void diacriticsHoldThresholdMsChanged();
+ 
+@@ -68,6 +93,11 @@ private:
+     bool m_vibrationEnabled = true;
+     bool m_keyboardNavigationEnabled = false;
+     bool m_autoCapitalizationEnabled = true;
++    QString m_panelOutput = QStringLiteral("DSI-1");
++    bool m_panelFillScreenWidth = true;
++    int m_panelHeightPercent = 100;
++    bool m_showFunctionRow = false;
++    bool m_showNumberRow = true;
+     bool m_diacriticsPopupEnabled = true;
+     int m_diacriticsHoldThresholdMs = 600;
+ 
+diff --git a/kcm/ui/main.qml b/kcm/ui/main.qml
+index 00ae6de..705cdb1 100644
+--- a/kcm/ui/main.qml
++++ b/kcm/ui/main.qml
+@@ -74,6 +74,56 @@ KCM.ScrollViewKCM {
+             }
+         }
+ 
++        QQC2.ComboBox {
++            id: panelOutput
++            Kirigami.FormData.label: i18n("Keyboard screen:")
++            model: [i18n("Bottom screen (DSI-1)"), i18n("Top screen (DSI-2)"), i18n("Follow active screen")]
++            currentIndex: kcm.panelOutput === "DSI-2" ? 1 : kcm.panelOutput === "auto" ? 2 : 0
++
++            onActivated: kcm.panelOutput = ["DSI-1", "DSI-2", "auto"][currentIndex]
++        }
++
++        QQC2.ComboBox {
++            id: panelHeight
++            Kirigami.FormData.label: i18n("Keyboard height:")
++            model: [i18n("100%"), i18n("65%"), i18n("50%")]
++            currentIndex: kcm.panelHeightPercent === 65 ? 1 : kcm.panelHeightPercent === 50 ? 2 : 0
++
++            onActivated: kcm.panelHeightPercent = [100, 65, 50][currentIndex]
++        }
++
++        QQC2.ComboBox {
++            id: panelWidth
++            Kirigami.FormData.label: i18n("Keyboard width:")
++            model: [i18n("Full display"), i18n("Compact centered")]
++            currentIndex: kcm.panelFillScreenWidth ? 0 : 1
++
++            onActivated: kcm.panelFillScreenWidth = currentIndex === 0
++        }
++
++        QQC2.CheckBox {
++            id: showFunctionRow
++            Kirigami.FormData.label: i18n("Layout:")
++            text: i18n("Show function-key row")
++
++            checked: kcm.showFunctionRow
++            onCheckedChanged: {
++                kcm.showFunctionRow = checked;
++                checked = Qt.binding(() => kcm.showFunctionRow);
++            }
++        }
++
++        QQC2.CheckBox {
++            id: showNumberRow
++            text: i18n("Show number row")
++
++            checked: kcm.showNumberRow
++            onCheckedChanged: {
++                kcm.showNumberRow = checked;
++                checked = Qt.binding(() => kcm.showNumberRow);
++            }
++        }
++
+         QQC2.CheckBox {
+             id: diacriticsCheckbox
+             Kirigami.FormData.label: i18n("Alternate characters:")
+diff --git a/src/main.cpp b/src/main.cpp
+index 7f51c24..dda7a02 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <QCommandLineParser>
+ #include <QDir>
++#include <QFile>
+ #include <QGuiApplication>
+ #include <QQmlApplicationEngine>
+ #include <QQuickWindow>
+@@ -75,15 +76,40 @@ int main(int argc, char **argv)
+         PlasmaKeyboardSettings::self()->setVibrationEnabled(false);
+     }
+ 
++    const auto syncRuntimeOutput = [](bool onlyIfMissing) {
++        const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++        if (runtimeDir.isEmpty()) {
++            return;
++        }
++        const QString outputPath = runtimeDir + QStringLiteral("/thorch-vkbd-output");
++        if (onlyIfMissing && QFile::exists(outputPath)) {
++            return;
++        }
++        QString desired = PlasmaKeyboardSettings::self()->panelOutput().trimmed();
++        if (desired.isEmpty()) {
++            desired = QStringLiteral("DSI-1");
++        }
++        QDir().mkpath(runtimeDir);
++        QFile file(outputPath);
++        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
++            file.write(desired.toUtf8() + '\n');
++        }
++    };
++    syncRuntimeOutput(true);
++
+     // Listen to config updates from kcm, and reparse
+     auto watcher = KConfigWatcher::create(PlasmaKeyboardSettings::self()->sharedConfig());
+     // clang-format off
+     QObject::connect(watcher.get(),
+         &KConfigWatcher::configChanged,
+         &application,
+-        [](const KConfigGroup &, const QByteArrayList &) {
++        [syncRuntimeOutput](const KConfigGroup &, const QByteArrayList &) {
++            const QString previousOutput = PlasmaKeyboardSettings::self()->panelOutput();
+             PlasmaKeyboardSettings::self()->sharedConfig()->reparseConfiguration();
+             PlasmaKeyboardSettings::self()->load();
++            if (PlasmaKeyboardSettings::self()->panelOutput() != previousOutput) {
++                syncRuntimeOutput(false);
++            }
+         });
+     // clang-format on
+ 
+diff --git a/src/plasmakeyboardsettings.kcfg b/src/plasmakeyboardsettings.kcfg
+index 74a5b3b..7738109 100644
+--- a/src/plasmakeyboardsettings.kcfg
++++ b/src/plasmakeyboardsettings.kcfg
+@@ -33,6 +33,24 @@
+             <label>Whether the keyboard panel fills the screen width.</label>
+             <default>true</default>
+         </entry>
++        <entry key="panelOutput" type="String">
++            <label>Preferred Wayland connector for the virtual keyboard ("DSI-1", "DSI-2", or "auto").</label>
++            <default>DSI-1</default>
++        </entry>
++        <entry key="panelHeightPercent" type="Int">
++            <label>Percentage of the output height occupied by the keyboard panel.</label>
++            <min>50</min>
++            <max>100</max>
++            <default>100</default>
++        </entry>
++        <entry key="showFunctionRow" type="Bool">
++            <label>Whether the function-key row is shown.</label>
++            <default>false</default>
++        </entry>
++        <entry key="showNumberRow" type="Bool">
++            <label>Whether the number row is shown.</label>
++            <default>true</default>
++        </entry>
+         <entry key="diacriticsPopupEnabled" type="Bool">
+             <label>Whether holding a physical key shows diacritic options.</label>
+             <default>true</default>
+diff --git a/src/qmlplugin/BreezeConstants.qml b/src/qmlplugin/BreezeConstants.qml
+index 5385d62..36c1efc 100644
+--- a/src/qmlplugin/BreezeConstants.qml
++++ b/src/qmlplugin/BreezeConstants.qml
+@@ -12,39 +12,47 @@ QtObject {
+     property real scaleHint
+ 
+     readonly property string fontFamily: Kirigami.Theme.defaultFont.family
+-    readonly property real keyBackgroundMargin: Math.round(8 * scaleHint)
+-    readonly property real keyContentMargin: Math.round(40 * scaleHint)
++    readonly property real keyBackgroundMargin: Math.max(1, Math.round(3 * scaleHint))
++    readonly property real keyContentMargin: Math.round(14 * scaleHint)
+     readonly property real keyIconScale: scaleHint * 0.8
+ 
+-    property color primaryColor: Kirigami.Theme.backgroundColor
+-    property color primaryLightColor: Qt.lighter(primaryColor, 1.3)
+-    property color primaryDarkColor: Qt.darker(primaryColor, 1.3)
+-    property color textOnPrimaryColor: Kirigami.Theme.textColor
+-    property color secondaryColor: Kirigami.Theme.backgroundColor
+-    property color secondaryLightColor: Qt.lighter(secondaryColor, 1.3)
+-    property color secondaryDarkColor: Qt.darker(secondaryColor, 1.3)
+-    property color textOnSecondaryColor: Kirigami.Theme.textColor
++    property color primaryColor: "#000000"
++    property color primaryLightColor: "#171b1f"
++    property color primaryDarkColor: "#263941"
++    property color textOnPrimaryColor: "#f6fafc"
++    property color secondaryColor: "#13252b"
++    property color secondaryLightColor: "#064455"
++    property color secondaryDarkColor: "#0b171b"
++    property color textOnSecondaryColor: "#f6fafc"
+ 
+     property color keyboardBackgroundColor: primaryColor
+     property color normalKeyBackgroundColor: primaryLightColor
+     property color normalKeyPressedBackgroundColor: primaryDarkColor
+-    property color highlightedKeyBackgroundColor: primaryLightColor
+-    property color capsLockKeyAccentColor: secondaryColor
++    property color highlightedKeyBackgroundColor: secondaryLightColor
++    property color modifierKeyBackgroundColor: secondaryColor
++    property color actionKeyBackgroundColor: "#182831"
++    property color capsLockKeyAccentColor: Kirigami.Theme.highlightColor
+     property color modeKeyAccentColor: textOnPrimaryColor
+     property color keyTextColor: textOnPrimaryColor
+-    property color keySmallTextColor: textOnPrimaryColor
+-    property color popupBackgroundColor: secondaryColor
++    property color keySmallTextColor: "#a8b4ba"
++    property color normalKeyBorderColor: "#39444a"
++    property color modifierKeyBorderColor: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.38)
++    property color actionKeyBorderColor: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.72)
++    property color highlightedKeyBorderColor: Kirigami.Theme.highlightColor
++    property color pressedKeyBorderColor: Kirigami.Theme.highlightColor
++    readonly property real keyBorderWidth: Math.max(1, Math.round(scaleHint))
++    property color popupBackgroundColor: "#11181c"
+     property color popupBorderColor: Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.textColor, secondaryColor, 0.9)
+     property color popupTextColor: textOnSecondaryColor
+     property color popupTextSelectedColor: textOnSecondaryColor
+     property color popupHighlightBorderColor: Kirigami.Theme.highlightColor
+     property color popupHighlightColor: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.3)
+     property color selectionListTextColor: textOnPrimaryColor
+-    property color selectionListSeparatorColor: primaryLightColor
++    property color selectionListSeparatorColor: "#253036"
+     property color selectionListBackgroundColor: primaryColor
+     property color navigationHighlightColor: Qt.rgba(navigationHighlightBorderColor.r, navigationHighlightBorderColor.g, navigationHighlightBorderColor.b, 0.3)
+     property color navigationHighlightBorderColor: Kirigami.Theme.highlightColor
+ 
+-    readonly property real buttonRadius: Kirigami.Units.cornerRadius
++    readonly property real buttonRadius: Math.max(Kirigami.Units.cornerRadius, Math.round(7 * scaleHint))
+     readonly property real popupRadius: Kirigami.Units.cornerRadius
+ }
+diff --git a/src/qmlplugin/BreezeKeyPanel.qml b/src/qmlplugin/BreezeKeyPanel.qml
+index 0078f80..15fe798 100644
+--- a/src/qmlplugin/BreezeKeyPanel.qml
++++ b/src/qmlplugin/BreezeKeyPanel.qml
+@@ -20,11 +20,33 @@ KeyPanel {
+ 
+     property real radius: BreezeConstants.buttonRadius
+ 
++    readonly property int accent: control && control.thorchAccent !== undefined ? control.thorchAccent : 0
++
++    readonly property color borderColor: {
++        if (control && control.pressed) {
++            return BreezeConstants.pressedKeyBorderColor;
++        } else if (control && control.highlighted) {
++            return BreezeConstants.highlightedKeyBorderColor;
++        } else if (accent === 1) {
++            return BreezeConstants.modifierKeyBorderColor;
++        } else if (accent === 2) {
++            return BreezeConstants.actionKeyBorderColor;
++        }
++        return BreezeConstants.normalKeyBorderColor;
++    }
++    readonly property real borderWidth: control && control.highlighted
++        ? Math.max(2, BreezeConstants.keyBorderWidth)
++        : BreezeConstants.keyBorderWidth
++
+     property color color: {
+         if (control && control.pressed) {
+             return BreezeConstants.normalKeyPressedBackgroundColor;
+         } else if (control && control.highlighted) {
+             return BreezeConstants.highlightedKeyBackgroundColor;
++        } else if (accent === 1) {
++            return BreezeConstants.modifierKeyBackgroundColor;
++        } else if (accent === 2) {
++            return BreezeConstants.actionKeyBackgroundColor;
+         }
+         return BreezeConstants.normalKeyBackgroundColor;
+     }
+@@ -40,10 +62,39 @@ KeyPanel {
+             color: root.color
+             radius: root.radius
+ 
++            border.color: root.borderColor
++            border.width: root.borderWidth
++
+             // Shadow
+-            shadow.color: Qt.rgba(0, 0, 0, 0.2)
+-            shadow.size: 3
++            shadow.color: Qt.rgba(0, 0, 0, 0.5)
++            shadow.size: 2
+             shadow.yOffset: 1
++
++            Rectangle {
++                anchors {
++                    top: parent.top
++                    left: parent.left
++                    right: parent.right
++                    topMargin: Math.max(2, root.radius / 3)
++                    leftMargin: root.radius
++                    rightMargin: root.radius
++                }
++                height: Math.max(1, Math.round(BreezeConstants.scaleHint))
++                color: Qt.rgba(1, 1, 1, 0.08)
++            }
++        }
++
++        Rectangle {
++            visible: root.control && root.control.highlighted && root.accent === 1
++            anchors {
++                top: parent.top
++                left: parent.left
++                margins: Math.max(5, Math.round(7 * BreezeConstants.scaleHint))
++            }
++            width: Math.max(5, Math.round(6 * BreezeConstants.scaleHint))
++            height: width
++            radius: width / 2
++            color: BreezeConstants.highlightedKeyBorderColor
+         }
+     }
+ 
+diff --git a/src/styles/breeze/style.qml b/src/styles/breeze/style.qml
+index 3c31aef..3d21ab6 100644
+--- a/src/styles/breeze/style.qml
++++ b/src/styles/breeze/style.qml
+@@ -50,8 +50,16 @@ KeyboardStyle {
+         }
+     }
+ 
+-    // Always have the keyboard panel be 30% of the screen height, or 150px (whichever is larger)
+-    readonly property real targetKeyboardHeight: Math.max(Screen.height * 0.3, 150)
++    // Thorch uses the lower panel as a dedicated keyboard surface by default.
++    // The top display owns Plasma's desktop panel; size against usable area
++    // so full-height mode does not sit behind it.
++    readonly property real thorchAvailableScreenHeight: Screen.name === "DSI-2"
++        ? Screen.desktopAvailableHeight
++        : Screen.height
++    readonly property real targetKeyboardHeight: Math.min(
++        thorchAvailableScreenHeight,
++        Math.max(thorchAvailableScreenHeight * PlasmaKeyboardSettings.panelHeightPercent / 100.0, 200)
++    )
+ 
+     // The value to multiply the height by to get the width
+     readonly property real aspectRatio: {
+@@ -61,8 +69,8 @@ KeyboardStyle {
+             return fillScreenWidth;
+         }
+ 
+-        const targetAspectRatio = 3.0; // Target width = 3 * height
+-        return Math.min(fillScreenWidth, targetAspectRatio);
++        // Keep compact mode visibly detached even on Thor's near-square lower display.
++        return fillScreenWidth * 0.8;
+     }
+ 
+     // Calculate width based on the height so that the keyboard height is always targetKeyboardHeight
+@@ -130,12 +138,15 @@ KeyboardStyle {
+                 text: control.displayText
+                 color: theme.keyTextColor
+                 horizontalAlignment: Text.AlignHCenter
+-                verticalAlignment: control.displayText.length > 1 ? Text.AlignVCenter : Text.AlignBottom
+-                anchors.centerIn: parent
++                verticalAlignment: Text.AlignVCenter
++                anchors.fill: parent
++                anchors.margins: 6 * scaleHint
++                fontSizeMode: Text.Fit
++                minimumPixelSize: Math.max(10, 16 * scaleHint)
+                 font {
+                     family: theme.fontFamily
+-                    weight: Font.Light
+-                    pixelSize: 60 * scaleHint
++                    weight: control.functionKey ? Font.Medium : Font.DemiBold
++                    pixelSize: 44 * scaleHint
+                     capitalization: control.uppercased ? Font.AllUppercase : Font.MixedCase
+                 }
+             }

@@ -1,0 +1,11 @@
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = filesystem
+Target = thorch-bsp
+
+[Action]
+Description = Updating Thorch OS branding (/etc/os-release)...
+When = PostTransaction
+Exec = /usr/bin/install -Dm0644 /usr/lib/thorch/os-release /etc/os-release

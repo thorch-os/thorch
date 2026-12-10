@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+sysfs_root="${THORCH_SLEEP_SYSFS_ROOT:-/sys}"
+run_dir="${THORCH_SLEEP_RUN_DIR:-/run/thorch}"
+
+case "${1:-}" in
+  pre)
+    mkdir -p "${run_dir}"
+    for role_file in "${sysfs_root}"/class/usb_role/*-role-switch/role; do
+      [ -w "${role_file}" ] || continue
+      dev_name="$(basename "$(dirname "${role_file}")")"
+      saved_file="${run_dir}/usb-role.${dev_name}"
+      cat "${role_file}" > "${saved_file}" 2>/dev/null || printf 'none\n' > "${saved_file}"
+      printf 'none\n' > "${role_file}" 2>/dev/null || true
+      sleep 0.3
+      current="$(tr -d '[:space:]' < "${role_file}" 2>/dev/null || true)"
+      if [ "${current}" != "none" ]; then
+        printf 'none\n' > "${role_file}" 2>/dev/null || true
+      fi
+    done
+    ;;
+  post)
+    for saved_file in "${run_dir}"/usb-role.*; do
+      [ -r "${saved_file}" ] || continue
+      dev_name="${saved_file##*/usb-role.}"
+      role_file="${sysfs_root}/class/usb_role/${dev_name}/role"
+      restore="$(tr -d '[:space:]' < "${saved_file}")"
+      rm -f -- "${saved_file}"
+      [ -w "${role_file}" ] || continue
+      [ -n "${restore}" ] && printf '%s\n' "${restore}" > "${role_file}" 2>/dev/null || true
+    done
+    ;;
+esac

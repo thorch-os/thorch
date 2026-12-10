@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+if [[ -z "${WAYLAND_DISPLAY:-}" && -S "${XDG_RUNTIME_DIR}/wayland-0" ]]; then
+  export WAYLAND_DISPLAY=wayland-0
+fi
+
+top_output="${THORCH_TOP_OUTPUT:-DSI-2}"
+bottom_output="${THORCH_BOTTOM_OUTPUT:-DSI-1}"
+ext_output="${THORCH_EXTERNAL_OUTPUT:-DP-1}"
+second_screen_cmd="${THORCH_SECOND_SCREEN_CMD:-/usr/bin/thorch-second-screen}"
+vkbd_state_file="${THORCH_VKBD_OUTPUT_FILE:-${XDG_RUNTIME_DIR}/thorch-vkbd-output}"
+docked_state_file="${THORCH_DOCKED_STATE_FILE:-${XDG_RUNTIME_DIR}/thorch-docked-state}"
+kscreen_cmd="${THORCH_KSCREEN_DOCTOR:-kscreen-doctor}"
+drm_root="${THORCH_DRM_SYSFS_ROOT:-/sys/class/drm}"
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  thorch-screenctl status
+  thorch-screenctl top on|off|toggle
+  thorch-screenctl bottom on|off|toggle
+  thorch-screenctl docked on|off|auto
+  thorch-screenctl keyboard top|bottom|auto
+EOF
+  exit 2
+}
+
+output_id() {
+  local connector="$1"
+  "${kscreen_cmd}" -o 2>/dev/null |
+    sed -E 's/\x1b\[[0-9;]*m//g' |
+    awk -v connector="${connector}" '$1 == "Output:" && $3 == connector { print $2; exit }'
+}
+
+output_enabled() {
+  local connector="$1"
+  "${kscreen_cmd}" -o 2>/dev/null |
+    sed -E 's/\x1b\[[0-9;]*m//g' |
+    awk -v connector="${connector}" '
+      $1 == "Output:" { in_target = ($3 == connector); next }
+      in_target && /^[[:space:]]*enabled[[:space:]]*$/ { found = 1; exit }
+      END { exit !found }
+    '
+}
+
+set_output_power() {
+  local connector="$1" state="$2" id
+  id="$(output_id "${connector}" || true)"
+  [[ -n "${id}" ]] || {
+    printf 'thorch-screenctl: output %s not found\n' "${connector}" >&2
+    return 1
+  }
+  case "${state}" in
+    on) "${kscreen_cmd}" "output.${id}.enable" ;;
+    off) "${kscreen_cmd}" "output.${id}.disable" ;;
+    *) usage ;;
+  esac
+}
+
+sync_bottom_touch() {
+  local desired="$1"
+  [[ -x "${second_screen_cmd}" ]] || return 0
+  if [[ -w /run/thorch || "${EUID}" -eq 0 || "${second_screen_cmd}" != /usr/bin/* ]]; then
+    "${second_screen_cmd}" "${desired}" >/dev/null 2>&1 || true
+  fi
+}
+
+external_connected() {
+  local status_file
+  shopt -s nullglob
+  for status_file in "${drm_root}"/card*-"${ext_output}"/status "${drm_root}"/card*-DP-*/status "${drm_root}"/card*-HDMI-*/status; do
+    [[ -r "${status_file}" ]] || continue
+    if [[ "$(< "${status_file}")" == "connected" ]]; then
+      shopt -u nullglob
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
+restore_internal_layout() {
+  if command -v thorch-display-setup >/dev/null 2>&1; then
+    thorch-display-setup --reset >/dev/null 2>&1 || true
+  else
+    set_output_power "${top_output}" on || true
+    set_output_power "${bottom_output}" on || true
+  fi
+  sync_bottom_touch on
+  rm -f -- "${docked_state_file}"
+}
+
+cmd="${1:-status}"
+action="${2:-}"
+case "${cmd}" in
+  status)
+    printf 'top_output=%s\n' "${top_output}"
+    printf 'bottom_output=%s\n' "${bottom_output}"
+    printf 'external_connected=%s\n' "$(external_connected && echo yes || echo no)"
+    printf 'docked=%s\n' "$([[ -f "${docked_state_file}" ]] && echo yes || echo no)"
+    printf 'keyboard_output=%s\n' "$(cat "${vkbd_state_file}" 2>/dev/null || echo "${THORCH_VIRTUAL_KEYBOARD_CONNECTOR:-${bottom_output}}")"
+    ;;
+  top)
+    case "${action}" in
+      on|off) set_output_power "${top_output}" "${action}" ;;
+      toggle)
+        if output_enabled "${top_output}"; then
+          set_output_power "${top_output}" off
+        else
+          set_output_power "${top_output}" on
+        fi
+        ;;
+      *) usage ;;
+    esac
+    ;;
+  bottom)
+    case "${action}" in
+      toggle)
+        if output_enabled "${bottom_output}"; then
+          action="off"
+        else
+          action="on"
+        fi
+        ;;
+      on|off) ;;
+      *) usage ;;
+    esac
+    set_output_power "${bottom_output}" "${action}"
+    sync_bottom_touch "${action}"
+    ;;
+  docked)
+    case "${action}" in
+      auto)
+        if external_connected; then
+          action="on"
+        else
+          action="off"
+        fi
+        ;;
+      on|off) ;;
+      *) usage ;;
+    esac
+    if [[ "${action}" == "on" ]]; then
+      ext_id="$(output_id "${ext_output}" || true)"
+      if [[ -z "${ext_id}" ]]; then
+        printf 'thorch-screenctl: external output %s is not active; refusing to disable both internal panels\n' "${ext_output}" >&2
+        exit 1
+      fi
+      "${kscreen_cmd}" "output.${ext_id}.enable" "output.${ext_id}.primary"
+      set_output_power "${top_output}" off || true
+      set_output_power "${bottom_output}" off || true
+      sync_bottom_touch off
+      install -d -m 0700 "$(dirname "${docked_state_file}")"
+      : > "${docked_state_file}"
+    else
+      restore_internal_layout
+    fi
+    ;;
+  keyboard)
+    install -d -m 0700 "$(dirname "${vkbd_state_file}")"
+    case "${action}" in
+      top) printf '%s\n' "${top_output}" > "${vkbd_state_file}" ;;
+      bottom) printf '%s\n' "${bottom_output}" > "${vkbd_state_file}" ;;
+      auto) printf 'auto\n' > "${vkbd_state_file}" ;;
+      *) usage ;;
+    esac
+    ;;
+  *)
+    usage
+    ;;
+esac

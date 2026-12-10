@@ -143,8 +143,8 @@ contrast=4
 widgetStyle=Breeze
 
 [KScreen]
-ScaleFactor=2.5
-ScreenScaleFactors=DSI-2=2.5;DSI-1=2.5;
+ScaleFactor=2
+ScreenScaleFactors=DSI-2=2;DSI-1=2;
 
 [WM]
 activeBackground=0,0,0

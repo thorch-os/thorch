@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# thorch-bls-deploy — deploy Image, DTBs, and OpenABL BLS entries to /boot cleanly on FAT32.
+set -euo pipefail
+
+BOOT_DIR="${BOOT_DIR:-${THORCH_BOOT_DIR:-/boot}}"
+SRCROOT="${SRCROOT:-}"
+REQUIRE_MOUNT="${THORCH_BLS_REQUIRE_MOUNT:-1}"
+ROOT_PARTUUID="${ROOT_PARTUUID:-}"
+ROOT_FSTYPE="${ROOT_FSTYPE:-}"
+ROOT_FLAGS="${ROOT_FLAGS:-}"
+DTB_DEFAULT="${THORCH_DTB_DEFAULT:-qcs8550-ayn-thor.dtb}"
+MARGIN=$((8 * 1024 * 1024))
+
+say() { echo "thorch-bls-deploy: $*"; }
+die() { echo "thorch-bls-deploy: ERROR $*" >&2; exit 1; }
+
+kernel_dir="${SRCROOT}/usr/lib/thorch/kernel"
+image_src="${kernel_dir}/Image"
+
+if [[ ! -f "${image_src}" ]]; then
+  say "no ${image_src} — nothing to do"
+  exit 0
+fi
+
+if [[ "${REQUIRE_MOUNT}" == "1" ]] && ! mountpoint -q "${BOOT_DIR}"; then
+  say "${BOOT_DIR} is not mounted — skipping (build chroot?)"
+  exit 0
+fi
+
+cmdline_file="${SRCROOT}/usr/lib/thorch/kernel-cmdline"
+[[ -f "${cmdline_file}" ]] || cmdline_file="/usr/lib/thorch/kernel-cmdline"
+[[ -f "${cmdline_file}" ]] || die "missing ${cmdline_file}"
+
+if [[ -z "${ROOT_PARTUUID}" ]]; then
+  root_src="$(findmnt -no SOURCE "${SRCROOT:-/}" 2>/dev/null | sed 's/\[.*//' || true)"
+  if [[ -n "${root_src}" ]]; then
+    ROOT_PARTUUID="$(blkid -s PARTUUID -o value "${root_src}" 2>/dev/null || true)"
+  fi
+fi
+[[ -n "${ROOT_PARTUUID}" ]] || die "could not determine root PARTUUID; ${BOOT_DIR} untouched"
+
+options="$(head -n 1 "${cmdline_file}" | tr -d '\r')"
+options="$(sed -E "s|root=[^ ]*|root=PARTUUID=${ROOT_PARTUUID}|" <<<"${options}")"
+grep -q "root=PARTUUID=${ROOT_PARTUUID}" <<<"${options}" ||
+  die "${cmdline_file} missing root= token; ${BOOT_DIR} untouched"
+
+if [[ -n "${ROOT_FSTYPE}" ]]; then
+  if grep -qE '(^| )rootfstype=[^ ]*' <<<"${options}"; then
+    options="$(sed -E "s|(rootfstype=)[^ ]*|\\1${ROOT_FSTYPE}|" <<<"${options}")"
+  else
+    options="${options} rootfstype=${ROOT_FSTYPE}"
+  fi
+fi
+
+if [[ -n "${ROOT_FLAGS}" ]]; then
+  if grep -qE '(^| )rootflags=[^ ]*' <<<"${options}"; then
+    options="$(sed -E "s|(rootflags=)[^ ]*|\\1${ROOT_FLAGS}|" <<<"${options}")"
+  else
+    options="${options} rootflags=${ROOT_FLAGS}"
+  fi
+fi
+
+kver="$(cat "${kernel_dir}/kernelrelease" 2>/dev/null || echo unknown)"
+shopt -s nullglob
+dtbs=("${kernel_dir}"/dtbs/*.dtb)
+shopt -u nullglob
+(( ${#dtbs[@]} > 0 )) || die "no DTBs in ${kernel_dir}/dtbs; ${BOOT_DIR} untouched"
+[[ -f "${kernel_dir}/dtbs/${DTB_DEFAULT}" ]] ||
+  die "missing default DTB ${kernel_dir}/dtbs/${DTB_DEFAULT}"
+
+tmp="$(mktemp -d)"
+cleanup() {
+  rm -rf "${tmp}"
+  rm -f "${BOOT_DIR}"/Image*.tmp "${BOOT_DIR}"/dtbs/*.tmp \
+    "${BOOT_DIR}"/loader/*.tmp "${BOOT_DIR}"/loader/entries/*.tmp 2>/dev/null || true
+}
+trap cleanup EXIT
+
+write_entry() {
+  local out="$1" title="$2" linux_path="$3" version="${4:-}"
+  {
+    printf 'title      %s\n' "${title}"
+    [[ -n "${version}" ]] && printf 'version    %s\n' "${version}"
+    printf 'linux      %s\n' "${linux_path}"
+    printf 'devicetree /dtbs/%s\n' "${DTB_DEFAULT}"
+    printf 'options    %s\n' "${options}"
+  } > "${out}"
+}
+
+write_entry "${tmp}/thorch.conf" "Thorch" "/Image" "${kver}"
+write_entry "${tmp}/thorch-previous.conf" "Thorch (previous kernel)" "/Image.bak"
+printf 'default thorch.conf\n' > "${tmp}/loader.conf"
+
+put_fat() {
+  local src="$1" dst="$2"
+  cp -f "${src}" "${dst}.tmp"
+  sync "${dst}.tmp" 2>/dev/null || sync
+  mv -f "${dst}.tmp" "${dst}"
+}
+same_file() { [[ -f "$2" ]] && cmp -s "$1" "$2"; }
+
+mount -o remount,rw "${BOOT_DIR}" 2>/dev/null || true
+rm -f "${BOOT_DIR}"/Image*.tmp "${BOOT_DIR}"/dtbs/*.tmp \
+  "${BOOT_DIR}"/loader/*.tmp "${BOOT_DIR}"/loader/entries/*.tmp 2>/dev/null || true
+# OpenABL checks /boot/grub before /dtbs; clear any legacy grub directory.
+rm -rf "${BOOT_DIR}/boot/grub"
+
+image_new=1
+same_file "${image_src}" "${BOOT_DIR}/Image" && image_new=0
+need=0
+if [[ "${image_new}" -eq 1 ]]; then
+  need="$(stat -c%s "${image_src}")"
+  if [[ -f "${BOOT_DIR}/Image" && ! -f "${BOOT_DIR}/Image.bak" ]]; then
+    need=$((need + $(stat -c%s "${BOOT_DIR}/Image")))
+  fi
+fi
+avail="$(df -B1 --output=avail "${BOOT_DIR}" | tail -n1 | tr -d ' ')"
+(( need + MARGIN <= avail )) ||
+  die "${BOOT_DIR} needs $(((need + MARGIN) >> 20)) MiB free, has $((avail >> 20)) MiB"
+
+mkdir -p "${BOOT_DIR}/dtbs" "${BOOT_DIR}/loader/entries"
+
+if [[ "${image_new}" -eq 1 ]]; then
+  [[ -f "${BOOT_DIR}/Image" ]] && put_fat "${BOOT_DIR}/Image" "${BOOT_DIR}/Image.bak"
+  put_fat "${image_src}" "${BOOT_DIR}/Image"
+  say "deployed ${BOOT_DIR}/Image (${kver})"
+fi
+
+for d in "${dtbs[@]}"; do
+  base="$(basename "${d}")"
+  same_file "${d}" "${BOOT_DIR}/dtbs/${base}" && continue
+  put_fat "${d}" "${BOOT_DIR}/dtbs/${base}"
+done
+shopt -s nullglob
+for existing in "${BOOT_DIR}"/dtbs/*.dtb; do
+  base="$(basename "${existing}")"
+  [[ -f "${kernel_dir}/dtbs/${base}" ]] || rm -f "${existing}"
+done
+shopt -u nullglob
+
+entries=(thorch.conf)
+if [[ -f "${BOOT_DIR}/Image.bak" ]]; then
+  entries+=(thorch-previous.conf)
+else
+  rm -f "${BOOT_DIR}/loader/entries/thorch-previous.conf"
+fi
+for f in "${entries[@]}"; do
+  same_file "${tmp}/${f}" "${BOOT_DIR}/loader/entries/${f}" && continue
+  put_fat "${tmp}/${f}" "${BOOT_DIR}/loader/entries/${f}"
+done
+same_file "${tmp}/loader.conf" "${BOOT_DIR}/loader/loader.conf" ||
+  put_fat "${tmp}/loader.conf" "${BOOT_DIR}/loader/loader.conf"
+
+sync
+say "BLS entry ready: ${BOOT_DIR}/loader/entries/thorch.conf (root=PARTUUID=${ROOT_PARTUUID})"

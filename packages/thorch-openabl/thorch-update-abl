@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# Manage and flash OpenABL on AYN Thor (SM8550).
+set -euo pipefail
+
+kit_dir="${THORCH_ABL_KIT_DIR:-/usr/share/thorch/openabl}"
+boot_dir="${THORCH_BOOT_DIR:-/boot}"
+esrt_dir="${THORCH_ESRT_DIR:-/sys/firmware/efi/esrt}"
+ps_dir="${THORCH_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+dt_base="${THORCH_DT_BASE:-/sys/firmware/devicetree/base}"
+openabl_update_bin="${THORCH_OPENABL_UPDATE:-/usr/bin/openabl-update}"
+
+elf="${kit_dir}/abl_signed-SM8550.elf"
+openabl_class="c02d2ab2-3223-42be-9608-e280"
+min_openabl="1.2"
+min_battery=30
+
+assume_yes=0
+status_only=0
+mode="direct"
+
+usage() {
+  cat >&2 <<'EOF'
+usage: thorch-update-abl [--status | --stage | --direct] [--yes] [--boot-dir DIR]
+
+Options:
+  --status        print OpenABL ESRT and abl_a/abl_b slot state (key=value)
+  --stage         stage OpenABL ELF on /boot/openabl/update/ via openabl-update
+                  (recommended when already running OpenABL >= 1.2)
+  --direct        directly flash abl_a/abl_b after backing up slots (default)
+  -y, --yes       skip interactive FLASH prompt
+  --boot-dir DIR  override boot mountpoint (default: /boot)
+EOF
+}
+
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --status) status_only=1; shift ;;
+    --stage) mode="stage"; shift ;;
+    --direct) mode="direct"; shift ;;
+    -y|--yes) assume_yes=1; shift ;;
+    --boot-dir) boot_dir="${2:?--boot-dir requires a path}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+die() { echo "thorch-update-abl: error: $*" >&2; exit 1; }
+say() { [[ "${status_only}" == "1" ]] || echo "thorch-update-abl: $*"; }
+
+running_openabl() {
+  local entry fw_class raw
+  shopt -s nullglob
+  for entry in "${esrt_dir}"/entries/entry*; do
+    [[ -r "${entry}/fw_class" ]] || continue
+    fw_class="$(tr 'A-F' 'a-f' < "${entry}/fw_class" 2>/dev/null || true)"
+    [[ "${fw_class}" == "${openabl_class}"* ]] || continue
+    raw="$(cat "${entry}/fw_version" 2>/dev/null || true)"
+    [[ "${raw}" =~ ^[0-9]+$ ]] || continue
+    printf '%d.%d\n' "$((raw >> 16))" "$((raw & 0xffff))"
+    shopt -u nullglob
+    return 0
+  done
+  shopt -u nullglob
+  return 1
+}
+
+needs_openabl() {
+  local state="$1" running="$2"
+  [[ "${state}" == "uptodate" ]] && { echo 0; return; }
+  if [[ -n "${running}" ]] &&
+      [[ "$(printf '%s\n%s\n' "${min_openabl}" "${running}" | sort -V | head -n1)" == "${min_openabl}" ]]; then
+    echo 0
+    return
+  fi
+  echo 1
+}
+
+running="$(running_openabl || true)"
+menu_reboot=0
+if [[ -n "$(find "${dt_base}" -name mode-bootloader -print -quit 2>/dev/null || true)" ]]; then
+  menu_reboot=1
+fi
+
+if [[ ! -f "${elf}" ]]; then
+  if [[ "${status_only}" == "1" ]]; then
+    printf 'state=nokit\nrunning_openabl=%s\nneeds_openabl=%s\nmenu_reboot=%s\n' \
+      "${running}" "$(needs_openabl nokit "${running}")" "${menu_reboot}"
+    exit 0
+  fi
+  die "missing OpenABL payload at ${elf}"
+fi
+
+shipped_ver="$(cat "${kit_dir}/version" 2>/dev/null || echo unknown)"
+sum_elf="$(sha256sum "${elf}" | awk '{print $1}')"
+elf_size="$(stat -c%s "${elf}")"
+
+abl_a="${THORCH_ABL_A:-$(blkid -t PARTLABEL=abl_a -o device 2>/dev/null | head -n1 || true)}"
+abl_b="${THORCH_ABL_B:-$(blkid -t PARTLABEL=abl_b -o device 2>/dev/null | head -n1 || true)}"
+
+if [[ ! -e "${abl_a:-}" || ! -e "${abl_b:-}" ]]; then
+  if [[ "${status_only}" == "1" ]]; then
+    printf 'state=nopart\nshipped_version=%s\nshipped_sum=%s\nrunning_openabl=%s\nneeds_openabl=%s\nmenu_reboot=%s\n' \
+      "${shipped_ver}" "${sum_elf:0:7}" "${running}" "$(needs_openabl nopart "${running}")" "${menu_reboot}"
+    exit 0
+  fi
+  die "abl_a/abl_b partitions not found"
+fi
+
+if [[ -b "${abl_a}" ]]; then
+  size_a="$(blockdev --getsize64 "${abl_a}")"
+  size_b="$(blockdev --getsize64 "${abl_b}")"
+else
+  size_a="$(stat -c%s "${abl_a}")"
+  size_b="$(stat -c%s "${abl_b}")"
+fi
+(( elf_size <= size_a )) || die "${elf} (${elf_size} B) exceeds abl_a (${size_a} B)"
+(( elf_size <= size_b )) || die "${elf} (${elf_size} B) exceeds abl_b (${size_b} B)"
+
+slot_sum() {
+  dd if="$1" bs=1M iflag=count_bytes count="${elf_size}" status=none | sha256sum | awk '{print $1}'
+}
+
+sum_a="$(slot_sum "${abl_a}")"
+sum_b="$(slot_sum "${abl_b}")"
+
+if [[ "${sum_a}" == "${sum_elf}" && "${sum_b}" == "${sum_elf}" ]]; then
+  state=uptodate
+elif [[ "${sum_a}" == "${sum_b}" ]]; then
+  state=differs
+else
+  state=mixed
+fi
+
+if [[ "${status_only}" == "1" ]]; then
+  cat <<EOF
+state=${state}
+soc=SM8550
+shipped_version=${shipped_ver}
+shipped_sum=${sum_elf:0:7}
+running_openabl=${running}
+needs_openabl=$(needs_openabl "${state}" "${running}")
+menu_reboot=${menu_reboot}
+current_a=${sum_a:0:7}
+current_b=${sum_b:0:7}
+EOF
+  exit 0
+fi
+
+if [[ "${state}" == "uptodate" ]]; then
+  say "ABL slots already match OpenABL v${shipped_ver} (${sum_elf:0:7})"
+  exit 0
+fi
+
+if [[ "${mode}" == "stage" ]]; then
+  [[ -n "${running}" ]] || die "--stage requires booting through OpenABL first; use --direct to switch from stock/ROCKNIX ABL"
+  exec "${openabl_update_bin}" --esp "${boot_dir}" "${elf}"
+fi
+
+# Verify power safety before direct slot writes.
+on_ac=0
+battery=""
+shopt -s nullglob
+for ps in "${ps_dir}"/*; do
+  [[ -r "${ps}/type" ]] || continue
+  case "$(cat "${ps}/type" 2>/dev/null || true)" in
+    Mains|USB|USB_PD|USB_PD_DRP)
+      [[ "$(cat "${ps}/online" 2>/dev/null || echo 0)" == "1" ]] && on_ac=1
+      ;;
+    Battery)
+      battery="$(cat "${ps}/capacity" 2>/dev/null || true)"
+      ;;
+  esac
+done
+shopt -u nullglob
+if [[ "${on_ac}" != "1" && -n "${battery}" ]] && (( battery < min_battery )); then
+  die "battery at ${battery}% and not charging; charge to ${min_battery}% or plug in first"
+fi
+
+say "abl_a=${abl_a} (${sum_a:0:7}), abl_b=${abl_b} (${sum_b:0:7}), shipped=${sum_elf:0:7} (v${shipped_ver})"
+if [[ "${assume_yes}" != "1" ]]; then
+  cat >&2 <<'WARN'
+WARNING: This flashes both internal abl_a and abl_b partitions.
+Do not power off while writing. Interrupted writes require EDL to recover.
+WARN
+  read -rp "Type FLASH to continue: " ans || die "aborted"
+  [[ "${ans}" == "FLASH" ]] || die "aborted"
+fi
+
+backup_dir="${boot_dir}/openabl"
+if [[ "${THORCH_ABL_BACKUP_REQUIRE_MOUNT:-1}" == "0" || -d "${boot_dir}" ]] &&
+   { [[ "${THORCH_ABL_BACKUP_REQUIRE_MOUNT:-1}" == "0" ]] || mountpoint -q "${boot_dir}"; }; then
+  install -d "${backup_dir}"
+  for slot in a b; do
+    dev_var="abl_${slot}"
+    dst="${backup_dir}/abl_${slot}.img"
+    if [[ -f "${dst}" ]]; then
+      say "preserving existing backup ${dst}"
+    else
+      say "backing up abl_${slot} -> ${dst}"
+      dd if="${!dev_var}" of="${dst}" bs=1M conv=fsync status=none
+    fi
+  done
+else
+  say "warning: ${boot_dir} is not mounted; flashing without saving a backup there"
+fi
+
+flash_slot() {
+  local dev="$1" name="$2" got
+  say "writing ${name} (${dev})..."
+  dd if="${elf}" of="${dev}" bs=1M conv=fsync,notrunc status=none
+  sync
+  got="$(slot_sum "${dev}")"
+  [[ "${got}" == "${sum_elf}" ]] || die "${name} readback mismatch (${got:0:7} != ${sum_elf:0:7})"
+  say "${name} verified (${got:0:7})"
+}
+
+flash_slot "${abl_a}" abl_a
+flash_slot "${abl_b}" abl_b
+sync
+say "OpenABL v${shipped_ver} flashed cleanly. Reboot to apply."

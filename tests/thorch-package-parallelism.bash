@@ -6,8 +6,9 @@ config="${root}/config/thorch.conf"
 builder="${root}/scripts/build-packages.sh"
 makefile="${root}/Makefile"
 build_docs="${root}/docs/build.md"
-kwin_pkgbuild="${root}/packages/kwin/PKGBUILD"
-keyboard_pkgbuild="${root}/packages/plasma-keyboard/PKGBUILD"
+kwin_pkgbuild="${root}/packages/thorch-kwin/PKGBUILD"
+keyboard_pkgbuild="${root}/packages/thorch-plasma-keyboard/PKGBUILD"
+firstboot_pkgbuild="${root}/packages/thorch-firstboot/PKGBUILD"
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -25,7 +26,7 @@ grep -q 'THORCH_PACKAGE_JOBS' "${makefile}" ||
 grep -q '`THORCH_PACKAGE_JOBS`' "${build_docs}" ||
   fail "package build parallelism is not documented"
 
-for pkgbuild in "${kwin_pkgbuild}" "${keyboard_pkgbuild}"; do
+for pkgbuild in "${kwin_pkgbuild}" "${keyboard_pkgbuild}" "${firstboot_pkgbuild}"; do
   ! grep -Eq -- '--parallel[[:space:]]+[0-9]+' "${pkgbuild}" ||
     fail "${pkgbuild#"${root}/"} overrides THORCH_PACKAGE_JOBS with a fixed CMake job count"
 done

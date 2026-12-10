@@ -1,0 +1,126 @@
+# Maintainer: Thorch contributors
+#
+# Arch Linux ARM kwin 6.8.4 with dual-screen bottom virtual keyboard connector
+# routing and X11-windowed nested touch fix (epoch=1 outranks stock ALARM kwin).
+
+pkgname=thorch-kwin
+epoch=1
+pkgver=6.8.4
+_dirver=6.8.4
+pkgrel=1
+pkgdesc='An easy to use, but flexible, Wayland compositor (Thorch bottom-screen input panel routing)'
+arch=(aarch64)
+url='https://kde.org/plasma-desktop/'
+license=(LGPL-2.0-or-later)
+provides=("kwin=${pkgver}")
+conflicts=(kwin)
+replaces=(kwin)
+depends=(
+  aurorae
+  breeze
+  glibc
+  iio-sensor-proxy
+  kauth
+  kcmutils
+  kcolorscheme
+  kconfig
+  kcoreaddons
+  kcrash
+  kdbusaddons
+  kdeclarative
+  kdecoration
+  kglobalaccel
+  kglobalacceld
+  kguiaddons
+  ki18n
+  kidletime
+  kirigami
+  kitemmodels
+  knewstuff
+  knighttime
+  knotifications
+  kpackage
+  kquickcharts
+  krunner
+  kscreenlocker
+  kservice
+  ksvg
+  kwayland
+  kwidgetsaddons
+  kwindowsystem
+  kxmlgui
+  lcms2
+  libcanberra
+  libdisplay-info
+  libdrm
+  libei
+  libepoxy
+  libevdev
+  libgcc
+  libinput
+  libpipewire
+  libplasma
+  libqaccessibilityclient-qt6
+  libstdc++
+  libxcb
+  libxcvt
+  libxkbcommon
+  mesa
+  milou
+  pipewire-session-manager
+  plasma-activities
+  qt6-5compat
+  qt6-base
+  qt6-declarative
+  qt6-svg
+  qt6-tools
+  systemd-libs
+  vulkan-icd-loader
+  wayland
+  xcb-util-keysyms
+  xcb-util-wm
+)
+makedepends=(
+  extra-cmake-modules
+  kdoctools
+  krunner
+  plasma-wayland-protocols
+  python
+  vulkan-headers
+  wayland-protocols
+  xorg-xwayland
+)
+optdepends=(
+  'plasma-keyboard: virtual keyboard'
+)
+groups=(plasma)
+source=(
+  "https://download.kde.org/stable/plasma/${_dirver}/kwin-${pkgver}.tar.xz"
+  '0001-input-panel-allow-configuring-output-by-env.patch'
+  '0002-x11-windowed-select-touch-events.patch'
+  '0003-gamecontroller-reconcile-usage-count-from-proc.patch'
+)
+sha256sums=(
+  'f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+)
+
+prepare() {
+  cd "kwin-${pkgver}"
+  patch -p1 < "${srcdir}/0001-input-panel-allow-configuring-output-by-env.patch"
+  patch -p1 < "${srcdir}/0002-x11-windowed-select-touch-events.patch"
+  patch -p1 < "${srcdir}/0003-gamecontroller-reconcile-usage-count-from-proc.patch"
+}
+
+build() {
+  cmake -B build -S "kwin-${pkgver}" \
+    -DKDE_INSTALL_LIBEXECDIR=lib \
+    -DBUILD_TESTING=OFF
+  cmake --build build
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+}

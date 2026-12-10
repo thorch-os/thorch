@@ -9,8 +9,7 @@ QS.QuickSetting {
     id: root
 
     text: i18n("RGB")
-    status: actionRunning ? (rgbEnabled ? i18n("Turning RGB off") : i18n("Restoring RGB"))
-                          : idleStatus
+    status: actionRunning ? (rgbEnabled ? i18n("Turning RGB off") : i18n("Restoring RGB")) : idleStatus
     icon: "preferences-color"
     enabled: rgbEnabled
 
@@ -75,7 +74,7 @@ QS.QuickSetting {
     }
 
     Timer {
-        interval: 3000
+        interval: 30000
         running: true
         repeat: true
         triggeredOnStart: true
