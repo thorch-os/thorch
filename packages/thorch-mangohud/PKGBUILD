@@ -4,14 +4,17 @@
 # frame-paced mangoapp redraw, and unreadable fdinfo fixes.
 
 pkgname=thorch-mangohud
+epoch=1
 pkgver=0.8.4
-pkgrel=2
+pkgrel=3
+_commit=992103e4fb744897826de04ea00a2f71e7018214
 pkgdesc='Vulkan/OpenGL performance overlay and mangoapp for AYN Thor / SM8550'
 arch=(aarch64)
 url='https://github.com/flightlessmango/MangoHud'
 license=(MIT)
 depends=(
-  gcc-libs
+  libgcc
+  libstdc++
   glfw
   glibc
   libcap
@@ -41,11 +44,12 @@ makedepends=(
   wayland
   wayland-protocols
 )
-provides=("mangohud=${pkgver}-${pkgrel}")
+provides=("mangohud=${epoch}:${pkgver}-${pkgrel}")
 conflicts=(mangohud)
 replaces=(mangohud)
 source=(
-  "MangoHud::git+https://github.com/flightlessmango/MangoHud.git#tag=v${pkgver}"
+  "MangoHud::git+https://github.com/flightlessmango/MangoHud.git#commit=${_commit}"
+  'MangoHud.conf'
   '0001-Qualcomm-GPU-support.patch'
   '0002-GPU-devfreq.patch'
   '0003-Battery-name.patch'
@@ -56,7 +60,16 @@ source=(
   '0008-gpu_fdinfo-skip-unreadable-fdinfo.patch'
 )
 sha256sums=(
-  'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+  'SKIP'
+  'cef3032c3a4fd05d679ad86395cb0128d4546a6d2d84d02d7c45684132ba0681'
+  'b2ca605b6771b52e3ee7db7e579f233f00592896210021349c4a9fdbcceabd5b'
+  'dca621cc219726e9312303a1d606b26943203d6ba666802312f84ba5efad4275'
+  '7b1bb759b57a4e6ea8b67896a57ad0aaf0aa4032abbd9426e67b4811927f6b2c'
+  '455ec27c56990ae3e27d5cca59724a0b5ed207bbcb2724b4a5fe1b02c2638e7b'
+  '62eeb550fd1f46699b75201d767224ad072dddeb6d55771ad78d72b14d0231a5'
+  'dead205469557f9b9db9b8ad81f80c1d178f2c428544fb298037517a4fc40cba'
+  '456829da3154dcac87bb0b2043ff66c9d13bf62220c5ddd8e3e969c1f9b277d8'
+  '5e295bf048133b5b3d9e3a0dc1494c281ef5d1501977a18bc202d65447664439'
 )
 
 prepare() {
@@ -87,5 +100,6 @@ build() {
 package() {
   cd MangoHud
   meson install -C build --destdir "${pkgdir}"
+  install -Dm644 "${srcdir}/MangoHud.conf" "${pkgdir}/usr/share/thorch/mangohud/MangoHud.conf"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

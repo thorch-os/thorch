@@ -60,16 +60,23 @@ run_apply() {
     "${helper}" "$@"
 }
 
-# Reject traversal timezone, bad hostname, and root/non-wheel user
+# Reject traversal timezone, bad hostname, empty password, and root/non-wheel user
 if run_apply --timezone ../../etc/passwd >/dev/null 2>&1; then
   fail "thorch-firstboot-apply accepted path traversal in timezone"
 fi
 if run_apply --hostname 'bad host!' >/dev/null 2>&1; then
   fail "thorch-firstboot-apply accepted invalid hostname"
 fi
+if printf '\n' | run_apply --user thorch --password-stdin >/dev/null 2>&1; then
+  fail "thorch-firstboot-apply accepted an empty password"
+fi
 if printf 'secret\n' | run_apply --user root --password-stdin >/dev/null 2>&1; then
   fail "thorch-firstboot-apply allowed changing root password"
 fi
+
+# PKGBUILD must install thorch-firstboot into /usr/bin to match desktop entries
+grep -Fq -- '-DCMAKE_INSTALL_PREFIX=/usr' "${pkg}/PKGBUILD" ||
+  fail "thorch-firstboot PKGBUILD does not install binary into /usr/bin"
 
 # Valid run sets timezone, hostname, user password, and writes completion sentinel
 printf 'newpass123\n' | run_apply --timezone Pacific/Auckland --hostname thor-handheld --user thorch --password-stdin

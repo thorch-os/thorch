@@ -159,9 +159,11 @@ function isThorchActionDrawer(window) {
         return false;
     }
     const caption = textValue(window.caption || window.captionNormal);
-    const resource = textValue(window.resourceClass || window.resourceName || window.windowClass).toLowerCase();
+    const resource = textValue(window.resourceClass || window.resourceName || window.windowClass || window.desktopFileName).toLowerCase();
     return caption === "Thorch Action Drawer" &&
-           resource.indexOf("plasmashell") !== -1;
+           (resource.indexOf("plasmashell") !== -1 ||
+            resource.indexOf("thorch-desktop-action-drawer") !== -1 ||
+            resource.indexOf("org.thorch.desktopactiondrawer") !== -1);
 }
 
 function applyThorchActionDrawer(window) {
@@ -508,9 +510,11 @@ function isThorchActionDrawer(window) {
         return false;
     }
     const caption = textValue(window.caption || window.captionNormal);
-    const resource = textValue(window.resourceClass || window.resourceName || window.windowClass).toLowerCase();
+    const resource = textValue(window.resourceClass || window.resourceName || window.windowClass || window.desktopFileName).toLowerCase();
     return caption === "Thorch Action Drawer" &&
-           resource.indexOf("plasmashell") !== -1;
+           (resource.indexOf("plasmashell") !== -1 ||
+            resource.indexOf("thorch-desktop-action-drawer") !== -1 ||
+            resource.indexOf("org.thorch.desktopactiondrawer") !== -1);
 }
 
 function isMovableWindow(window) {

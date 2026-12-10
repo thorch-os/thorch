@@ -124,8 +124,29 @@ if THORCH_ABL_KIT_DIR="${kit}" \
    THORCH_POWER_SUPPLY_DIR="${ps_dir}" \
    THORCH_ABL_A="${tmp}/abl_a.bin" \
    THORCH_ABL_B="${tmp}/abl_b.bin" \
+   THORCH_ABL_BACKUP_REQUIRE_MOUNT=0 \
      "${update_cmd}" --direct --yes >/dev/null 2>&1; then
   fail "thorch-update-abl --direct proceeded on 10% battery off charger"
+fi
+
+# Unmounted /boot must refuse direct flash when backup mount requirement is enabled
+printf '85\n' > "${ps_dir}/BAT0/capacity"
+if THORCH_ABL_KIT_DIR="${kit}" \
+   THORCH_BOOT_DIR="${boot}" \
+   THORCH_POWER_SUPPLY_DIR="${ps_dir}" \
+   THORCH_ABL_A="${tmp}/abl_a.bin" \
+   THORCH_ABL_B="${tmp}/abl_b.bin" \
+   THORCH_ABL_BACKUP_REQUIRE_MOUNT=1 \
+     "${update_cmd}" --direct --yes >/dev/null 2>&1; then
+  fail "thorch-update-abl --direct flashed without a mounted backup partition"
+fi
+
+# openabl-update --esp on an unmounted directory must refuse unless allowed
+install -d "${ps_dir}/USB"
+printf 'USB\n' > "${ps_dir}/USB/type"
+printf '1\n' > "${ps_dir}/USB/online"
+if "${openabl_update}" --esp "${boot}" "${kit}/abl_signed-SM8550.elf" >/dev/null 2>&1; then
+  fail "openabl-update accepted an unmounted --esp directory"
 fi
 
 printf 'ok\n'

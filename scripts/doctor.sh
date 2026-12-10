@@ -70,12 +70,12 @@ if (( bash_major < 4 )); then
 fi
 
 case "${host_os}/${host_arch}" in
-  Linux/x86_64|Linux/amd64)
+  Linux/x86_64|Linux/amd64|Linux/aarch64|Linux/arm64)
     value "native fast CI" "supported when every required tool below is present"
     ;;
   *)
     value "native fast CI" "not in the supported host matrix"
-    fail "use a Linux x86_64 development environment or the pull-request CI workflow"
+    fail "use a Linux x86_64 or aarch64 development environment or the pull-request CI workflow"
     ;;
 esac
 
@@ -140,11 +140,14 @@ if (( failures == 0 )); then
   printf '  Environment is ready. Run: make ci\n'
 else
   printf '  Environment is not ready for make ci (%d problem(s)).\n' "${failures}"
-  if [[ "${host_os}/${host_arch}" == "Linux/x86_64" || "${host_os}/${host_arch}" == "Linux/amd64" ]]; then
-    printf '  Install the missing tools listed above (see scripts/ci.sh --list-tools), then rerun make doctor.\n'
-  else
-    printf '  Use Linux x86_64 or open a pull request and use the pinned rootless CI job.\n'
-  fi
+  case "${host_os}/${host_arch}" in
+    Linux/x86_64|Linux/amd64|Linux/aarch64|Linux/arm64)
+      printf '  Install the missing tools listed above (see scripts/ci.sh --list-tools), then rerun make doctor.\n'
+      ;;
+    *)
+      printf '  Use Linux x86_64/aarch64 or open a pull request and use the pinned rootless CI job.\n'
+      ;;
+  esac
 fi
 
 printf '\nDoctor result: %d problem(s), %d warning(s)\n' "${failures}" "${warnings}"

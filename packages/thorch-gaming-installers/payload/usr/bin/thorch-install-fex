@@ -94,9 +94,15 @@ config = data.setdefault("Config", {})
 if not isinstance(config, dict):
     raise SystemExit(f"Invalid user FEX config {path}: Config must be an object")
 
-# Migrate only the old Thorch-managed relative selections. Preserve an explicit
-# user-selected rootfs and every unrelated FEX tuning choice.
-if config.get("RootFS") in (None, "", "ArchLinux", "ArchLinux.sqsh"):
+# Migrate only Thorch-managed placeholder/relative selections. Preserve an
+# explicit user-selected rootfs and every unrelated FEX tuning choice.
+if config.get("RootFS") in (
+    None,
+    "",
+    "ArchLinux",
+    "ArchLinux.sqsh",
+    "/usr/share/fex-emu/RootFS/ArchLinux.sqsh",
+):
     config["RootFS"] = rootfs_path
 
 defaults = {

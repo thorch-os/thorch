@@ -100,7 +100,7 @@ index 0fdd99e..c4d63f5 100644
      }
  }
  
-@@ -702,6 +717,24 @@ int GPU_fdinfo::get_kgsl_temp() {
+@@ -702,6 +717,25 @@ int GPU_fdinfo::get_kgsl_temp() {
      return std::round(std::stoi(temp_str) / 1'000.f);
  }
  
@@ -112,6 +112,7 @@ index 0fdd99e..c4d63f5 100644
 +
 +    std::string freq_str;
 +
++    s->clear();
 +    s->seekg(0);
 +
 +    std::getline(*s, freq_str);

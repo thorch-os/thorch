@@ -17,9 +17,9 @@ fi
 pkill -f 'dnsmasq .*--dhcp-range=interface:usb0,10\.66\.0\.' 2>/dev/null || true
 rm -f /run/thorch-usb-dnsmasq.pid
 
-dnsmasq \
+exec dnsmasq \
+  --keep-in-foreground \
   --conf-file=/dev/null \
-  --pid-file=/run/thorch-usb-dnsmasq.pid \
   --bind-interfaces \
   --interface=usb0 \
   --listen-address=10.66.0.1 \

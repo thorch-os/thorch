@@ -29,6 +29,7 @@ Options:
   --no-fetch                Reuse existing kernel source directory without re-extracting.
   --reuse-build-dir         Reuse build/kernel-build for incremental rebuilds.
   --skip-kernel-patches     Assume source directory already has patches applied (still refreshes DTS).
+  --print-input-digest      Print the kernel patch/DTS/config digest and exit.
 EOF
 }
 
@@ -44,13 +45,10 @@ path_abs() {
 root="$(repo_root)"
 linux_pkgbuild="${root}/packages/linux-thorch/PKGBUILD"
 expected_kernel_release="$(linux_thorch_expected_kernel_release "${linux_pkgbuild}")"
-source_ref="${THORCH_KERNEL_REF:-v7.3.5}"
-source_version="${source_ref#v}"
-[[ "${expected_kernel_release}" == "${source_version}"-thorch* ]] ||
-  die "linux-thorch expects ${expected_kernel_release}, but THORCH_KERNEL_REF resolves to ${source_version}"
-kernel_localversion="${expected_kernel_release#"${source_version}"}"
-source_major="${source_version%%.*}"
-tarball_url="${THORCH_KERNEL_TARBALL_URL:-https://www.kernel.org/pub/linux/kernel/v${source_major}.x/linux-${source_version}.tar.xz}"
+default_ref="${THORCH_KERNEL_REF:-v7.3.5}"
+source_ref="${default_ref}"
+tarball_url="${THORCH_KERNEL_TARBALL_URL:-}"
+tarball_url_explicit=0
 tarball_sha256="${THORCH_KERNEL_TARBALL_SHA256:-}"
 source_dir="${THORCH_KERNEL_SOURCE_DIR:-${THORCH_BUILD_DIR}/kernel-src}"
 build_dir="${THORCH_KERNEL_BUILD_DIR:-${THORCH_BUILD_DIR}/kernel-build}"
@@ -71,6 +69,7 @@ fi
 fetch=1
 reuse_build_dir="${THORCH_KERNEL_REUSE_BUILD_DIR:-0}"
 skip_kernel_patches=0
+print_input_digest=0
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -81,6 +80,7 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --tarball-url)
       tarball_url="${2:-}"
+      tarball_url_explicit=1
       shift 2
       ;;
     --tarball-sha256)
@@ -135,6 +135,10 @@ while [[ "$#" -gt 0 ]]; do
       skip_kernel_patches=1
       shift
       ;;
+    --print-input-digest)
+      print_input_digest=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -145,6 +149,15 @@ while [[ "$#" -gt 0 ]]; do
       ;;
   esac
 done
+
+source_version="${source_ref#v}"
+[[ "${expected_kernel_release}" == "${source_version}"-thorch* ]] ||
+  die "linux-thorch expects ${expected_kernel_release}, but kernel ref resolves to ${source_version}"
+kernel_localversion="${expected_kernel_release#"${source_version}"}"
+source_major="${source_version%%.*}"
+if [[ "${tarball_url_explicit}" -eq 0 && ( -z "${tarball_url}" || "${source_ref}" != "${default_ref}" ) ]]; then
+  tarball_url="https://www.kernel.org/pub/linux/kernel/v${source_major}.x/linux-${source_version}.tar.xz"
+fi
 
 case "${reuse_build_dir}" in
   0|1) ;;
@@ -157,7 +170,56 @@ config_abs="$(path_abs "${base_config}")"
 fragment_abs="$(path_abs "${fragment}")"
 dts_abs="$(path_abs "${dts_dir}")"
 dest_abs="$(path_abs "${dest}")"
+rocknix_abs="$(path_abs "${THORCH_ROCKNIX_DIR}")"
 
+ensure_rocknix_sources() {
+  local prov="${rocknix_abs}/SOURCE_PROVENANCE" resolved_ref=""
+  if [[ -f "${prov}" ]]; then
+    resolved_ref="$(awk -F= '$1 == "RESOLVED_REF" {print substr($0, index($0, "=") + 1); exit}' "${prov}" 2>/dev/null || true)"
+  fi
+  if [[ -d "${rocknix_abs}" && -f "${prov}" && "${resolved_ref}" == "${ROCKNIX_REF}" ]]; then
+    return 0
+  fi
+  log "syncing ROCKNIX SM8550 sources (${ROCKNIX_REF})"
+  "${script_dir}/sync-rocknix-sources.sh" --ref "${ROCKNIX_REF}" --dest "${THORCH_ROCKNIX_DIR}"
+}
+
+kernel_input_digest() {
+  local input_dir input_abs input_file
+
+  {
+    printf 'source-ref=%s\n' "${source_ref}"
+    printf 'base-config='
+    [[ -f "${config_abs}" ]] && sha256sum "${config_abs}" || printf 'missing\n'
+    printf 'fragment='
+    [[ -f "${fragment_abs}" ]] && sha256sum "${fragment_abs}" || printf 'missing\n'
+    for input_dir in "${patch_dirs[@]}" "${dts_patch_dirs[@]}"; do
+      [[ -n "${input_dir}" ]] || continue
+      input_abs="$(path_abs "${input_dir}")"
+      printf 'patch-dir=%s\n' "${input_abs}"
+      [[ -d "${input_abs}" ]] || continue
+      while IFS= read -r input_file; do
+        printf 'patch-file=%s\n' "${input_file}"
+        sha256sum "${input_file}"
+      done < <(find "${input_abs}" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort)
+    done
+
+    printf 'dts-dir=%s\n' "${dts_abs}"
+    if [[ -d "${dts_abs}" ]]; then
+      while IFS= read -r input_file; do
+        printf 'dts-file=%s\n' "${input_file}"
+        sha256sum "${input_file}"
+      done < <(find "${dts_abs}" -type f | LC_ALL=C sort)
+    fi
+  } | sha256sum | awk '{print $1}'
+}
+
+if [[ "${print_input_digest}" -eq 1 ]]; then
+  kernel_input_digest
+  exit 0
+fi
+
+ensure_rocknix_sources
 require_cmd curl depmod git install make pahole rsync sha256sum tar xz "${cross_compile}gcc"
 
 [[ -f "${config_abs}" ]] || die "missing base kernel config: ${config_abs}"
@@ -211,7 +273,9 @@ apply_patch_file() {
   elif [[ "${strict}" -eq 0 ]] && patch -d "${source_abs}" -p1 --dry-run --reverse --batch < "${patch_file}" >/dev/null 2>&1; then
     warn "ROCKNIX patch already applied, skipping: ${rel}"
   else
-    die "patch does not apply cleanly${strict:+ (zero-fuzz required)}: ${patch_file}"
+    local strict_note=""
+    [[ "${strict}" -eq 1 ]] && strict_note=" (zero-fuzz required)"
+    die "patch does not apply cleanly${strict_note}: ${patch_file}"
   fi
 }
 
@@ -229,30 +293,6 @@ apply_patch_dir() {
   while IFS= read -r patch_file; do
     apply_patch_file "${patch_file}" "${strict}"
   done < <(find "${patch_abs}" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort)
-}
-
-kernel_input_digest() {
-  local input_dir input_abs input_file
-
-  {
-    printf 'source-ref=%s\n' "${source_ref}"
-    for input_dir in "${patch_dirs[@]}" "${dts_patch_dirs[@]}"; do
-      [[ -n "${input_dir}" ]] || continue
-      input_abs="$(path_abs "${input_dir}")"
-      printf 'patch-dir=%s\n' "${input_abs}"
-      [[ -d "${input_abs}" ]] || continue
-      while IFS= read -r input_file; do
-        printf 'patch-file=%s\n' "${input_file}"
-        sha256sum "${input_file}"
-      done < <(find "${input_abs}" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort)
-    done
-
-    printf 'dts-dir=%s\n' "${dts_abs}"
-    while IFS= read -r input_file; do
-      printf 'dts-file=%s\n' "${input_file}"
-      sha256sum "${input_file}"
-    done < <(find "${dts_abs}" -type f | LC_ALL=C sort)
-  } | sha256sum | awk '{print $1}'
 }
 
 patch_marker="${source_abs}/.thorch-patches-applied"
@@ -391,6 +431,14 @@ required_y=(
 for symbol in "${required_y[@]}"; do
   grep -q "^CONFIG_${symbol}=y$" "${build_abs}/.config" ||
     die "kernel config: CONFIG_${symbol} did not resolve to y"
+done
+
+required_m=(
+  HID_STEAM
+)
+for symbol in "${required_m[@]}"; do
+  grep -q "^CONFIG_${symbol}=m$" "${build_abs}/.config" ||
+    die "kernel config: CONFIG_${symbol} did not resolve to m"
 done
 
 mapfile -t dtb_targets < <(

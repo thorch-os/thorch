@@ -44,7 +44,7 @@ is_thorch_sd_root() {
 
   # Thor's SD slot can report RM=0. Accept only the expected Thorch SD image
   # shape as the fallback: root on mmcblk*, THORCH_ROOT root label, and a
-  # THORCH (or legacy ROCKNIX) /boot partition on the same two-partition mmc disk.
+  # THORCH /boot partition on the same two-partition mmc disk.
   [[ "${disk_name}" == mmcblk* ]] || return 1
   part_count="$(lsblk -nrpo TYPE "${disk}" 2>/dev/null | awk '$1 == "part" { count++ } END { print count + 0 }')"
   [[ "${part_count}" == "2" ]] || return 1
@@ -61,7 +61,7 @@ is_thorch_sd_root() {
   [[ "${boot_parent}" == "${disk_name}" ]] || return 1
 
   boot_label="$(blkid -s LABEL -o value "${boot_dev}" 2>/dev/null || true)"
-  [[ "${boot_label}" == "THORCH" || "${boot_label}" == "ROCKNIX" ]]
+  [[ "${boot_label}" == "THORCH" ]]
 }
 
 force=0
@@ -200,7 +200,7 @@ else
   echo "Root partition size is ${part_size_after} bytes."
 fi
 echo "Mounted root filesystem size is now ${fs_blocks}."
-if [[ "${once}" -eq 1 ]]; then
+if [[ "${once}" -eq 1 && "${part_size_after}" -gt "${part_size_before}" ]]; then
   install -d -m 0755 "$(dirname "${stamp_file}")"
   : > "${stamp_file}"
 fi

@@ -41,11 +41,11 @@ ApplicationWindow {
     }
 
     function passwordError() {
-        if (passwordNew.text.length === 0 && passwordConfirm.text.length === 0) {
-            return "";
-        }
         if (passwordNew.text !== passwordConfirm.text) {
             return qsTr("Passwords do not match.");
+        }
+        if (win.backend.passwordRequired && passwordNew.text.length === 0) {
+            return qsTr("Set a password for %1 (required for sudo and system changes).").arg(win.backend.currentUser);
         }
         return "";
     }
@@ -363,7 +363,7 @@ ApplicationWindow {
                                 id: passwordNew
                                 Layout.fillWidth: true
                                 implicitHeight: 40
-                                placeholderText: qsTr("Optional new password")
+                                placeholderText: win.backend.passwordRequired ? qsTr("Required password") : qsTr("Optional new password")
                                 echoMode: TextInput.Password
                                 color: win.fgMain
                             }
@@ -499,6 +499,7 @@ ApplicationWindow {
             Button {
                 text: qsTr("Skip")
                 implicitHeight: 42
+                visible: !win.backend.passwordRequired
                 enabled: !win.backend.applying
                 onClicked: win.backend.skipSetup()
             }

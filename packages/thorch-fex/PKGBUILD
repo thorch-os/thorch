@@ -5,7 +5,7 @@
 pkgname=thorch-fex
 _commit=896a8691229cb7fc30169dae34bd6edad46b5f4f
 pkgver=2610.20261012.896a8691
-pkgrel=1
+pkgrel=2
 pkgdesc='Fast usermode x86/x86-64 emulator for AArch64 with host+guest thunks'
 arch=(aarch64)
 url='https://github.com/FEX-Emu/FEX'
@@ -72,8 +72,17 @@ noextract=(
   'fexsysroot-linux-api-headers.pkg.tar.zst'
 )
 sha256sums=(
-  'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-  'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+  'SKIP'
+  'a47186fc4d1500640baf37eaf09732aa33c435a8ce1cc6dcf5fd53da5dc0404e'
+  'eb784719c4098b007a39c08c281af9f6674b4eb19227b98ce640e0419256455a'
+  'f128622c8ab9a93440d978c83e70c97da998e318d52044401b22844f2dd9c5ae'
+  '56f1fb2f6d270e68c0036e04372b179c8c18bfa6d2146f1fe3b1d2ac343d8211'
+  '2c20828b3a571b272697671c90b1e3a8c426d6a7e7fb99a242099373f2710fe1'
+  '23180e188d93640712c7e3ba81c08eb517011454f4b2a389354f6338e3a0d831'
+  '80ecc89c7ca567a2c1d460803e1efa434040861f824c34d8fe7000bf27ad82c0'
+  '6e1e94eced9459789a5b9193b2f11937d6192e26b7caf6d2e5a47edb0cc69351'
+  'ff756f1e0d83a44d2ef636528e4b3d1c321ea0bc2045ba3b0553f000ddc2719f'
+  'a6edb1e19a58c43abb93b38e70eb327b2e8b0c15aa74abf31a187c0ee6a5d732'
 )
 
 prepare() {

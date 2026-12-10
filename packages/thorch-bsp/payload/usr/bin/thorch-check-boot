@@ -30,6 +30,9 @@ grep -Eq "^devicetree[[:space:]]+/dtbs/${DTB_NAME}$" "${entry}" ||
   die "${entry} does not specify devicetree /dtbs/${DTB_NAME}"
 grep -Eq '^options[[:space:]]+.*root=PARTUUID=' "${entry}" ||
   die "${entry} does not pin root=PARTUUID="
+if grep -Eq '^options[[:space:]]+.*rootflags=([^ ,]+,)*(rw|ro|noatime|atime|relatime|strictatime|nodiratime|lazytime|nosuid|nodev|noexec|defaults)(,| |$)' "${entry}"; then
+  die "${entry} passes VFS-only mount flags in rootflags="
+fi
 
 if [[ -z "${ROOT_PARTUUID}" && "${ROOT_DIR}" == "/" ]]; then
   root_src="$(findmnt -no SOURCE / 2>/dev/null | sed 's/\[.*//' || true)"

@@ -21,6 +21,16 @@ case "${1:-}" in
     done
     ;;
   post)
+    has_typec_dir=0
+    has_typec_partner=0
+    if [ -d "${sysfs_root}/class/typec" ]; then
+      has_typec_dir=1
+      for partner in "${sysfs_root}"/class/typec/port*-partner; do
+        [ -e "${partner}" ] || continue
+        has_typec_partner=1
+        break
+      done
+    fi
     for saved_file in "${run_dir}"/usb-role.*; do
       [ -r "${saved_file}" ] || continue
       dev_name="${saved_file##*/usb-role.}"
@@ -28,7 +38,14 @@ case "${1:-}" in
       restore="$(tr -d '[:space:]' < "${saved_file}")"
       rm -f -- "${saved_file}"
       [ -w "${role_file}" ] || continue
-      [ -n "${restore}" ] && printf '%s\n' "${restore}" > "${role_file}" 2>/dev/null || true
+      current="$(tr -d '[:space:]' < "${role_file}" 2>/dev/null || true)"
+      if [ "${current}" != "none" ]; then
+        continue
+      fi
+      if [ "${has_typec_dir}" -eq 1 ] && [ "${has_typec_partner}" -eq 0 ]; then
+        continue
+      fi
+      [ -n "${restore}" ] && [ "${restore}" != "none" ] && printf '%s\n' "${restore}" > "${role_file}" 2>/dev/null || true
     done
     ;;
 esac

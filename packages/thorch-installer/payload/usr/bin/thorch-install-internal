@@ -10,10 +10,11 @@ Installs the currently running Thorch SD system to internal Thor Linux storage.
 This formats the selected boot and root partitions, but never flashes ABL.
 
 Without device arguments, Thorch auto-detects an existing internal Linux install
-target using ROCKNIX/Thorch labels. It will not create partitions, shrink
-Android userdata, or wipe Android userdata unless --create-from-userdata is
-passed explicitly. When --create-from-userdata is passed, an existing target is
-still preferred; Android userdata is only changed if no existing target is found.
+target using Thorch labels (or legacy ROCKNIX/STORAGE partitions). It will not
+create partitions, shrink Android userdata, or wipe Android userdata unless
+--create-from-userdata is passed explicitly. When --create-from-userdata is passed,
+an existing target is still preferred; Android userdata is only changed if no
+existing target is found.
 
 Required safety confirmation: type INSTALL THORCH when prompted.
 EOF
@@ -129,7 +130,7 @@ is_removable_root() {
 
   # Thor reports the external SD slot as non-removable. Accept the Thorch SD
   # image shape as the second safety signal: root on mmcblk*, root label
-  # THORCH_ROOT, and /boot label THORCH (or legacy ROCKNIX) on the same mmc block device.
+  # THORCH_ROOT, and /boot label THORCH on the same mmc block device.
   [[ "${base}" == mmcblk* ]] || return 1
   root_label="$(blkid -s LABEL -o value "${src}" 2>/dev/null || true)"
   [[ "${root_label}" == "THORCH_ROOT" ]] || return 1
@@ -395,15 +396,15 @@ create_target_by_reusing_resized_userdata() {
   (( free_mib >= 10240 )) || return 1
 
   cat <<EOF
-No complete internal Thorch/ROCKNIX target was found, but Android userdata is
+No complete internal Thorch target was found, but Android userdata is
 already smaller than the disk and leaves ${free_mib} MiB for internal Linux.
 
 Thorch will reuse that post-userdata area and will not shrink Android userdata.
 Any stale partitions after userdata will be recreated.
 
 Thorch will create an internal Linux target without changing Android userdata:
-  ROCKNIX boot: 2 GiB after userdata
-  Thorch root:  remaining free space
+  Thorch boot: 2 GiB after userdata
+  Thorch root: remaining free space
 EOF
 
   confirm_or_fail "CREATE THORCH" "Type CREATE THORCH to continue: "
@@ -425,15 +426,15 @@ create_target_by_shrinking_userdata() {
   fi
 
   cat <<EOF
-No existing internal Thorch/ROCKNIX Linux install target was found.
+No existing internal Thorch Linux install target was found.
 
 Thorch can create one by shrinking Android userdata on:
   ${disk}
 
-This matches the ROCKNIX install-to-internal flow:
+This creates a dual-boot internal layout:
   - Android userdata is deleted and recreated smaller.
   - Android userdata contents are wiped.
-  - A 2 GiB ROCKNIX boot partition is created.
+  - A 2 GiB Thorch boot partition is created.
   - The remaining space becomes Thorch's internal Linux root partition.
   - ABL and Android bootloader partitions are not flashed.
 EOF
@@ -448,8 +449,11 @@ EOF
 
   orig_gib=$(( (ud_after_mib - ud_start_mib) / 1024 ))
   min_gib=1
-  reserve_gib=8
-  max_gib=$(( orig_gib - reserve_gib ))
+  # Require the full 2 GiB boot + 8 GiB root (10 GiB = 10240 MiB) before
+  # offering a maximum userdata size, accounting for any post-userdata gap.
+  reserve_gib=10
+  max_gib=$(( (disk_mib - ud_start_mib - 10240) / 1024 ))
+  (( max_gib <= orig_gib )) || max_gib=$(( orig_gib - reserve_gib ))
   (( max_gib >= min_gib )) || fail "not enough userdata space to reserve ${reserve_gib} GiB for Thorch"
 
   echo "Current Android userdata size: ${orig_gib} GiB"
@@ -477,13 +481,15 @@ EOF
   fi
 
   new_ud_end_mib=$(( ud_start_mib + keep_gib * 1024 ))
+  (( disk_mib - (new_ud_end_mib + 2048) >= 8192 )) ||
+    fail "not enough free space after Android userdata for Thorch"
 
   cat <<EOF
 
 Thorch will repartition ${disk}:
   Android userdata: partition ${ud_num}, ${keep_gib} GiB, wiped
-  ROCKNIX boot:     new 2 GiB partition after userdata
-  Thorch root:       new partition using remaining space
+  Thorch boot:      new 2 GiB partition after userdata
+  Thorch root:      new partition using remaining space
 
 EOF
   confirm_or_fail "CREATE THORCH" "Type CREATE THORCH to continue: "
@@ -763,11 +769,11 @@ echo ":: thorch-install phase=copy-boot"
 rsync -a "${rsync_progress_args[@]}" /boot/ "${target}/boot/"
 
 root_partuuid="$(blkid -s PARTUUID -o value "${root_device}" 2>/dev/null || true)"
+[[ -n "${root_partuuid}" ]] || fail "could not determine PARTUUID for ${root_device}"
 boot_partuuid="$(blkid -s PARTUUID -o value "${boot_device}" 2>/dev/null || true)"
 root_uuid="$(blkid -s UUID -o value "${root_device}" 2>/dev/null || true)"
 boot_uuid="$(blkid -s UUID -o value "${boot_device}" 2>/dev/null || true)"
-root_spec="${root_partuuid:+PARTUUID=${root_partuuid}}"
-root_spec="${root_spec:-UUID=${root_uuid}}"
+root_spec="PARTUUID=${root_partuuid}"
 boot_spec="${boot_partuuid:+PARTUUID=${boot_partuuid}}"
 boot_spec="${boot_spec:-UUID=${boot_uuid}}"
 
@@ -781,7 +787,7 @@ echo ":: thorch-install phase=deploy-boot"
 BOOT_DIR="${target}/boot" \
 SRCROOT="${target}" \
 THORCH_BLS_REQUIRE_MOUNT=1 \
-ROOT_PARTUUID="${root_partuuid:-${root_uuid}}" \
+ROOT_PARTUUID="${root_partuuid}" \
 ROOT_FSTYPE="${root_fstype}" \
 ROOT_FLAGS="${root_mount_options}" \
   thorch-bls-deploy
@@ -792,7 +798,7 @@ THORCH_ABL_REQUIRE_MOUNT=1 \
 echo ":: thorch-install phase=check-boot"
 BOOT_DIR="${target}/boot" \
 ROOT_DIR="${target}" \
-ROOT_PARTUUID="${root_partuuid:-${root_uuid}}" \
+ROOT_PARTUUID="${root_partuuid}" \
 THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \
   thorch-check-boot
 

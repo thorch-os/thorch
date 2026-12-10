@@ -2,7 +2,7 @@
 
 pkgname=thorch-firstboot
 pkgver=2.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Minimal OLED-dark first-boot setup wizard for Thorch on AYN Thor'
 arch=(aarch64)
 url='https://github.com/thorch-os/thorch'
@@ -13,7 +13,9 @@ source=()
 sha256sums=()
 
 build() {
-  cmake -B "${srcdir}/build" -S "${startdir}" -DCMAKE_BUILD_TYPE=Release
+  cmake -B "${srcdir}/build" -S "${startdir}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
   cmake --build "${srcdir}/build"
 }
 

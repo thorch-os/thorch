@@ -156,24 +156,26 @@ if [[ "${mode}" == "stage" ]]; then
   exec "${openabl_update_bin}" --esp "${boot_dir}" "${elf}"
 fi
 
-# Verify power safety before direct slot writes.
-on_ac=0
+# Verify power safety before direct slot writes: >=30%, or >=15% while actively charging.
 battery=""
+battery_state=""
+min_needed="${min_battery}"
 shopt -s nullglob
 for ps in "${ps_dir}"/*; do
   [[ -r "${ps}/type" ]] || continue
-  case "$(cat "${ps}/type" 2>/dev/null || true)" in
-    Mains|USB|USB_PD|USB_PD_DRP)
-      [[ "$(cat "${ps}/online" 2>/dev/null || echo 0)" == "1" ]] && on_ac=1
-      ;;
-    Battery)
-      battery="$(cat "${ps}/capacity" 2>/dev/null || true)"
-      ;;
+  [[ "$(cat "${ps}/type" 2>/dev/null || true)" == "Battery" ]] || continue
+  [[ "$(cat "${ps}/present" 2>/dev/null || echo 1)" == "1" ]] || continue
+  battery="$(cat "${ps}/capacity" 2>/dev/null || true)"
+  [[ -n "${battery}" ]] || continue
+  battery_state="$(cat "${ps}/status" 2>/dev/null || true)"
+  case "${battery_state}" in
+    Charging|Full) min_needed=15 ;;
   esac
+  break
 done
 shopt -u nullglob
-if [[ "${on_ac}" != "1" && -n "${battery}" ]] && (( battery < min_battery )); then
-  die "battery at ${battery}% and not charging; charge to ${min_battery}% or plug in first"
+if [[ -n "${battery}" ]] && (( battery < min_needed )); then
+  die "battery at ${battery}% (${battery_state:-Discharging}); charge to ${min_needed}% first"
 fi
 
 say "abl_a=${abl_a} (${sum_a:0:7}), abl_b=${abl_b} (${sum_b:0:7}), shipped=${sum_elf:0:7} (v${shipped_ver})"
@@ -187,22 +189,20 @@ WARN
 fi
 
 backup_dir="${boot_dir}/openabl"
-if [[ "${THORCH_ABL_BACKUP_REQUIRE_MOUNT:-1}" == "0" || -d "${boot_dir}" ]] &&
-   { [[ "${THORCH_ABL_BACKUP_REQUIRE_MOUNT:-1}" == "0" ]] || mountpoint -q "${boot_dir}"; }; then
-  install -d "${backup_dir}"
-  for slot in a b; do
-    dev_var="abl_${slot}"
-    dst="${backup_dir}/abl_${slot}.img"
-    if [[ -f "${dst}" ]]; then
-      say "preserving existing backup ${dst}"
-    else
-      say "backing up abl_${slot} -> ${dst}"
-      dd if="${!dev_var}" of="${dst}" bs=1M conv=fsync status=none
-    fi
-  done
-else
-  say "warning: ${boot_dir} is not mounted; flashing without saving a backup there"
+if [[ "${THORCH_ABL_BACKUP_REQUIRE_MOUNT:-1}" != "0" ]] && ! mountpoint -q "${boot_dir}" 2>/dev/null; then
+  die "${boot_dir} is not mounted; mount /boot first so abl_a/abl_b can be backed up before flashing"
 fi
+install -d "${backup_dir}"
+for slot in a b; do
+  dev_var="abl_${slot}"
+  dst="${backup_dir}/abl_${slot}.img"
+  if [[ -f "${dst}" ]]; then
+    say "preserving existing backup ${dst}"
+  else
+    say "backing up abl_${slot} -> ${dst}"
+    dd if="${!dev_var}" of="${dst}" bs=1M conv=fsync status=none
+  fi
+done
 
 flash_slot() {
   local dev="$1" name="$2" got

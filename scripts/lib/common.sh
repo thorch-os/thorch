@@ -402,6 +402,7 @@ thorch_stock_firmware_packages() {
     linux-firmware \
     linux-firmware-amd \
     linux-firmware-amdgpu \
+    linux-firmware-atheros \
     linux-firmware-broadcom \
     linux-firmware-cirrus \
     linux-firmware-intel \
@@ -412,8 +413,10 @@ thorch_stock_firmware_packages() {
     linux-firmware-nfp \
     linux-firmware-nvidia \
     linux-firmware-other \
+    linux-firmware-qcom \
     linux-firmware-qlogic \
     linux-firmware-radeon \
+    linux-firmware-realtek \
     linux-firmware-ti
 }
 
@@ -445,9 +448,7 @@ mask_chroot_stock_kernel_hooks() {
 
   install -d "${rootfs}/etc/pacman.d/hooks"
   ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/60-mkinitcpio-remove.hook"
-  ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/60-thorch-boot-transaction-prepare.hook"
   ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/90-mkinitcpio-install.hook"
-  ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/95-thorch-boot-transaction-commit.hook"
 }
 
 extract_alarm_rootfs() {
@@ -537,7 +538,7 @@ linux_thorch_expected_kernel_release() {
 thorch_kernel_artifacts_current() {
   local kernel_dir="$1"
   local expected_kernel_release="${2:-$(linux_thorch_expected_kernel_release)}"
-  local provenance_release module_releases
+  local provenance_release module_releases provenance_digest expected_digest
 
   [[ -f "${kernel_dir}/Image" ]] || return 1
   [[ -f "${kernel_dir}/dtbs/qcs8550-ayn-thor.dtb" ]] || return 1
@@ -546,5 +547,9 @@ thorch_kernel_artifacts_current() {
   provenance_release="$(awk -F= '$1 == "THORCH_KERNEL_RELEASE" {print substr($0, index($0, "=") + 1); exit}' "${kernel_dir}/PROVENANCE" 2>/dev/null || true)"
   [[ "${provenance_release}" == "${expected_kernel_release}" ]] || return 1
   module_releases="$(find "${kernel_dir}/modroot/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | paste -sd, -)"
-  [[ "${module_releases}" == "${expected_kernel_release}" ]]
+  [[ "${module_releases}" == "${expected_kernel_release}" ]] || return 1
+  provenance_digest="$(awk -F= '$1 == "THORCH_KERNEL_PATCH_INPUT_DIGEST" {print substr($0, index($0, "=") + 1); exit}' "${kernel_dir}/PROVENANCE" 2>/dev/null || true)"
+  [[ -n "${provenance_digest}" ]] || return 1
+  expected_digest="$("$(repo_root)/scripts/build-thorch-kernel.sh" --print-input-digest 2>/dev/null || true)"
+  [[ -n "${expected_digest}" && "${provenance_digest}" == "${expected_digest}" ]]
 }

@@ -99,7 +99,7 @@ grep -qx 'output.2.disable' "${tmp}/kscreen.log" || fail "docked on did not disa
 # Exercise real thorch-second-screen on fake sysfs/udevadm
 ss_run="${tmp}/ss-run"
 ss_sys="${tmp}/ss-sys/input0"
-install -d "${ss_sys}"
+install -d "${ss_sys}/event0"
 printf 'bottom_touchscreen\n' > "${ss_sys}/name"
 cat > "${tmp}/bin/udevadm" <<'EOF'
 #!/usr/bin/env bash
@@ -113,13 +113,14 @@ THORCH_SECOND_SCREEN_UDEVADM="${tmp}/bin/udevadm" \
 THORCH_TEST_UDEV_LOG="${tmp}/udev.log" \
   "${second_screen}" on
 [[ -f "${ss_run}/second-screen" ]] || fail "thorch-second-screen on did not create flag"
-grep -q "trigger --action=change ${ss_sys}" "${tmp}/udev.log" || fail "thorch-second-screen did not retrigger bottom touch"
+grep -q "trigger --action=add ${ss_sys}/event0" "${tmp}/udev.log" || fail "thorch-second-screen on did not add bottom touch event node"
 THORCH_SECOND_SCREEN_RUN_DIR="${ss_run}" \
 THORCH_SECOND_SCREEN_INPUT_ROOT="${tmp}/ss-sys" \
 THORCH_SECOND_SCREEN_UDEVADM="${tmp}/bin/udevadm" \
 THORCH_TEST_UDEV_LOG="${tmp}/udev.log" \
   "${second_screen}" off
 [[ ! -e "${ss_run}/second-screen" ]] || fail "thorch-second-screen off did not clear flag"
+grep -q "trigger --action=remove ${ss_sys}/event0" "${tmp}/udev.log" || fail "thorch-second-screen off did not remove bottom touch event node"
 
 # thorch-run-bottom executes command cleanly when no session bus is running
 out="$(XDG_RUNTIME_DIR="${tmp}/no-bus" "${run_bottom}" printf 'bottom-ok\n')"

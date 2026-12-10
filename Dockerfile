@@ -23,6 +23,7 @@ RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \
       cpio \
       curl \
       desktop-file-utils \
+      distcc \
       dosfstools \
       dtc \
       e2fsprogs \

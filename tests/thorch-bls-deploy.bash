@@ -48,8 +48,11 @@ grep -q "root=PARTUUID=${partuuid}" "${boot}/loader/entries/thorch.conf" ||
   fail "BLS entry did not rewrite root=PARTUUID"
 grep -q 'rootfstype=btrfs' "${boot}/loader/entries/thorch.conf" ||
   fail "BLS entry missing rootfstype=btrfs"
-grep -q 'rootflags=rw,noatime,compress=zstd:1' "${boot}/loader/entries/thorch.conf" ||
-  fail "BLS entry missing ROOT_FLAGS override"
+grep -q 'rootflags=compress=zstd:1' "${boot}/loader/entries/thorch.conf" ||
+  fail "BLS entry did not strip VFS-only flags to rootflags=compress=zstd:1"
+if grep -Eq 'rootflags=[^ ]*(noatime|relatime|rw|ro)' "${boot}/loader/entries/thorch.conf"; then
+  fail "BLS entry still passes VFS-only flags in rootflags="
+fi
 [[ ! -e "${boot}/loader/entries/thorch-previous.conf" ]] ||
   fail "thorch-previous.conf created without Image.bak"
 
@@ -59,7 +62,12 @@ ROOT_PARTUUID="${partuuid}" \
 THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \
   "${check_boot}" >/dev/null
 
-# Second deploy with updated Image must rotate Image -> Image.bak and add thorch-previous.conf.
+# Second deploy with updated Image and fstab-driven ext4 (without env ROOT_FSTYPE/ROOT_FLAGS)
+# must rotate Image -> Image.bak, detect ext4 from fstab, and omit empty rootflags=.
+install -d "${src}/etc"
+cat > "${src}/etc/fstab" <<EOF
+PARTUUID=${partuuid} / ext4 rw,relatime 0 1
+EOF
 printf 'kernel-v2\n' > "${src}/usr/lib/thorch/kernel/Image"
 printf '7.3.5-thorch2\n' > "${src}/usr/lib/thorch/kernel/kernelrelease"
 BOOT_DIR="${boot}" \
@@ -74,6 +82,19 @@ ROOT_PARTUUID="${partuuid}" \
   fail "new kernel did not replace /Image"
 grep -Eq '^linux[[:space:]]+/Image\.bak$' "${boot}/loader/entries/thorch-previous.conf" ||
   fail "thorch-previous.conf does not point at /Image.bak"
+grep -q 'rootfstype=ext4' "${boot}/loader/entries/thorch.conf" ||
+  fail "thorch-bls-deploy did not preserve ext4 rootfstype from fstab"
+if grep -q 'rootflags=' "${boot}/loader/entries/thorch.conf"; then
+  fail "thorch-bls-deploy left stale rootflags= on ext4 root"
+fi
+
+# VFS-only flags in rootflags= must be rejected by thorch-check-boot.
+sed -E 's/(^options[[:space:]]+.*)/\1 rootflags=noatime,compress=zstd:1/' "${boot}/loader/entries/thorch.conf" > "${tmp}/bad-thorch.conf"
+mv "${tmp}/bad-thorch.conf" "${boot}/loader/entries/thorch.conf"
+if BOOT_DIR="${boot}" ROOT_DIR="${src}" ROOT_PARTUUID="${partuuid}" THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \
+    "${check_boot}" >/dev/null 2>&1; then
+  fail "thorch-check-boot accepted rootflags=noatime,compress=zstd:1"
+fi
 
 # Missing OpenABL payload or wrong PARTUUID must fail thorch-check-boot.
 if BOOT_DIR="${boot}" ROOT_DIR="${src}" ROOT_PARTUUID="deadbeef" THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \

@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pkgbuild="${root}/packages/thorch-gamescope/PKGBUILD"
+install_file="${root}/packages/thorch-gamescope/gamescope.install"
 launchers="${root}/packages/thorch-gaming-installers"
 
 fail() {
@@ -10,9 +11,10 @@ fail() {
   exit 1
 }
 
-if grep -Eiq 'setcap[[:space:]].*cap_sys_nice|setcap[[:space:]].*CAP_SYS_NICE' "${pkgbuild}"; then
-  fail "gamescope package grants CAP_SYS_NICE"
-fi
+grep -Fq 'install=gamescope.install' "${pkgbuild}" ||
+  fail "gamescope PKGBUILD does not wire gamescope.install"
+grep -Fq "setcap 'cap_sys_nice+ep' /usr/bin/gamescope" "${install_file}" ||
+  fail "gamescope.install does not grant guarded cap_sys_nice+ep"
 
 grep -Fq '_commit=f6916aacdecb4476f05746fef4dc49a650c28f05' "${pkgbuild}" ||
   fail "gamescope does not pin its upstream commit"

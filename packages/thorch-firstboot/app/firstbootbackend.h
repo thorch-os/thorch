@@ -28,6 +28,7 @@ class FirstBootBackend : public QObject
     Q_PROPERTY(QString hostname READ hostname CONSTANT)
     Q_PROPERTY(QString currentTimezone READ currentTimezone NOTIFY statusChanged)
     Q_PROPERTY(QStringList timezones READ timezones CONSTANT)
+    Q_PROPERTY(bool passwordRequired READ passwordRequired CONSTANT)
 
     Q_PROPERTY(bool bootStatusOk READ bootStatusOk NOTIFY statusChanged)
     Q_PROPERTY(QString bootStatusText READ bootStatusText NOTIFY statusChanged)
@@ -56,6 +57,7 @@ public:
     QString hostname() const { return m_hostname; }
     QString currentTimezone() const { return m_currentTimezone; }
     QStringList timezones() const { return m_timezones; }
+    bool passwordRequired() const;
 
     bool bootStatusOk() const { return m_bootStatusOk; }
     QString bootStatusText() const { return m_bootStatusText; }

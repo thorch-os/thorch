@@ -82,6 +82,9 @@ battery() {
 find_esp() {
   if [ -n "$ESP" ]; then
     [ -d "$ESP" ] || die "$ESP isn't a directory"
+    if [ "${THORCH_OPENABL_ALLOW_UNMOUNTED:-0}" != 1 ] && command -v mountpoint >/dev/null 2>&1; then
+      mountpoint -q "$ESP" || die "$ESP is not a mounted EFI system partition"
+    fi
     return
   fi
   ESP=$(bootctl --print-esp-path 2> /dev/null || :)

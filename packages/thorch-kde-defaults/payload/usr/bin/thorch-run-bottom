@@ -18,9 +18,15 @@ fi
 "$@" &
 child_pid=$!
 
+script_id="thorch-run-bottom-${child_pid}"
+script_path="${runtime_dir}/${script_id}.js"
+
+cleanup() {
+  timeout 3s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "${script_id}" >/dev/null 2>&1 || true
+  rm -f -- "${script_path}"
+}
+
 move_pid_window() {
-  local script_id="thorch-run-bottom-${child_pid}"
-  local script_path="${runtime_dir}/${script_id}.js"
   local python_bin output_json
 
   python_bin="$(command -v python3 || command -v python || true)"
@@ -65,9 +71,8 @@ EOF
   timeout 3s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null 2>&1 || true
 }
 
+trap cleanup EXIT
 move_pid_window
-wait "${child_pid}"
-rc=$?
-timeout 3s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "thorch-run-bottom-${child_pid}" >/dev/null 2>&1 || true
-rm -f -- "${runtime_dir}/thorch-run-bottom-${child_pid}.js"
+rc=0
+wait "${child_pid}" || rc=$?
 exit "${rc}"

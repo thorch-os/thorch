@@ -72,6 +72,11 @@ bool FirstBootBackend::isCompleted()
     return QFileInfo::exists(systemDoneFile()) || QFileInfo::exists(userDoneFile());
 }
 
+bool FirstBootBackend::passwordRequired() const
+{
+    return !QFileInfo::exists(systemDoneFile());
+}
+
 void FirstBootBackend::markUserCompleted()
 {
     const QString path = userDoneFile();
@@ -195,6 +200,15 @@ void FirstBootBackend::scanWifi()
     Q_EMIT wifiChanged();
 
     auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_wifiBusy = false;
+        m_wifiStatus = tr("Wi-Fi scan unavailable (%1)").arg(proc->errorString());
+        Q_EMIT wifiChanged();
+    });
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
         proc->deleteLater();
         m_wifiBusy = false;
@@ -264,6 +278,15 @@ void FirstBootBackend::connectWifi(const QString &ssid, const QString &password)
     Q_EMIT wifiChanged();
 
     auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, ssid](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_wifiBusy = false;
+        m_wifiStatus = tr("Failed to connect to %1 (%2)").arg(ssid, proc->errorString());
+        Q_EMIT wifiChanged();
+    });
     connect(proc, &QProcess::finished, this, [this, proc, ssid](int exitCode, QProcess::ExitStatus exitStatus) {
         proc->deleteLater();
         m_wifiBusy = false;
@@ -373,6 +396,15 @@ void FirstBootBackend::finishSetup(const QString &timezone,
     args << helperArgs;
 
     auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_applying = false;
+        m_applyError = tr("Failed to launch first-boot helper: %1").arg(proc->errorString());
+        Q_EMIT applyingChanged();
+    });
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
         proc->deleteLater();
         m_applying = false;
@@ -397,6 +429,5 @@ void FirstBootBackend::finishSetup(const QString &timezone,
 
 void FirstBootBackend::skipSetup()
 {
-    markUserCompleted();
-    Q_EMIT setupFinished();
+    finishSetup(QString(), QString(), QString());
 }

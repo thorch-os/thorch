@@ -744,6 +744,9 @@ reset_package_root() {
 
 distcc_wanted=0
 trap cleanup_distcc EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [[ "${THORCH_DISTCC}" != "0" ]] &&
   [[ "$(uname -m)" != "aarch64" && "$(uname -m)" != "arm64" ]]; then
   if command -v distccd >/dev/null 2>&1 &&

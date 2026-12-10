@@ -11,7 +11,7 @@ usage() {
 usage: scripts/build-image.sh [--skip-package-build] [--reuse-rootfs]
 
 Builds a Thorch Arch Linux ARM raw image for AYN Thor. The image contains a FAT
-boot partition labelled ROCKNIX and a THORCH_ROOT root partition. It is intended
+boot partition labelled THORCH and a THORCH_ROOT root partition. It is intended
 to boot as an SD installer/recovery system, then install itself internally.
 
 This builder does not mount image partitions or bind-mount host /dev, /proc, or
@@ -90,6 +90,7 @@ root_img=
 stock_kernel_firmware=(linux-aarch64)
 mapfile -t stock_firmware_packages < <(thorch_stock_firmware_packages)
 stock_kernel_firmware+=("${stock_firmware_packages[@]}")
+alarm_bloat_packages=(ex-vi-compat vim vim-runtime dhcpcd netctl net-tools)
 
 build_mount_dirs=(
   "${build_dir}/btrfs-resize-root"
@@ -192,13 +193,12 @@ if cache_tmpfs_enabled; then
 fi
 thorch_user_q="$(printf '%q' "${THORCH_USER}")"
 
-if ! thorch_kernel_artifacts_current "${root}/${THORCH_KERNEL_OUT_DIR}"; then
-  log "source-building Thorch Linux kernel artifacts"
-  "${script_dir}/build-thorch-kernel.sh"
-fi
-validate_thorch_kernel_provenance "${root}/${THORCH_KERNEL_OUT_DIR}"
-
 if [[ "${skip_package_build}" -eq 0 ]]; then
+  if ! thorch_kernel_artifacts_current "${root}/${THORCH_KERNEL_OUT_DIR}"; then
+    log "source-building Thorch Linux kernel artifacts"
+    "${script_dir}/build-thorch-kernel.sh"
+  fi
+  validate_thorch_kernel_provenance "${root}/${THORCH_KERNEL_OUT_DIR}"
   image_packages_csv="$(IFS=,; printf '%s' "${image_packages[*]}")"
   "${script_dir}/build-packages.sh" --packages "${image_packages_csv}"
 fi
@@ -289,9 +289,14 @@ stage_image_repository() {
   sed -i \
     -e '/^DisableSandbox$/d' \
     -e '/^DisableSandboxFilesystem$/d' \
+    -e '/^NoExtract[[:space:]]*=.*usr\/share\/doc\/\*/d' \
+    -e '/^# Thorch ABI-pinned packages/d' \
+    -e '/^IgnorePkg[[:space:]]*=.*linux-thorch/d' \
     -e 's/^#CheckSpace$/CheckSpace/' \
     "${rootfs_dir}/etc/pacman.conf"
   sed -i '/^\[options\]/a DisableSandboxFilesystem' \
+    "${rootfs_dir}/etc/pacman.conf"
+  sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/gtk-doc/* usr/share/help/*' \
     "${rootfs_dir}/etc/pacman.conf"
   cp "${rootfs_dir}/etc/pacman.conf" "${pacman_build_conf}"
   configure_pacman_for_emulated_build "${pacman_build_conf}"
@@ -365,11 +370,11 @@ install_image_packages() {
   # system. Suppress only Thorch's live-update hooks while pacman composes it;
   # the normal image path below generates and validates the payload explicitly.
   mask_image_boot_transaction_hooks
-  # The pristine ALARM root contains a stock kernel and firmware. Remove them
-  # in a dependency-checked transaction so pacman does not stop for conflict
-  # prompts when installing their explicit Thorch replacements.
+  # The pristine ALARM root contains a stock kernel, firmware, and base tools
+  # unneeded on Thorch. Remove them in a dependency-checked transaction before
+  # installing their explicit Thorch replacements.
   remove_chroot_packages_if_installed \
-    "${rootfs_dir}" "${rootfs_machine}" "${stock_kernel_firmware[@]}" || status=$?
+    "${rootfs_dir}" "${rootfs_machine}" "${stock_kernel_firmware[@]}" "${alarm_bloat_packages[@]}" || status=$?
   if [[ "${status}" -eq 0 ]]; then
     run_rootfs "pacman --config /etc/pacman-thorch-build.conf -Syu --noconfirm ${package_args}" || status=$?
   fi
@@ -382,6 +387,14 @@ unstage_image_repository() {
   rm -f "${rootfs_dir}/etc/pacman-thorch-build.conf" \
     "${rootfs_dir}/var/lib/pacman/sync/thorch.db" \
     "${rootfs_dir}/var/lib/pacman/sync/thorch.files"
+  sed -i \
+    -e '/^# Thorch ABI-pinned packages/d' \
+    -e '/^IgnorePkg[[:space:]]*=.*linux-thorch/d' \
+    "${rootfs_dir}/etc/pacman.conf"
+  sed -i \
+    -e '/^\[options\]/a IgnorePkg = linux-thorch thorch-kwin thorch-plasma-keyboard thorch-mesa thorch-gamescope thorch-fex thorch-mangohud thorch-inputplumber' \
+    -e '/^\[options\]/a # Thorch ABI-pinned packages (upgrade via Thorch repo/releases)' \
+    "${rootfs_dir}/etc/pacman.conf"
 }
 
 cleanup_rootfs_for_image() {
@@ -389,8 +402,10 @@ cleanup_rootfs_for_image() {
   rm -f "${rootfs_dir}/usr/bin/qemu-aarch64-static"
   rm -rf "${rootfs_dir}/var/cache/pacman/pkg/"*
   rm -rf "${rootfs_dir}/var/cache/thorch/"*
+  rm -rf "${rootfs_dir}/usr/share/doc/"* "${rootfs_dir}/usr/share/gtk-doc/"* "${rootfs_dir}/usr/share/help/"*
   rm -rf "${rootfs_dir}/tmp/"* "${rootfs_dir}/var/tmp/"*
   rm -f "${rootfs_dir}/var/log/"*.log
+  ln -sfn /run/systemd/resolve/stub-resolv.conf "${rootfs_dir}/etc/resolv.conf"
   install -d -m 0755 "${rootfs_dir}/var/cache/pacman/pkg" "${rootfs_dir}/var/cache/thorch"
   install -d -m 1777 "${rootfs_dir}/tmp" "${rootfs_dir}/var/tmp"
 }
@@ -615,13 +630,14 @@ done
 if (( ${#unexpected_stock_packages[@]} > 0 )); then
   die "unexpected stock kernel/firmware packages installed: ${unexpected_stock_packages[*]}"
 fi
-run_rootfs "test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/adsp.mbn && test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/battmgr.jsn && test -f /usr/lib/firmware/updates/ath12k/WCN7850/hw2.0/amss.bin && compgen -G '/usr/lib/firmware/qcom/a740_sqe.fw*' >/dev/null && compgen -G '/usr/lib/firmware/qcom/gmu_gen70200.bin*' >/dev/null" || \
-  die "missing Thorch SM8550 / Adreno firmware files"
+run_rootfs "test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/adsp.mbn && test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/battmgr.jsn && test -f /usr/lib/firmware/updates/ath12k/WCN7850/hw2.0/amss.bin && test -f /usr/lib/firmware/updates/qcom/a740_sqe.fw && test -f /usr/lib/firmware/updates/qcom/gmu_gen70200.bin && test -f /usr/lib/firmware/updates/qcom/sm8550/a740_zap.mbn && test -f /usr/lib/firmware/updates/qca/hmtbtfw20.tlv" || \
+  die "missing Thorch SM8550 / Adreno / Bluetooth firmware files"
 if [[ -f "${rootfs_dir}/usr/lib/thorch/os-release" ]]; then
   install -Dm0644 "${rootfs_dir}/usr/lib/thorch/os-release" "${rootfs_dir}/etc/os-release"
 fi
 
 log "configuring Thorch user and services"
+printf 'thorch\n' > "${rootfs_dir}/etc/hostname"
 cat > "${rootfs_dir}/etc/locale.conf" <<'EOF'
 LANG=C.UTF-8
 EOF
@@ -694,6 +710,14 @@ if ssh_enabled; then
 fi
 systemctl --root "${rootfs_dir}" preset-all >/dev/null
 systemctl --root "${rootfs_dir}" --global preset-all >/dev/null
+systemctl --root "${rootfs_dir}" disable \
+  systemd-networkd.service \
+  systemd-networkd.socket \
+  systemd-networkd-wait-online.service >/dev/null 2>&1 || true
+rm -f \
+  "${rootfs_dir}/etc/systemd/system/multi-user.target.wants/systemd-networkd.service" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd.socket" \
+  "${rootfs_dir}/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service"
 rm -f "${ssh_build_preset}"
 # An empty build-time password leaves both accounts locked; firstboot provisions
 # the owner's password before password authentication can succeed. Builds may

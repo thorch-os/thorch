@@ -93,6 +93,8 @@ run_case() {
   install -d "${case_dir}/state"
   : >"${case_dir}/pactl.log"
   PATH="${tmp}/bin:${PATH}" \
+    HOME="${case_dir}/home" \
+    XDG_STATE_HOME="${case_dir}/state_home" \
     XDG_RUNTIME_DIR="${tmp}/runtime" \
     THORCH_AUDIO_TEST_LOG="${case_dir}/pactl.log" \
     THORCH_AUDIO_TEST_STATE="${case_dir}/state" \
@@ -113,10 +115,13 @@ fi
 if grep -q '^sleep ' "${fast_log}"; then
   fail "audio init sleeps when all PipeWire objects are already available"
 fi
-grep -Fq 'set-default-sink alsa_output.platform-sound.HiFi__Speaker__sink' "${fast_log}" ||
-  fail "audio init did not select the speaker sink"
-grep -Fq 'set-default-source alsa_input.platform-sound.HiFi__Mic__source' "${fast_log}" ||
-  fail "audio init did not select an immediately available microphone source"
+if grep -Eq '^set-default-(sink|source) ' "${fast_log}"; then
+  fail "audio init pinned default sink/source and broke WirePlumber auto-switching"
+fi
+grep -Fq 'set-sink-volume alsa_output.platform-sound.HiFi__Speaker__sink 35%' "${fast_log}" ||
+  fail "audio init did not initialize speaker volume"
+grep -Fq 'set-source-volume alsa_input.platform-sound.HiFi__Mic__source 100%' "${fast_log}" ||
+  fail "audio init did not initialize an immediately available microphone source"
 
 run_case inactive off
 inactive_log="${tmp}/cases/inactive/pactl.log"
@@ -139,15 +144,15 @@ run_case late-source "${preferred_profile}" 1 1 3
 late_source_log="${tmp}/cases/late-source/pactl.log"
 [[ "$(grep -c '^list short sources$' "${late_source_log}")" -eq 3 ]] ||
   fail "audio init did not retry microphone source discovery"
-grep -Fq 'set-default-source alsa_input.platform-sound.HiFi__Mic__source' "${late_source_log}" ||
-  fail "audio init did not select a microphone source that appeared later"
+grep -Fq 'set-source-volume alsa_input.platform-sound.HiFi__Mic__source 100%' "${late_source_log}" ||
+  fail "audio init did not initialize a microphone source that appeared later"
 
 run_case missing-source "${preferred_profile}" 1 1 99
 missing_source_log="${tmp}/cases/missing-source/pactl.log"
 [[ "$(grep -c '^list short sources$' "${missing_source_log}")" -eq 5 ]] ||
   fail "audio init did not bound microphone source discovery retries"
-if grep -q '^set-default-source ' "${missing_source_log}"; then
-  fail "audio init selected a microphone source that never appeared"
+if grep -q '^set-source-volume ' "${missing_source_log}"; then
+  fail "audio init adjusted a microphone source that never appeared"
 fi
 
 printf 'thorch audio init checks passed\n'

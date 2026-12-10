@@ -66,6 +66,8 @@ sync_bottom_touch() {
   [[ -x "${second_screen_cmd}" ]] || return 0
   if [[ -w /run/thorch || "${EUID}" -eq 0 || "${second_screen_cmd}" != /usr/bin/* ]]; then
     "${second_screen_cmd}" "${desired}" >/dev/null 2>&1 || true
+  elif command -v pkexec >/dev/null 2>&1; then
+    pkexec "${second_screen_cmd}" "${desired}" >/dev/null 2>&1 || true
   fi
 }
 
@@ -163,11 +165,15 @@ case "${cmd}" in
   keyboard)
     install -d -m 0700 "$(dirname "${vkbd_state_file}")"
     case "${action}" in
-      top) printf '%s\n' "${top_output}" > "${vkbd_state_file}" ;;
-      bottom) printf '%s\n' "${bottom_output}" > "${vkbd_state_file}" ;;
-      auto) printf 'auto\n' > "${vkbd_state_file}" ;;
+      top) selected_kbd="${top_output}" ;;
+      bottom) selected_kbd="${bottom_output}" ;;
+      auto) selected_kbd="auto" ;;
       *) usage ;;
     esac
+    printf '%s\n' "${selected_kbd}" > "${vkbd_state_file}"
+    if [[ "${vkbd_state_file}" == "${XDG_RUNTIME_DIR}/thorch-vkbd-output" ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
+      kwriteconfig6 --file plasmakeyboardrc --group General --key panelOutput "${selected_kbd}" >/dev/null 2>&1 || true
+    fi
     ;;
   *)
     usage

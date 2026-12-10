@@ -7,7 +7,7 @@
 pkgname=thorch-mesa
 epoch=2
 pkgver=26.3.1
-pkgrel=1
+pkgrel=2
 pkgdesc='Mesa 26.3.1 trimmed and tuned for AYN Thor / Qualcomm SM8550'
 arch=(aarch64)
 url='https://www.mesa3d.org/'
@@ -65,7 +65,7 @@ sha256sums=(
   '4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
   '8e1d91bcc60459079a59964b27f3c14c5eb1e2950359a00a1375c5a4f95244cf'
   'f17a188f8068344add40eca7622fdc4a9010fcd9bd4ec02675ee9f2ec211fbb3'
-  'SKIP'
+  '88f6d7fa3894508e8f75abdf045773a5423777e05042e79c67bf951e43a3aeef'
 )
 
 prepare() {

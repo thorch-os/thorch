@@ -150,4 +150,78 @@ actual="$(cat "${tmp}/volume.log" 2>/dev/null || true)"
 expected=$'volume set-sink-mute @DEFAULT_SINK@ false\nvolume set-sink-volume @DEFAULT_SINK@ +5%\nvolume set-sink-mute @DEFAULT_SINK@ false\nvolume set-sink-volume @DEFAULT_SINK@ +5%\nvolume set-sink-volume @DEFAULT_SINK@ -5%'
 [[ "${actual}" == "${expected}" ]] || fail "unexpected volume calls: ${actual}"
 
+# Bare KEY_VOLUMEUP on InputPlumber Keyboard must NOT invoke pactl (Plasma handles ungrabbed volume),
+# while multi-word comma-separated THORCH_INPUTD_DEVICE_NAMES must still load.
+kill "${daemon_pid}" 2>/dev/null || true
+wait "${daemon_pid}" 2>/dev/null || true
+daemon_pid=""
+
+rm -rf "${tmp}/sys/class/input/event0" "${tmp}/dev/input/event0"
+: > "${tmp}/volume.log"
+: > "${tmp}/backlight.log"
+
+THORCH_INPUTD_DEVICE_NAMES="pmic_resin, AYN Odin2 Gamepad, InputPlumber Keyboard" \
+PATH="${tmp}:${PATH}" \
+THORCH_INPUTD_INPUT_ROOT="${tmp}/sys/class/input" \
+THORCH_INPUTD_EVENT_ROOT="${tmp}/dev/input" \
+THORCH_INPUTD_BACKLIGHT="${tmp}/backlight" \
+THORCH_INPUTD_RGB="${tmp}/rgb" \
+THORCH_INPUTD_NMCLI="${tmp}/nmcli" \
+THORCH_INPUTD_RFKILL="${tmp}/rfkill" \
+THORCH_INPUTD_VOLUME="${tmp}/volume" \
+THORCH_INPUTD_BRIGHTNESS_STEP_PERCENT=7 \
+THORCH_INPUTD_REPEAT_SECONDS=0 \
+THORCH_FAKE_BACKLIGHT_LOG="${tmp}/backlight.log" \
+THORCH_FAKE_RGB_LOG="${tmp}/rgb.log" \
+THORCH_FAKE_WIFI_LOG="${tmp}/wifi.log" \
+THORCH_FAKE_VOLUME_LOG="${tmp}/volume.log" \
+  "${script}" &
+daemon_pid="$!"
+
+mkdir -p "${tmp}/staged-event1/device" "${tmp}/dev/inputplumber/sources"
+printf 'InputPlumber Keyboard\n' > "${tmp}/staged-event1/device/name"
+mkfifo "${tmp}/dev/input/event1"
+mv "${tmp}/staged-event1" "${tmp}/sys/class/input/event1"
+
+mkdir -p "${tmp}/staged-event2/device"
+printf 'AYN Odin2 Gamepad\n' > "${tmp}/staged-event2/device/name"
+mkfifo "${tmp}/dev/inputplumber/sources/event2"
+mv "${tmp}/staged-event2" "${tmp}/sys/class/input/event2"
+
+EVENT_KB="${tmp}/dev/input/event1" EVENT_GP="${tmp}/dev/inputplumber/sources/event2" python3 - <<'PY'
+import os
+import struct
+import time
+
+EV_KEY = 1
+KEY_VOLUMEUP = 115
+BTN_MODE = 316
+
+# Open event1 before event2 to match input_devices() lexical scan order on FIFOs,
+# and pace cross-FIFO writes so poll() observes causal press/release ordering
+# rather than racing buffered EOF across two independent pipes.
+with open(os.environ["EVENT_KB"], "wb", buffering=0) as kb, open(os.environ["EVENT_GP"], "wb", buffering=0) as gp:
+    kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_VOLUMEUP, 1))
+    kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_VOLUMEUP, 0))
+    time.sleep(0.05)
+    gp.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_MODE, 1))
+    time.sleep(0.05)
+    kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_VOLUMEUP, 1))
+    kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_VOLUMEUP, 0))
+    time.sleep(0.05)
+    gp.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_MODE, 0))
+PY
+
+for _ in {1..50}; do
+  if [[ -r "${tmp}/backlight.log" ]] && [[ "$(wc -l < "${tmp}/backlight.log")" -ge 1 ]]; then
+    break
+  fi
+  sleep 0.1
+done
+
+[[ ! -s "${tmp}/volume.log" ]] ||
+  fail "InputPlumber Keyboard unexpectedly called pactl on bare KEY_VOLUMEUP: $(cat "${tmp}/volume.log")"
+[[ "$(cat "${tmp}/backlight.log" 2>/dev/null || true)" == "up all 7" ]] ||
+  fail "hidden gamepad + InputPlumber Keyboard combo failed: $(cat "${tmp}/backlight.log" 2>/dev/null || true)"
+
 printf 'ok\n'

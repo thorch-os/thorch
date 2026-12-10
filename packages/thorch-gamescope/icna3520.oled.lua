@@ -9,7 +9,7 @@ gamescope.config.known_displays.thorch_icna3520_oled = {
         w = { x = 0.3127, y = 0.3290 },
     },
     matches = function(display)
-        if (display.device_id == "thor") and display.internal and not display.has_edid then
+        if (display.device_id == "thor") and (display.connector == "DSI-2") and display.internal and not display.has_edid then
             return 6000
         end
         return -1

@@ -141,7 +141,10 @@ def event_node(phys_prefix):
     for d in sorted(glob.glob("/sys/class/input/event*")):
         try:
             if Path(d, "device/phys").read_text().strip().startswith(phys_prefix):
-                return "/dev/input/" + os.path.basename(d)
+                base = os.path.basename(d)
+                for candidate in ("/dev/input/" + base, "/dev/inputplumber/sources/" + base):
+                    if os.path.exists(candidate):
+                        return candidate
         except OSError:
             continue
     return None
@@ -225,6 +228,8 @@ def busctl(*args):
 
 
 def composite_for(node):
+    base = os.path.basename(node)
+    candidates = {"/dev/input/" + base, "/dev/inputplumber/sources/" + base}
     proc = busctl("--list", "tree", "org.shadowblip.InputPlumber")
     if proc is None or proc.returncode != 0:
         return None
@@ -236,7 +241,7 @@ def composite_for(node):
         if prop is None or prop.returncode != 0:
             continue
         try:
-            if node in json.loads(prop.stdout).get("data", []):
+            if candidates.intersection(json.loads(prop.stdout).get("data", [])):
                 return path
         except ValueError:
             continue
@@ -444,7 +449,10 @@ def cmd_live():
     if not node:
         raise Failed("The controller's input device was not found")
     stdin = Input()
-    fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as error:
+        raise Failed(f"Could not open the controller's input device: {error.strerror}")
     try:
         while not stdin.take()[1] and not STOP.is_set():
             emit({"live": live(fd, info)})
@@ -468,7 +476,7 @@ class Capture:
         if eof or "discard" in lines or STOP.is_set():
             raise Cancelled()
         if not self.stdin.tty and self.stdin.silent_for() > WATCHDOG_S:
-            raise Failed("Calibration stopped: Pocknix Tools stopped responding")
+            raise Failed("Calibration stopped: Thorch stopped responding")
         now = time.monotonic()
         if now >= self.next_emit:
             self.next_emit = now + EMIT_S
@@ -580,7 +588,12 @@ def cmd_calibrate():
     stdin = Input()
     backup = read_params(params)
     neutral, scale = neutral_for(info, backup, defaults(params))
-    fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as error:
+        if recovered:
+            restart_inputplumber()
+        raise Failed(f"Could not open the controller's input device: {error.strerror}")
     saved = False
     try:
         try:

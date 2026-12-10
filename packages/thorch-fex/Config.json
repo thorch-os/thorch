@@ -1,6 +1,6 @@
 {
   "Config": {
-    "RootFS": "/usr/share/fex-emu/RootFS/ArchLinux.sqsh",
+    "RootFS": "",
     "ThunkHostLibs": "/usr/lib/fex-emu/HostThunks",
     "ThunkGuestLibs": "/usr/share/fex-emu/GuestThunks",
     "TSOEnabled": "1",
@@ -23,11 +23,11 @@
     "MonoHacks": "1"
   },
   "ThunksDB": {
-    "Vulkan": 0,
-    "GL": 0,
+    "Vulkan": 1,
+    "GL": 1,
     "EGL": 0,
-    "drm": 0,
-    "WaylandClient": 0,
-    "asound": 0
+    "drm": 1,
+    "WaylandClient": 1,
+    "asound": 1
   }
 }

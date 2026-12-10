@@ -6,7 +6,7 @@
 pkgname=thorch-gamescope
 epoch=1
 pkgver=3.16.31.r0
-pkgrel=1
+pkgrel=2
 _commit=f6916aacdecb4476f05746fef4dc49a650c28f05
 pkgdesc='SteamOS session compositing WM patched for AYN Thor / SM8550'
 arch=(aarch64)
@@ -87,8 +87,22 @@ source=(
   '0019-color-p3-red-is-wide-gamut.patch'
 )
 sha256sums=(
-  'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-  'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+  'SKIP'
+  '912c8661f6af7e2cc7882f481a9f6d4b18efe09758c8bf17b6219e44292a4b55'
+  '8474eadb43aec62cffedc7dca98ce987618ec5840e63fb0c0e0b35ec432aad61'
+  '4e646910ecaa80475dde2ffa682e9cd1da785b855bb81dd060a63b93c18b7cdf'
+  'bc0dbff25164568fbc7f92bff1c0a1fc5445be3206ed6739ce2528af7f2eb725'
+  '64e54d38a7d801eb218a49308d8dd37c29600c833085c53a3739e4502b7aeca4'
+  '1dced0fb0272c6a671d2988e1f60fb09dc45a933bb220110b2a62d98fb6e1210'
+  'fdf7c85e17c466b5f68eec4eb180d0c7c9a06a1002cd01dc533752d288b0690d'
+  'd5a952e1f1b5f931d6e6969cba4d0bf41ad6fcff0dc46f99bba4f34f5b8c85ad'
+  '08ff673cc02097d7e7b8f7c40d8dca32bcdcee78243c447a19b17d68ef9020c4'
+  '4cbae1ff0e91f945bb27a421ad9b2ca4fdd2548f2ed82b1216f2e523e78f946a'
+  '0c68f5c8bd4022c381ee81e02a46000dea2b01dc90223332ac495b0f48864f08'
+  'c76c375aff26e9e007e0bed3a60806141e39c96842f8248aca07d2a17adcff2b'
+  '6ba23c2d1e260c571127225f1aab8dc8b5105cd45e680c5aff75564ad3fac416'
+  '78401d0488617fdec3c2bc0adde6a6cf9d388fa91106a378e7b7d1b40ac2a158'
+  '02409db0abeaec793d4a7f729487ab645e5bd2b866325e4f531bd28fad800622'
 )
 
 prepare() {

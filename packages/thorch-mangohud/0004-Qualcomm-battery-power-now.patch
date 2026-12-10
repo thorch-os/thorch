@@ -38,7 +38,7 @@ index 947f446..3d5239b 100644
 +            std::ifstream input(power_now);
 +            std::string line;
 +            if (std::getline(input, line)) {
-+                power_w += std::fabs(stof(line)) / 10000000.0f;
++                power_w += std::fabs(stof(line)) / 1000000.0f;
 +            }
 +            continue;
 +        }

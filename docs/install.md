@@ -8,8 +8,10 @@ Decompress and write the release image, or use `make write` directly:
 
 ```bash
 zstd -d thorch-sm8550-20261210.img.zst
-make write DEVICE=/dev/sdX
+make write DEVICE=/dev/sdX IMAGE=thorch-sm8550-20261210.img
 ```
+
+(`IMAGE` defaults to `output/thorch-arch-aarch64.img` when flashing a local build.)
 
 Verify the written card:
 

@@ -68,6 +68,18 @@ index af34fcaf7..11403b16a 100644
  static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
  {
  	struct pm8941_pwrkey *pwrkey = _data;
+@@ -176,8 +201,9 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
+ 	 * still pending. A wake from another source keeps the next press.
+ 	 */
+ 	if (pwrkey->suspended) {
+-		if (ktime_before(ktime_get(),
+-				 ktime_add_ms(pwrkey->resume_time, PM8941_WAKE_WINDOW_MS))) {
++		if (READ_ONCE(pwrkey->lid) ||
++		    ktime_before(ktime_get(),
++				 ktime_add_ms(pwrkey->resume_time, PM8941_WAKE_WINDOW_MS))) {
+ 			pwrkey->drop_release = sts;
+ 			pwrkey->last_status = sts;
+ 			return IRQ_HANDLED;
 @@ -247,10 +272,28 @@ static int pm8941_pwrkey_sw_debounce_init(struct pm8941_pwrkey *pwrkey)
  	return 0;
  }

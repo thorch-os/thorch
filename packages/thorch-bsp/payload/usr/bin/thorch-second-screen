@@ -7,7 +7,7 @@ sys_input_root="${THORCH_SECOND_SCREEN_INPUT_ROOT:-/sys/class/input}"
 udevadm_cmd="${THORCH_SECOND_SCREEN_UDEVADM:-udevadm}"
 
 retrigger_bottom_touch() {
-  local dev name_file name
+  local action="$1" dev event name_file name triggered=0
 
   command -v "${udevadm_cmd}" >/dev/null 2>&1 || return 0
   shopt -s nullglob
@@ -16,7 +16,14 @@ retrigger_bottom_touch() {
     [[ -r "${name_file}" ]] || continue
     name="$(< "${name_file}")"
     if [[ "${name}" == "bottom_touchscreen" ]]; then
-      "${udevadm_cmd}" trigger --action=change "${dev}" >/dev/null 2>&1 || true
+      triggered=0
+      for event in "${dev}"/event*; do
+        "${udevadm_cmd}" trigger --action="${action}" "${event}" >/dev/null 2>&1 || true
+        triggered=1
+      done
+      if [[ "${triggered}" -eq 0 ]]; then
+        "${udevadm_cmd}" trigger --action="${action}" "${dev}" >/dev/null 2>&1 || true
+      fi
     fi
   done
   shopt -u nullglob
@@ -27,11 +34,11 @@ case "${1:-}" in
   on)
     install -d -m 0755 "${state_dir}"
     printf '1\n' > "${state_file}"
-    retrigger_bottom_touch
+    retrigger_bottom_touch add
     ;;
   off)
     rm -f -- "${state_file}"
-    retrigger_bottom_touch
+    retrigger_bottom_touch remove
     ;;
   status)
     if [[ -e "${state_file}" ]]; then

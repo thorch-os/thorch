@@ -418,11 +418,11 @@ battery_loop() {
   fi
   if ! has_complete_leds; then
     warn "no complete Thor RGB LED channels found under ${led_root}"
-    return 0
+    return 1
   fi
   if ! detect_power_supply >/dev/null; then
     warn "no battery power supply found under ${power_root}"
-    return 0
+    return 1
   fi
 
   while true; do

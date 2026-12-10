@@ -1,14 +1,15 @@
 # Maintainer: Thorch contributors
 
 pkgname=thorch-inputplumber
+epoch=1
 pkgver=0.86.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Input router and Steam Deck virtual gamepad mapping for AYN Thor'
 arch=(aarch64)
 url='https://github.com/ShadowBlip/InputPlumber'
 license=(GPL-3.0-or-later)
 depends=(dbus glibc libevdev libgcc libiio polkit systemd-libs)
-provides=("inputplumber=${pkgver}-${pkgrel}")
+provides=("inputplumber=${epoch}:${pkgver}-${pkgrel}")
 conflicts=(inputplumber)
 replaces=(inputplumber)
 source=("https://github.com/ShadowBlip/InputPlumber/releases/download/v${pkgver}/inputplumber-aarch64.tar.gz")

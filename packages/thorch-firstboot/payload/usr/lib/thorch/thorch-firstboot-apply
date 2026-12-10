@@ -69,9 +69,11 @@ if [[ "${password_stdin}" -eq 1 ]]; then
     exit 1
   fi
   IFS= read -r new_password || true
-  if [[ -n "${new_password}" ]]; then
-    printf '%s:%s\n' "${user_val}" "${new_password}" | "${chpasswd_cmd}"
+  if [[ -z "${new_password}" ]]; then
+    printf 'thorch-firstboot-apply: password must not be empty\n' >&2
+    exit 1
   fi
+  printf '%s:%s\n' "${user_val}" "${new_password}" | "${chpasswd_cmd}"
 fi
 
 install -d -m 0755 "$(dirname "${done_file}")"

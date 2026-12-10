@@ -14,6 +14,36 @@ MARGIN=$((8 * 1024 * 1024))
 say() { echo "thorch-bls-deploy: $*"; }
 die() { echo "thorch-bls-deploy: ERROR $*" >&2; exit 1; }
 
+fstab_root_field() {
+  local fstab="$1" field="$2"
+  [[ -r "${fstab}" ]] || return 0
+  awk -v field="${field}" '
+    /^[[:space:]]*#/ || NF < 4 { next }
+    $2 == "/" { print $field; exit }
+  ' "${fstab}"
+}
+
+sanitize_kernel_rootflags() {
+  local raw="$1" opt
+  local -a opts=() kept=()
+
+  IFS=',' read -r -a opts <<<"${raw}"
+  for opt in "${opts[@]}"; do
+    [[ -n "${opt}" ]] || continue
+    case "${opt}" in
+      # init/do_mounts.c passes rootflags= directly to vfs_parse_fs_param();
+      # per-mount VFS/userspace options cause -EINVAL (root mount panic).
+      rw|ro|noatime|atime|relatime|norelatime|strictatime|nostrictatime|nodiratime|diratime|lazytime|nolazytime|nosuid|suid|nodev|dev|noexec|exec|defaults|auto|noauto|user|nouser|async|sync|dirsync|mand|nomand|iversion|noiversion|_netdev|nofail|seclabel|x-*)
+        continue
+        ;;
+    esac
+    kept+=("${opt}")
+  done
+
+  local IFS=','
+  printf '%s' "${kept[*]}"
+}
+
 kernel_dir="${SRCROOT}/usr/lib/thorch/kernel"
 image_src="${kernel_dir}/Image"
 
@@ -39,6 +69,17 @@ if [[ -z "${ROOT_PARTUUID}" ]]; then
 fi
 [[ -n "${ROOT_PARTUUID}" ]] || die "could not determine root PARTUUID; ${BOOT_DIR} untouched"
 
+fstab_file="${SRCROOT}/etc/fstab"
+if [[ -z "${ROOT_FSTYPE}" ]]; then
+  ROOT_FSTYPE="$(findmnt -no FSTYPE "${SRCROOT:-/}" 2>/dev/null || true)"
+  [[ -n "${ROOT_FSTYPE}" ]] || ROOT_FSTYPE="$(fstab_root_field "${fstab_file}" 3)"
+fi
+if [[ -z "${ROOT_FLAGS}" ]]; then
+  ROOT_FLAGS="$(fstab_root_field "${fstab_file}" 4)"
+  [[ -n "${ROOT_FLAGS}" ]] || ROOT_FLAGS="$(findmnt -no OPTIONS "${SRCROOT:-/}" 2>/dev/null || true)"
+fi
+sanitized_root_flags="$(sanitize_kernel_rootflags "${ROOT_FLAGS}")"
+
 options="$(head -n 1 "${cmdline_file}" | tr -d '\r')"
 options="$(sed -E "s|root=[^ ]*|root=PARTUUID=${ROOT_PARTUUID}|" <<<"${options}")"
 grep -q "root=PARTUUID=${ROOT_PARTUUID}" <<<"${options}" ||
@@ -52,12 +93,14 @@ if [[ -n "${ROOT_FSTYPE}" ]]; then
   fi
 fi
 
-if [[ -n "${ROOT_FLAGS}" ]]; then
+if [[ -n "${sanitized_root_flags}" ]]; then
   if grep -qE '(^| )rootflags=[^ ]*' <<<"${options}"; then
-    options="$(sed -E "s|(rootflags=)[^ ]*|\\1${ROOT_FLAGS}|" <<<"${options}")"
+    options="$(sed -E "s|(rootflags=)[^ ]*|\\1${sanitized_root_flags}|" <<<"${options}")"
   else
-    options="${options} rootflags=${ROOT_FLAGS}"
+    options="${options} rootflags=${sanitized_root_flags}"
   fi
+else
+  options="$(sed -E 's/(^| )rootflags=[^ ]*//g; s/^ +//; s/ +$//; s/  +/ /g' <<<"${options}")"
 fi
 
 kver="$(cat "${kernel_dir}/kernelrelease" 2>/dev/null || echo unknown)"

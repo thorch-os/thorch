@@ -4,7 +4,7 @@ use std::ffi::c_char;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +23,9 @@ const ABS_HAT0X: u16 = 16;
 const ABS_HAT0Y: u16 = 17;
 const EVIOCGRAB: usize = 0x40044590;
 const POLLIN: i16 = 0x0001;
+const POLLERR: i16 = 0x0008;
+const POLLHUP: i16 = 0x0010;
+const POLLNVAL: i16 = 0x0020;
 const IN_NONBLOCK: i32 = 0x00000800;
 const IN_CLOEXEC: i32 = 0x00080000;
 const IN_CREATE: u32 = 0x00000100;
@@ -60,6 +63,7 @@ struct InputWatcher {
 struct Config {
     input_root: PathBuf,
     event_root: PathBuf,
+    hidden_event_root: PathBuf,
     device_names: HashSet<String>,
     brightness_modifiers: HashSet<u16>,
     led_modifiers: HashSet<u16>,
@@ -120,7 +124,14 @@ fn parse_key_set(env_names: &[&str], defaults: &[&str]) -> HashSet<u16> {
 
 fn parse_name_set(env_names: &[&str], defaults: &[&str]) -> HashSet<String> {
     env_value(env_names)
-        .map(|value| value.split_whitespace().map(str::to_owned).collect())
+        .map(|value| {
+            value
+                .split([',', ';', '\n'])
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_else(|| defaults.iter().map(|value| value.to_string()).collect())
 }
 
@@ -136,15 +147,30 @@ impl Config {
         .parse::<f64>()
         .unwrap_or(0.08);
 
+        let event_root = PathBuf::from(env_or(
+            &["THORCH_INPUTD_EVENT_ROOT", "THORCH_HWCONTROLD_EVENT_ROOT"],
+            "/dev/input",
+        ));
+        let hidden_event_root = env_value(&["THORCH_INPUTD_HIDDEN_EVENT_ROOT"])
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                if event_root == Path::new("/dev/input") {
+                    PathBuf::from("/dev/inputplumber/sources")
+                } else {
+                    event_root
+                        .parent()
+                        .unwrap_or_else(|| Path::new("/dev"))
+                        .join("inputplumber/sources")
+                }
+            });
+
         Self {
             input_root: PathBuf::from(env_or(
                 &["THORCH_INPUTD_INPUT_ROOT", "THORCH_HWCONTROLD_INPUT_ROOT"],
                 "/sys/class/input",
             )),
-            event_root: PathBuf::from(env_or(
-                &["THORCH_INPUTD_EVENT_ROOT", "THORCH_HWCONTROLD_EVENT_ROOT"],
-                "/dev/input",
-            )),
+            event_root,
+            hidden_event_root,
             device_names: parse_name_set(
                 &[
                     "THORCH_INPUTD_DEVICE_NAMES",
@@ -156,6 +182,8 @@ impl Config {
                     "RSInput Gamepad",
                     "InputPlumber Keyboard",
                     "Microsoft Xbox Series S|X Controller",
+                    "Steam Deck",
+                    "Valve Steam Deck Controller",
                     "Valve Software Steam Deck Controller",
                 ],
             ),
@@ -233,7 +261,13 @@ fn input_devices(config: &Config) -> Vec<PathBuf> {
             Err(_) => continue,
         };
         if config.device_names.contains(&name) {
-            devices.push(config.event_root.join(event_name.as_ref()));
+            let primary = config.event_root.join(event_name.as_ref());
+            let hidden = config.hidden_event_root.join(event_name.as_ref());
+            if !primary.exists() && hidden.exists() {
+                devices.push(hidden);
+            } else {
+                devices.push(primary);
+            }
         }
     }
 
@@ -270,37 +304,53 @@ fn run_capture(program: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn thorch_user() -> String {
-    let mut candidates = Vec::new();
-    if let Ok(entries) = fs::read_dir("/etc/sddm.conf.d") {
-        for entry in entries.filter_map(Result::ok) {
-            candidates.push(entry.path());
-        }
-    }
-    candidates.push(PathBuf::from("/etc/sddm.conf"));
-
-    for path in candidates {
-        let Ok(text) = fs::read_to_string(path) else {
+fn sddm_autologin_user_in(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let mut autologin = false;
+    let mut found = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            autologin = line == "[Autologin]";
             continue;
-        };
-        let mut autologin = false;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                autologin = line == "[Autologin]";
-                continue;
-            }
-            if autologin {
-                if let Some((key, value)) = line.split_once('=') {
-                    if key.trim() == "User" {
-                        return value.trim().to_string();
+        }
+        if autologin {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim() == "User" {
+                    let user = value.trim();
+                    if !user.is_empty() {
+                        found = Some(user.to_string());
                     }
                 }
             }
         }
     }
+    found
+}
 
-    "thorch".to_string()
+fn thorch_user() -> String {
+    let mut dropins = Vec::new();
+    if let Ok(entries) = fs::read_dir("/etc/sddm.conf.d") {
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("conf") {
+                dropins.push(path);
+            }
+        }
+    }
+    dropins.sort();
+
+    let mut candidates = vec![PathBuf::from("/etc/sddm.conf")];
+    candidates.extend(dropins);
+
+    let mut selected = None;
+    for path in candidates {
+        if let Some(user) = sddm_autologin_user_in(&path) {
+            selected = Some(user);
+        }
+    }
+
+    selected.unwrap_or_else(|| "thorch".to_string())
 }
 
 fn passwd_home(user: &str) -> Option<String> {
@@ -379,9 +429,9 @@ fn run_volume(config: &Config, direction: &str) {
 }
 
 fn set_grab(file: &File, enabled: bool) {
-    let value: i32 = if enabled { 1 } else { 0 };
+    let value: usize = if enabled { 1 } else { 0 };
     unsafe {
-        ioctl(file.as_raw_fd(), EVIOCGRAB, &value);
+        ioctl(file.as_raw_fd(), EVIOCGRAB, value);
     }
 }
 
@@ -409,7 +459,11 @@ fn create_input_watcher(config: &Config) -> Option<InputWatcher> {
     let mask = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB;
     let mut watched = 0;
     let mut watched_event_root = false;
-    for (path, is_event_root) in [(&config.input_root, false), (&config.event_root, true)] {
+    for (path, is_event_root) in [
+        (&config.input_root, false),
+        (&config.event_root, true),
+        (&config.hidden_event_root, false),
+    ] {
         let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
             continue;
         };
@@ -609,7 +663,15 @@ fn main() {
         let mut rescan = false;
         let mut failed_fds = Vec::new();
 
-        for poll_fd in poll_fds.iter().filter(|fd| fd.revents & POLLIN != 0) {
+        for poll_fd in poll_fds.iter().filter(|fd| fd.revents != 0) {
+            if poll_fd.revents & POLLIN == 0 {
+                if poll_fd.revents & (POLLERR | POLLHUP | POLLNVAL) != 0
+                    && Some(poll_fd.fd) != watcher_fd
+                {
+                    failed_fds.push(poll_fd.fd);
+                }
+                continue;
+            }
             if Some(poll_fd.fd) == watcher_fd {
                 if let Some(input_watcher) = watcher.as_mut() {
                     drain_input_watcher(input_watcher);
@@ -621,6 +683,7 @@ fn main() {
             let Some(opened) = devices.get_mut(&poll_fd.fd) else {
                 continue;
             };
+            let grab_allowed = opened.grab_allowed;
             let (event_type, code, value) = match read_event(&mut opened.file) {
                 Ok(event) => event,
                 Err(_) => {
@@ -720,7 +783,11 @@ fn main() {
             last_adjust.insert(code, now);
 
             if !has_brightness_modifier && !has_led_modifier {
-                run_volume(&config, direction);
+                // InputPlumber Keyboard stays ungrabbed when no modifier is held so
+                // Plasma/KWin receives KEY_VOLUMEUP directly without double-stepping.
+                if !grab_allowed {
+                    run_volume(&config, direction);
+                }
                 continue;
             }
 
@@ -855,6 +922,8 @@ mod tests {
         let config = Config::load();
 
         assert!(config.device_names.contains("InputPlumber Keyboard"));
+        assert!(config.device_names.contains("Steam Deck"));
+        assert!(config.device_names.contains("Valve Steam Deck Controller"));
         assert!(config
             .device_names
             .contains("Valve Software Steam Deck Controller"));
@@ -878,15 +947,18 @@ mod tests {
         let sys_input = root.join("sys/class/input");
         let dev_input = root.join("dev/input");
 
+        let hidden_event = root.join("dev/inputplumber/sources");
         write(&sys_input.join("event2/device/name"), "RSInput Gamepad\n");
         write(&sys_input.join("event0/device/name"), "keyboard\n");
         write(&sys_input.join("mouse0/device/name"), "RSInput Gamepad\n");
         write(&sys_input.join("event1/device/name"), "pmic_resin\n");
         fs::create_dir_all(&dev_input).unwrap();
+        write(&hidden_event.join("event2"), "");
 
         let config = Config {
             input_root: sys_input,
             event_root: dev_input.clone(),
+            hidden_event_root: hidden_event.clone(),
             device_names: HashSet::from(["pmic_resin".to_string(), "RSInput Gamepad".to_string()]),
             brightness_modifiers: HashSet::new(),
             led_modifiers: HashSet::new(),
@@ -903,10 +975,31 @@ mod tests {
 
         assert_eq!(
             input_devices(&config),
-            vec![dev_input.join("event1"), dev_input.join("event2")]
+            vec![dev_input.join("event1"), hidden_event.join("event2")]
         );
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parse_name_set_preserves_multi_word_device_names() {
+        let _guard = env_lock().lock().unwrap();
+        clear_env(&["THORCH_INPUTD_NAMES_TEST"]);
+        env::set_var(
+            "THORCH_INPUTD_NAMES_TEST",
+            "pmic_resin, RSInput Gamepad ; InputPlumber Keyboard, ",
+        );
+
+        assert_eq!(
+            parse_name_set(&["THORCH_INPUTD_NAMES_TEST"], &[]),
+            HashSet::from([
+                "pmic_resin".to_string(),
+                "RSInput Gamepad".to_string(),
+                "InputPlumber Keyboard".to_string(),
+            ])
+        );
+
+        clear_env(&["THORCH_INPUTD_NAMES_TEST"]);
     }
 
     #[test]

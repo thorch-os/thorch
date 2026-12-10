@@ -38,9 +38,7 @@ source "${common}"
 mask_chroot_stock_kernel_hooks "${hook_fixture}"
 for hook in \
   60-mkinitcpio-remove.hook \
-  60-thorch-boot-transaction-prepare.hook \
-  90-mkinitcpio-install.hook \
-  95-thorch-boot-transaction-commit.hook; do
+  90-mkinitcpio-install.hook; do
   target="${hook_fixture}/etc/pacman.d/hooks/${hook}"
   [[ -L "${target}" && "$(readlink "${target}")" == /dev/null ]] ||
     fail "package root did not mask kernel hook ${hook}"

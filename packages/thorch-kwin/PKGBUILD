@@ -7,12 +7,12 @@ pkgname=thorch-kwin
 epoch=1
 pkgver=6.8.4
 _dirver=6.8.4
-pkgrel=1
+pkgrel=2
 pkgdesc='An easy to use, but flexible, Wayland compositor (Thorch bottom-screen input panel routing)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
 license=(LGPL-2.0-or-later)
-provides=("kwin=${pkgver}")
+provides=("kwin=${epoch}:${pkgver}-${pkgrel}")
 conflicts=(kwin)
 replaces=(kwin)
 depends=(
@@ -102,9 +102,9 @@ source=(
 )
 sha256sums=(
   'f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
-  'SKIP'
-  'SKIP'
-  'SKIP'
+  'b9d1becbda2aec51bfbf0a1f5637c2d340b4cb94c1a922ab6fe68573ea9defdf'
+  '24b018cdab01e6991af3347e8143ac9b9b4d5d023d0e113b2067a3c24a8c9182'
+  'be4b055f19ab67b18e1041b35c89177d47f3216b48c31de16afb99818c2f5783'
 )
 
 prepare() {

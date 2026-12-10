@@ -15,7 +15,7 @@ fail() {
 }
 
 bash -n "${helper}"
-grep -Fq 'KERNEL=="mmcblk[0-9]p[0-9]"' "${rules}" ||
+grep -Fq 'KERNEL=="mmcblk[0-9]*p[0-9]*"' "${rules}" ||
   fail "automount rules are not limited to microSD partitions"
 grep -q 'ENV{ID_FS_TYPE}=="ext4"' "${rules}" ||
   fail "automount add rule is not limited to Steam-supported ext4"

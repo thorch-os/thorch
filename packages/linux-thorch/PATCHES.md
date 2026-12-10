@@ -10,10 +10,11 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   introduced by ROCKNIX `7.3/0010-msm-resource-cleanup.patch`.
 - **0010** `firmware: qcom: scm: allow QSEECOM on OpenABL's platforms`
   Enables `qcom_qseecom_uefisecapp` EFI variable access on SM8550 under OpenABL.
-- **1001, 1007, 1008, 1010, 1015, 1017, 1018, 1110** UFS storage & ICE fixes
+- **1001, 1007, 1008, 1010, 1015, 1017, 1018, 1110, 1308** UFS storage & ICE fixes
   Host reset IRQ balance, hibern8 failure propagation, auto-hibern8 clk gating
   race, M-PHY power retention, post-startup RX LineCfg disable, fast query
-  abort, dynamic timestamp disable, and ICE clock unwind on resume failure.
+  abort, dynamic timestamp disable, ICE clock unwind on resume failure, and
+  SM8550 300 MHz UniPro HS-G5 gear mapping.
 - **1004, 1009, 1055, 1063, 1064, 1065** RSInput gamepad MCU fixes
   System sleep quiesce + 3.3 V supply gating, MCU version handshake with
   retries, 250 Hz report interval, decoupled trigger reference, and UART

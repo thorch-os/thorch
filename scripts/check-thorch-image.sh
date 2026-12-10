@@ -143,6 +143,8 @@ for value in (
     check "thorch.conf includes allow_mismatched_32bit_el0" grep -q 'allow_mismatched_32bit_el0' "${tmpdir}/thorch.conf"
     check "thorch.conf defaults mem_sleep_default=s2idle" grep -q 'mem_sleep_default=s2idle' "${tmpdir}/thorch.conf"
     check "thorch.conf rotates fbcon right" grep -q 'fbcon=rotate:1' "${tmpdir}/thorch.conf"
+    check "thorch.conf has no VFS-only mount flags in rootflags" \
+      bash -c '! grep -Eq "^options[[:space:]]+.*rootflags=([^ ,]+,)*(rw|ro|noatime|atime|relatime|strictatime|nodiratime|lazytime|nosuid|nodev|noexec|defaults)(,| |$)" "$1"' _ "${tmpdir}/thorch.conf"
   fi
 
   if [[ "${failures}" -ne 0 ]]; then

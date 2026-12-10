@@ -10,9 +10,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: scripts/sync-rocknix-sources.sh [--ref <commit-or-branch>] [--dest <dir>]
 
-Synchronizes selected public ROCKNIX SM8550 kernel recipes, patchsets, DTS
-overlays, InputPlumber maps, and MangoHud configs/patches into
-vendor/rocknix-sm8550.
+Synchronizes selected public ROCKNIX SM8550 kernel recipes, patchsets,
+and DTS overlays into vendor/rocknix-sm8550.
 EOF
 }
 
@@ -62,15 +61,10 @@ git clone --depth 1 --filter=blob:none --sparse "${clone_url}" "${tmpdir}/distri
 cd "${tmpdir}/distribution"
 sparse_paths=(
   packages/linux/patches/default
-  projects/ROCKNIX/devices/SM8550/filesystem/usr/share/inputplumber
   projects/ROCKNIX/devices/SM8550/linux
   projects/ROCKNIX/devices/SM8550/patches
   projects/ROCKNIX/packages/linux/patches/mainline
   projects/ROCKNIX/packages/linux/patches/7.3
-  projects/ROCKNIX/packages/apps/mangohud/config
-  projects/ROCKNIX/packages/apps/mangohud/patches/SM8550
-  projects/ROCKNIX/packages/apps/mangohud/patches/common
-  projects/ROCKNIX/packages/apps/mangohud/patches/qualcomm
 )
 git sparse-checkout set "${sparse_paths[@]}"
 
@@ -103,16 +97,12 @@ sync_optional_dir() {
 }
 
 install -d "${dest_abs}"
-sync_optional_dir "${src}/filesystem/usr/share/inputplumber" "${dest_abs}/inputplumber"
 sync_required_dir "${src}/linux" "${dest_abs}/linux"
 sync_required_dir "${src}/patches" "${dest_abs}/patches"
 sync_required_dir "${rocknix_root}/packages/linux/patches/mainline" "${dest_abs}/packages/linux/patches/mainline"
 sync_required_dir "${rocknix_root}/packages/linux/patches/7.3" "${dest_abs}/packages/linux/patches/7.3"
 sync_required_dir "packages/linux/patches/default" "${dest_abs}/packages/linux/patches/default"
-sync_required_dir "${rocknix_root}/packages/apps/mangohud/config" "${dest_abs}/packages/apps/mangohud/config"
-sync_required_dir "${rocknix_root}/packages/apps/mangohud/patches/SM8550" "${dest_abs}/packages/apps/mangohud/patches/SM8550"
-sync_required_dir "${rocknix_root}/packages/apps/mangohud/patches/common" "${dest_abs}/packages/apps/mangohud/patches/common"
-sync_required_dir "${rocknix_root}/packages/apps/mangohud/patches/qualcomm" "${dest_abs}/packages/apps/mangohud/patches/qualcomm"
+rm -rf "${dest_abs}/inputplumber" "${dest_abs}/packages/apps"
 
 # Remove ROCKNIX blanket IPCC wake-disable patch (replaced by Thorch's s2ram-only mask
 # so charger plug-in wakes/charges in s2idle) and ROCKNIX-specific perf rust triple hack.

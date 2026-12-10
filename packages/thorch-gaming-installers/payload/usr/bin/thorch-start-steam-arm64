@@ -77,7 +77,14 @@ configure_mangohud() {
     config_file=""
   fi
 
-  [[ -f "${config_file}" && -w "${config_file}" ]] || return 0
+  [[ -f "${config_file}" && -w "${config_file}" ]] || {
+    case "${mangohud,,}" in
+      1|true|yes|on|enabled|auto|"")
+        mangoapp_args=(--mangoapp)
+        ;;
+    esac
+    return 0
+  }
   export MANGOHUD_CONFIGFILE="${config_file}"
 
   case "${mangohud,,}" in
@@ -238,7 +245,9 @@ if command -v gamescope >/dev/null 2>&1 && [[ "${use_gamescope}" == 1 ]]; then
       ;;
   esac
   if [[ "${gamescope_backend}" == "drm" ]]; then
-    if gamescope_supports_option "--use-rotation-shader"; then
+    if gamescope_supports_option "--force-composition-rotation"; then
+      gamescope_args+=(--force-composition-rotation)
+    elif gamescope_supports_option "--use-rotation-shader"; then
       gamescope_args+=(--use-rotation-shader)
     fi
     run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" env -u WAYLAND_DISPLAY gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"

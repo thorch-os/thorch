@@ -5,12 +5,10 @@ Wants=thorch-usb-gadget.service
 Before=sshd.service
 
 [Service]
-Type=forking
-PIDFile=/run/thorch-usb-dnsmasq.pid
+Type=simple
 ExecStart=/usr/bin/thorch-usb-network
-ExecStop=/bin/sh -c 'test ! -s /run/thorch-usb-dnsmasq.pid || kill "$(cat /run/thorch-usb-dnsmasq.pid)"'
-ExecStopPost=/usr/bin/rm -f /run/thorch-usb-dnsmasq.pid
-RemainAfterExit=yes
+Restart=on-failure
+RestartSec=2s
 
 [Install]
 WantedBy=multi-user.target
