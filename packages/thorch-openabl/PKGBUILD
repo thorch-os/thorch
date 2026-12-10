@@ -2,7 +2,7 @@
 
 pkgname=thorch-openabl
 pkgver=1.3
-pkgrel=2
+pkgrel=3
 pkgdesc='OpenABL v1.3 bootloader kit and safe updater for AYN Thor (SM8550)'
 arch=(any)
 url='https://github.com/OpenHandheldCollective/OpenABL'
@@ -28,7 +28,7 @@ sha256sums=(
   '7b80a508aec2583c58424b71e176fa6d1d0ecaeef7cbe96119b53294230c615a'
   '6aa681db059599536a977630cd48148af3f697336ea3a7a835a30e7e45150f1e'
   'd45748edebdadb073e24a41c88fb0fcd825ca47251c0690293b53176f0ef8963'
-  'bbdb23ca438f1d9800e190f5ea91fc619bc54ebf32b983efa452183ce51be6d3'
+  '8f6daebc67686443e3e4c1fde2f8686f67dfcc1e2f2f6cc9ba8f64a207ad14f7'
   'ffa685d74fb46cab86234327dd88c39b97cf9f0891b0bf9fdc002d560a8c1f0c'
 )
 

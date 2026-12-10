@@ -135,11 +135,4 @@ mapping:
     target_event:
       gamepad: {button: QuickAccess}
 
-  # Volume-up shares gpio-keys; re-emit it onto the virtual keyboard target.
-  - name: Volume Up
-    source_events:
-      - evdev: {event_type: KEY, event_code: KEY_VOLUMEUP, value_type: button}
-    target_event:
-      keyboard: KeyVolumeUp
-
 filtered_events: []

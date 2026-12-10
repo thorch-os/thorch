@@ -12,6 +12,8 @@
 #include <QSysInfo>
 #include <QVariantMap>
 
+#include <unistd.h>
+
 namespace
 {
 QString systemDoneFile()
@@ -49,6 +51,18 @@ QString nmcliCommand()
     const QString overrideCmd = qEnvironmentVariable("THORCH_FIRSTBOOT_NMCLI");
     return overrideCmd.isEmpty() ? QStringLiteral("nmcli") : overrideCmd;
 }
+
+QString toolsCommand()
+{
+    const QString overrideCmd = qEnvironmentVariable("THORCH_FIRSTBOOT_TOOLS_CMD");
+    return overrideCmd.isEmpty() ? QStringLiteral("/usr/bin/thorch-tools") : overrideCmd;
+}
+
+QString updateAblCommand()
+{
+    const QString overrideCmd = qEnvironmentVariable("THORCH_FIRSTBOOT_UPDATE_ABL");
+    return overrideCmd.isEmpty() ? QStringLiteral("/usr/bin/thorch-update-abl") : overrideCmd;
+}
 } // namespace
 
 FirstBootBackend::FirstBootBackend(QObject *parent)
@@ -62,6 +76,7 @@ FirstBootBackend::FirstBootBackend(QObject *parent)
     if (m_hostname.isEmpty()) {
         m_hostname = QStringLiteral("thorch");
     }
+    m_isSdBoot = detectSdBoot();
     m_timezones = loadTimezones();
     refreshDisplay();
     refreshStatus();
@@ -75,6 +90,53 @@ bool FirstBootBackend::isCompleted()
 bool FirstBootBackend::passwordRequired() const
 {
     return !QFileInfo::exists(systemDoneFile());
+}
+
+bool FirstBootBackend::toolsAvailable() const
+{
+    return QFileInfo(toolsCommand()).isExecutable();
+}
+
+bool FirstBootBackend::detectSdBoot()
+{
+    const QString overrideFlag = qEnvironmentVariable("THORCH_FIRSTBOOT_IS_SD_BOOT");
+    if (overrideFlag == QLatin1String("1")) {
+        return true;
+    }
+    if (overrideFlag == QLatin1String("0")) {
+        return false;
+    }
+
+    QProcess proc;
+    proc.start(QStringLiteral("findmnt"), {QStringLiteral("-no"), QStringLiteral("SOURCE"), QStringLiteral("/")});
+    if (!proc.waitForFinished(1500) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        return false;
+    }
+    QString src = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    const int bracketIdx = src.indexOf(QLatin1Char('['));
+    if (bracketIdx > 0) {
+        src = src.left(bracketIdx);
+    }
+    if (!src.startsWith(QLatin1String("/dev/"))) {
+        return false;
+    }
+    if (src.startsWith(QLatin1String("/dev/mmcblk"))) {
+        return true;
+    }
+
+    QString base = src.mid(5);
+    static const QRegularExpression partSuffix(QStringLiteral("(p?[0-9]+)$"));
+    if (base.startsWith(QLatin1String("mmcblk")) || base.startsWith(QLatin1String("nvme")) || base.startsWith(QLatin1String("loop"))) {
+        base.remove(QRegularExpression(QStringLiteral("p[0-9]+$")));
+    } else {
+        base.remove(QRegularExpression(QStringLiteral("[0-9]+$")));
+    }
+    Q_UNUSED(partSuffix);
+    QFile remFile(QStringLiteral("/sys/class/block/%1/removable").arg(base));
+    if (remFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString::fromUtf8(remFile.readAll()).trimmed() == QLatin1String("1");
+    }
+    return false;
 }
 
 void FirstBootBackend::markUserCompleted()
@@ -351,6 +413,59 @@ void FirstBootBackend::refreshStatus()
         m_openAblVersion = tr("Not detected on /boot");
     }
 
+    m_openAblSummary = m_openAblVersion.isEmpty() || !verFile.exists()
+                           ? tr("Not detected on /boot")
+                           : tr("Kit %1 staged on /boot").arg(m_openAblVersion);
+
+    const QString ablCmd = updateAblCommand();
+    if (QFileInfo(ablCmd).isExecutable()) {
+        QProcess ablProc;
+        const bool direct = (geteuid() == 0) || qEnvironmentVariable("THORCH_FIRSTBOOT_NO_PKEXEC") == QLatin1String("1");
+        if (direct) {
+            ablProc.start(ablCmd, {QStringLiteral("--status")});
+        } else {
+            ablProc.start(QStringLiteral("pkexec"), {ablCmd, QStringLiteral("--status")});
+        }
+        if (ablProc.waitForFinished(2500) && ablProc.exitStatus() == QProcess::NormalExit && ablProc.exitCode() == 0) {
+            QString state;
+            QString runningAbl;
+            QString shippedAbl;
+            QString needsAbl;
+            const QStringList lines = QString::fromUtf8(ablProc.readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &line : lines) {
+                const int eq = line.indexOf(QLatin1Char('='));
+                if (eq <= 0) {
+                    continue;
+                }
+                const QString k = line.left(eq).trimmed();
+                const QString v = line.mid(eq + 1).trimmed();
+                if (k == QLatin1String("state")) {
+                    state = v;
+                } else if (k == QLatin1String("running_openabl")) {
+                    runningAbl = v;
+                } else if (k == QLatin1String("shipped_version")) {
+                    shippedAbl = v;
+                } else if (k == QLatin1String("needs_openabl")) {
+                    needsAbl = v;
+                }
+            }
+            if (state == QLatin1String("uptodate")) {
+                const QString ver = runningAbl.isEmpty() ? shippedAbl : runningAbl;
+                if (!ver.isEmpty()) {
+                    m_openAblVersion = ver;
+                    m_openAblSummary = tr("OpenABL %1 (up to date)").arg(ver);
+                }
+            } else if (!runningAbl.isEmpty() && needsAbl == QLatin1String("1")) {
+                m_openAblSummary = tr("Running OpenABL %1 (kit %2 available)").arg(runningAbl, shippedAbl);
+            } else if (!runningAbl.isEmpty()) {
+                m_openAblVersion = runningAbl;
+                m_openAblSummary = tr("OpenABL %1 active (kit %2)").arg(runningAbl, shippedAbl);
+            } else if (state == QLatin1String("differs") || state == QLatin1String("mixed")) {
+                m_openAblSummary = tr("Kit %1 staged on /boot (running ABL differs)").arg(shippedAbl);
+            }
+        }
+    }
+
     QProcess bootProc;
     bootProc.start(checkBootCommand(), {});
     if (bootProc.waitForFinished(2000) && bootProc.exitStatus() == QProcess::NormalExit && bootProc.exitCode() == 0) {
@@ -367,7 +482,8 @@ void FirstBootBackend::refreshStatus()
 
 void FirstBootBackend::finishSetup(const QString &timezone,
                                    const QString &newHostname,
-                                   const QString &newPassword)
+                                   const QString &newPassword,
+                                   bool launchInstaller)
 {
     if (m_applying) {
         return;
@@ -405,12 +521,15 @@ void FirstBootBackend::finishSetup(const QString &timezone,
         m_applyError = tr("Failed to launch first-boot helper: %1").arg(proc->errorString());
         Q_EMIT applyingChanged();
     });
-    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+    connect(proc, &QProcess::finished, this, [this, proc, launchInstaller](int exitCode, QProcess::ExitStatus exitStatus) {
         proc->deleteLater();
         m_applying = false;
         if (exitStatus == QProcess::NormalExit && exitCode == 0) {
             markUserCompleted();
             Q_EMIT applyingChanged();
+            if (launchInstaller && toolsAvailable()) {
+                QProcess::startDetached(toolsCommand(), {QStringLiteral("--page"), QStringLiteral("storage")});
+            }
             Q_EMIT setupFinished();
             return;
         }

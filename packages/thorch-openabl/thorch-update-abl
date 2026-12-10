@@ -96,6 +96,12 @@ elf_size="$(stat -c%s "${elf}")"
 
 abl_a="${THORCH_ABL_A:-$(blkid -t PARTLABEL=abl_a -o device 2>/dev/null | head -n1 || true)}"
 abl_b="${THORCH_ABL_B:-$(blkid -t PARTLABEL=abl_b -o device 2>/dev/null | head -n1 || true)}"
+if [[ -z "${abl_a:-}" && -e /dev/disk/by-partlabel/abl_a ]]; then
+  abl_a="$(readlink -f /dev/disk/by-partlabel/abl_a 2>/dev/null || true)"
+fi
+if [[ -z "${abl_b:-}" && -e /dev/disk/by-partlabel/abl_b ]]; then
+  abl_b="$(readlink -f /dev/disk/by-partlabel/abl_b 2>/dev/null || true)"
+fi
 
 if [[ ! -e "${abl_a:-}" || ! -e "${abl_b:-}" ]]; then
   if [[ "${status_only}" == "1" ]]; then
@@ -104,6 +110,19 @@ if [[ ! -e "${abl_a:-}" || ! -e "${abl_b:-}" ]]; then
     exit 0
   fi
   die "abl_a/abl_b partitions not found"
+fi
+
+if [[ "${status_only}" == "1" && ( ! -r "${abl_a}" || ! -r "${abl_b}" ) ]]; then
+  cat <<EOF
+state=unreadable
+soc=SM8550
+shipped_version=${shipped_ver}
+shipped_sum=${sum_elf:0:7}
+running_openabl=${running}
+needs_openabl=$(needs_openabl unreadable "${running}")
+menu_reboot=${menu_reboot}
+EOF
+  exit 0
 fi
 
 if [[ -b "${abl_a}" ]]; then

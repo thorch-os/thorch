@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
-# AYN Thor: RSInput MCU gamepad + Volume Up gpio-keys + AYN Key (KEY_F24).
+# AYN Thor: RSInput MCU gamepad + AYN Key (KEY_F24).
+# gpio-keys (KEY_VOLUMEUP) is handled directly by thorch-inputd, and
 # gpio-keys-lid (SW_LID) is left ungrabbed so systemd-logind handles lid close.
 version: 1
 kind: CompositeDevice
@@ -18,13 +19,6 @@ source_devices:
   - group: gamepad
     evdev:
       phys_path: rsinput-gamepad/input0
-      handler: event*
-    capability_map_id: thor_gamepad
-
-  - group: gamepad
-    evdev:
-      name: gpio-keys
-      phys_path: gpio-keys/input0
       handler: event*
     capability_map_id: thor_gamepad
 

@@ -91,6 +91,21 @@ grep -qx 'state=uptodate' <<<"${status_ok}" ||
 grep -qx 'needs_openabl=0' <<<"${status_ok}" ||
   fail "thorch-update-abl did not clear needs_openabl when already uptodate"
 
+# Unreadable slots in --status mode must degrade cleanly to state=unreadable
+chmod 000 "${tmp}/abl_a.bin"
+status_unreadable="$(
+  THORCH_ABL_KIT_DIR="${kit}" \
+  THORCH_ESRT_DIR="${esrt}" \
+  THORCH_ABL_A="${tmp}/abl_a.bin" \
+  THORCH_ABL_B="${tmp}/abl_b.bin" \
+    "${update_cmd}" --status
+)"
+chmod 644 "${tmp}/abl_a.bin"
+if [[ "${EUID:-1}" -ne 0 ]]; then
+  grep -qx 'state=unreadable' <<<"${status_unreadable}" ||
+    fail "thorch-update-abl --status did not report state=unreadable for unreadable slot: ${status_unreadable}"
+fi
+
 # Verify direct flash writes slots and preserves existing backups when --yes and safe power
 printf 'stock-abl-content-pad' > "${tmp}/abl_a.bin"
 printf 'stock-abl-content-pad' > "${tmp}/abl_b.bin"

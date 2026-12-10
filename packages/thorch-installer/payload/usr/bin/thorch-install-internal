@@ -3,11 +3,13 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-usage: thorch-install-internal [--boot-device /dev/... --root-device /dev/...]
+usage: thorch-install-internal [--probe-json]
+       thorch-install-internal [--boot-device /dev/... --root-device /dev/...]
        thorch-install-internal --create-from-userdata [--userdata-keep-gib N|auto] [--yes]
 
 Installs the currently running Thorch SD system to internal Thor Linux storage.
 This formats the selected boot and root partitions, but never flashes ABL.
+Pass --probe-json for a non-destructive JSON summary of internal target options.
 
 Without device arguments, Thorch auto-detects an existing internal Linux install
 target using Thorch labels (or legacy ROCKNIX/STORAGE partitions). It will not
@@ -36,12 +38,17 @@ target=/mnt/thorch-internal
 create_from_userdata=0
 userdata_keep_gib=""
 assume_yes=0
+probe_json=0
 root_fstype=""
 root_mount_options=""
 root_fstab_pass=""
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
+    --probe-json)
+      probe_json=1
+      shift
+      ;;
     --boot-device)
       require_value "$1" "${2:-}"
       boot_device="$2"
@@ -508,11 +515,12 @@ EOF
   create_target_in_free_space_after_userdata "${disk}" "${new_ud_end_mib}" "${disk_mib}"
 }
 
-find_thorch_internal_target() {
+scan_existing_internal_candidates() {
   local current_base name type fstype label partlabel base
-  local boot_candidates=()
-  local root_candidates=()
   local boot root pair_count=0
+  boot_candidates=()
+  root_candidates=()
+  candidate_status="none"
 
   current_base="$(current_root_base)"
 
@@ -549,6 +557,7 @@ find_thorch_internal_target() {
   done
 
   if [[ "${pair_count}" -eq 1 ]]; then
+    candidate_status="single"
     return 0
   fi
 
@@ -569,10 +578,30 @@ find_thorch_internal_target() {
     if [[ "${chosen_count}" -eq 1 ]]; then
       boot_device="${chosen_boot}"
       root_device="${chosen_root}"
+      candidate_status="adjacent"
       return 0
     fi
-    fail "found multiple possible internal Thorch targets; rerun with --boot-device and --root-device"
+    candidate_status="ambiguous"
+    return 0
   fi
+
+  return 0
+}
+
+find_thorch_internal_target() {
+  local -a boot_candidates=()
+  local -a root_candidates=()
+  local candidate_status="none"
+
+  scan_existing_internal_candidates
+  case "${candidate_status}" in
+    single|adjacent)
+      return 0
+      ;;
+    ambiguous)
+      fail "found multiple possible internal Thorch targets; rerun with --boot-device and --root-device"
+      ;;
+  esac
 
   local disk
   if [[ "${create_from_userdata}" -eq 1 ]] && (( ${#boot_candidates[@]} > 0 || ${#root_candidates[@]} > 0 )) && disk="$(internal_userdata_disk)"; then
@@ -592,6 +621,91 @@ find_thorch_internal_target() {
   fi
 
   fail "no existing Thorch target found; pass --create-from-userdata to shrink/wipe Android userdata and create one"
+}
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "${s}"
+}
+
+probe_internal_json() {
+  local is_sd_boot="false" root_src="" boot_src="" mode="unavailable"
+  local disk="" prob_boot="" prob_root="" reason=""
+  local free_mib=0 orig_gib=0 min_gib=1 max_gib=0 default_gib=0
+  local ud_num="" ud_node="" ud_start_mib=0 ud_end_bytes=0 ud_after_mib=0 disk_mib=0
+  local -a boot_candidates=() root_candidates=()
+  local candidate_status="none"
+
+  root_src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+  boot_src="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
+
+  if ! is_removable_root; then
+    mode="already_internal"
+    reason="Already running from internal storage"
+  else
+    is_sd_boot="true"
+    scan_existing_internal_candidates
+    case "${candidate_status}" in
+      single|adjacent)
+        mode="reuse_existing"
+        prob_boot="${boot_device}"
+        prob_root="${root_device}"
+        disk="/dev/$(base_block "${prob_root}")"
+        ;;
+      ambiguous)
+        mode="unavailable"
+        reason="Multiple possible internal Thorch targets found; select partitions manually"
+        ;;
+      none)
+        disk="$(internal_userdata_disk 2>/dev/null || true)"
+        if [[ -z "${disk}" ]]; then
+          mode="unavailable"
+          reason="No existing Thorch target and no unique Android userdata partition found"
+        else
+          userdata_bounds "${disk}"
+          disk_mib="$(disk_end_mib "${disk}")"
+          free_mib=$(( disk_mib - ud_after_mib ))
+          orig_gib=$(( (ud_after_mib - ud_start_mib) / 1024 ))
+          if (( free_mib >= 10240 )); then
+            mode="reuse_post_userdata"
+          else
+            max_gib=$(( (disk_mib - ud_start_mib - 10240) / 1024 ))
+            (( max_gib <= orig_gib )) || max_gib=$(( orig_gib - 10 ))
+            if (( max_gib >= min_gib )); then
+              mode="shrink_userdata"
+              default_gib=32
+              (( default_gib <= max_gib )) || default_gib="${max_gib}"
+              (( default_gib >= min_gib )) || default_gib="${min_gib}"
+            else
+              mode="unavailable"
+              reason="Not enough space after Android userdata (10 GiB required for Thorch)"
+            fi
+          fi
+        fi
+        ;;
+    esac
+  fi
+
+  printf '{"is_sd_boot":%s,"mode":"%s","root_source":"%s","boot_source":"%s","root_fstype":"%s","disk":"%s","boot_device":"%s","root_device":"%s","post_userdata_free_mib":%d,"userdata_orig_gib":%d,"userdata_min_gib":%d,"userdata_max_gib":%d,"userdata_default_gib":%d,"reason":"%s"}\n' \
+    "${is_sd_boot}" \
+    "$(json_escape "${mode}")" \
+    "$(json_escape "${root_src}")" \
+    "$(json_escape "${boot_src}")" \
+    "$(json_escape "${root_fstype}")" \
+    "$(json_escape "${disk}")" \
+    "$(json_escape "${prob_boot}")" \
+    "$(json_escape "${prob_root}")" \
+    "${free_mib}" \
+    "${orig_gib}" \
+    "${min_gib}" \
+    "${max_gib}" \
+    "${default_gib}" \
+    "$(json_escape "${reason}")"
 }
 
 require_unmounted() {
@@ -696,6 +810,10 @@ for cmd in blkid blockdev dd findmnt lsblk mkfs.vfat mount parted partprobe read
   need "${cmd}"
 done
 configure_root_filesystem
+if [[ "${probe_json}" -eq 1 ]]; then
+  probe_internal_json
+  exit 0
+fi
 normalize_target
 is_removable_root || fail "refusing to install: current / does not appear to be booted from removable SD"
 

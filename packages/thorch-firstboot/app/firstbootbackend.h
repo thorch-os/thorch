@@ -29,10 +29,13 @@ class FirstBootBackend : public QObject
     Q_PROPERTY(QString currentTimezone READ currentTimezone NOTIFY statusChanged)
     Q_PROPERTY(QStringList timezones READ timezones CONSTANT)
     Q_PROPERTY(bool passwordRequired READ passwordRequired CONSTANT)
+    Q_PROPERTY(bool isSdBoot READ isSdBoot CONSTANT)
+    Q_PROPERTY(bool toolsAvailable READ toolsAvailable CONSTANT)
 
     Q_PROPERTY(bool bootStatusOk READ bootStatusOk NOTIFY statusChanged)
     Q_PROPERTY(QString bootStatusText READ bootStatusText NOTIFY statusChanged)
     Q_PROPERTY(QString openAblVersion READ openAblVersion NOTIFY statusChanged)
+    Q_PROPERTY(QString openAblSummary READ openAblSummary NOTIFY statusChanged)
 
     Q_PROPERTY(bool applying READ applying NOTIFY applyingChanged)
     Q_PROPERTY(QString applyError READ applyError NOTIFY applyingChanged)
@@ -58,10 +61,13 @@ public:
     QString currentTimezone() const { return m_currentTimezone; }
     QStringList timezones() const { return m_timezones; }
     bool passwordRequired() const;
+    bool isSdBoot() const { return m_isSdBoot; }
+    bool toolsAvailable() const;
 
     bool bootStatusOk() const { return m_bootStatusOk; }
     QString bootStatusText() const { return m_bootStatusText; }
     QString openAblVersion() const { return m_openAblVersion; }
+    QString openAblSummary() const { return m_openAblSummary; }
 
     bool applying() const { return m_applying; }
     QString applyError() const { return m_applyError; }
@@ -74,7 +80,8 @@ public:
     Q_INVOKABLE void refreshStatus();
     Q_INVOKABLE void finishSetup(const QString &timezone,
                                  const QString &newHostname,
-                                 const QString &newPassword);
+                                 const QString &newPassword,
+                                 bool launchInstaller = false);
     Q_INVOKABLE void skipSetup();
 
 Q_SIGNALS:
@@ -85,8 +92,11 @@ Q_SIGNALS:
     void setupFinished();
 
 private:
+    static bool detectSdBoot();
     static QStringList loadTimezones();
     static QStringList parseNmcliEscapedLine(const QString &line);
+
+    bool m_isSdBoot = false;
 
     int m_topBrightness = 1;
     int m_topMaxBrightness = 0;
@@ -106,6 +116,7 @@ private:
     bool m_bootStatusOk = false;
     QString m_bootStatusText;
     QString m_openAblVersion;
+    QString m_openAblSummary;
 
     bool m_applying = false;
     QString m_applyError;

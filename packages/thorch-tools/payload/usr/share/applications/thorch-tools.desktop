@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Thorch Tools
+Comment=Manage internal storage install, OpenABL bootloader, gamepad calibration, and gaming tools
+Exec=/usr/bin/thorch-tools
+Icon=preferences-system
+Terminal=false
+Categories=System;Qt;

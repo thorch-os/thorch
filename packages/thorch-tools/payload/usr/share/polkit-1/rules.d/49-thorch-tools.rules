@@ -1,0 +1,15 @@
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec" &&
+        subject.active &&
+        subject.local &&
+        subject.isInGroup("wheel")) {
+        var command_line = action.lookup("command_line");
+        var program = action.lookup("program");
+        if (command_line === "/usr/bin/thorch-update-abl --status" ||
+            command_line === "/usr/bin/thorch-install-internal --probe-json" ||
+            command_line === "/usr/bin/thorch-check-boot" ||
+            program === "/usr/bin/thorch-gamepad-calibration") {
+            return polkit.Result.YES;
+        }
+    }
+});

@@ -178,6 +178,7 @@ impl Config {
                 ],
                 &[
                     "pmic_resin",
+                    "gpio-keys",
                     "AYN Odin2 Gamepad",
                     "RSInput Gamepad",
                     "InputPlumber Keyboard",
@@ -285,12 +286,13 @@ fn log(message: &str) {
 }
 
 fn can_grab_device(name: &str) -> bool {
-    matches!(name, "InputPlumber Keyboard")
+    matches!(name, "InputPlumber Keyboard") || name == "gpio-keys"
 }
 
-// InputPlumber owns gpio-keys and gpio-keys-ayn; gpio-keys-lid must stay
-// ungrabbed so systemd-logind sees SW_LID; only pmic_resin (KEY_VOLUMEDOWN)
-// is exclusively grabbed on open here.
+// InputPlumber owns rsinput-gamepad/input0 and gpio-keys-ayn; gpio-keys
+// (KEY_VOLUMEUP) is temporarily grabbed on chord holds via can_grab_device, and
+// gpio-keys-lid must stay ungrabbed so systemd-logind sees SW_LID; only
+// pmic_resin (KEY_VOLUMEDOWN) is exclusively grabbed on open here.
 fn should_grab_on_open(name: &str) -> bool {
     matches!(name, "pmic_resin")
 }
@@ -928,11 +930,13 @@ mod tests {
             .device_names
             .contains("Valve Software Steam Deck Controller"));
         assert!(config.device_names.contains("pmic_resin"));
-        assert!(!config.device_names.contains("gpio-keys"));
+        assert!(config.device_names.contains("gpio-keys"));
         assert!(!config.device_names.contains("gpio-keys-ayn"));
+        assert!(!config.device_names.contains("gpio-keys-lid"));
         assert!(!config.device_names.contains("pmic_pwrkey"));
         assert!(!can_grab_device("pmic_pwrkey"));
-        assert!(!can_grab_device("gpio-keys"));
+        assert!(can_grab_device("gpio-keys"));
+        assert!(!can_grab_device("gpio-keys-lid"));
         assert!(!can_grab_device("pmic_resin"));
         assert!(can_grab_device("InputPlumber Keyboard"));
         assert!(!should_grab_on_open("gpio-keys"));
@@ -1010,9 +1014,10 @@ mod tests {
         assert!(!should_grab_on_open("gpio-keys-lid"));
         assert!(!should_grab_on_open("pmic_pwrkey"));
 
-        // Only InputPlumber's virtual keyboard may be temporarily grabbed for
-        // volume/hotkey combos; gamepads and system/lid/power devices stay ungrabbed.
-        assert!(!can_grab_device("gpio-keys"));
+        // Only InputPlumber's virtual keyboard and gpio-keys (KEY_VOLUMEUP)
+        // may be temporarily grabbed for volume/hotkey combos; gamepads and
+        // system/lid/power devices stay ungrabbed.
+        assert!(can_grab_device("gpio-keys"));
         assert!(!can_grab_device("gpio-keys-ayn"));
         assert!(!can_grab_device("gpio-keys-lid"));
         assert!(!can_grab_device("pmic_pwrkey"));

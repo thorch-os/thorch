@@ -14,7 +14,7 @@ fail() {
 
 python3 "${cli}" --repo "${root}" validate >/dev/null
 [[ "$(python3 "${cli}" --repo "${root}" version thorch-inputplumber)" == \
-  "1:0.86.0-2" ]] ||
+  "1:0.86.0-3" ]] ||
   fail "manifest CLI did not derive the current static package version"
 [[ "$(python3 "${cli}" --repo "${root}" version thorch-fex-bin)" == "2610.20261012.896a8691-2" ]] ||
   fail "manifest CLI did not resolve aliases while deriving package versions"
