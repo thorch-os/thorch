@@ -38,9 +38,7 @@ source "${common}"
 mask_chroot_stock_kernel_hooks "${hook_fixture}"
 for hook in \
   60-mkinitcpio-remove.hook \
-  60-thorch-boot-transaction-prepare.hook \
-  90-mkinitcpio-install.hook \
-  95-thorch-boot-transaction-commit.hook; do
+  90-mkinitcpio-install.hook; do
   target="${hook_fixture}/etc/pacman.d/hooks/${hook}"
   [[ -L "${target}" && "$(readlink "${target}")" == /dev/null ]] ||
     fail "package root did not mask kernel hook ${hook}"
@@ -52,7 +50,7 @@ fake_query_log="$(mktemp)"
 fake_installed_packages=(
   linux-firmware
   linux-firmware-qcom
-  thorch-firmware-rocknix
+  thorch-firmware-sm8550
 )
 run_aarch64_rootfs_cmd() {
   if [[ "$4" == -Qq ]]; then
@@ -73,7 +71,7 @@ remove_chroot_packages_if_installed \
 
 : > "${fake_query_log}"
 fake_removal_seen=0
-fake_installed_packages=(thorch-firmware-rocknix)
+fake_installed_packages=(thorch-firmware-sm8550)
 remove_chroot_packages_if_installed \
   /fake/root fake-machine linux-firmware
 [[ "$(wc -l < "${fake_query_log}")" -eq 1 && "${fake_removal_seen}" -eq 0 ]] ||

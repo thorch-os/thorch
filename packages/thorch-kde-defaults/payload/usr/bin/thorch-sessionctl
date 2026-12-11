@@ -105,13 +105,6 @@ mode_uses_steam() {
   esac
 }
 
-mode_uses_custom_action_drawer() {
-  case "$1" in
-    desktop|mobile|steamos|steamos-mobile|steamos-desktop) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 write_sddm_autologin() {
   local user="$1" session="$2" tmp
 
@@ -147,16 +140,6 @@ apply_mode_side_effects() {
   # A prefixed root is used by the package integration tests. Never mutate
   # services or user state outside that root in this mode.
   [[ -z "${root_prefix}" ]] || return 0
-
-  if mode_uses_custom_action_drawer "${mode}"; then
-    if [[ -x /usr/lib/thorch/plasma-mobile-action-drawer-mode ]]; then
-      /usr/lib/thorch/plasma-mobile-action-drawer-mode enable || true
-    fi
-  else
-    if [[ -x /usr/lib/thorch/plasma-mobile-action-drawer-mode ]]; then
-      /usr/lib/thorch/plasma-mobile-action-drawer-mode disable || true
-    fi
-  fi
 
   if command -v thorch-steamos-mode >/dev/null 2>&1; then
     if mode_uses_steam "${mode}"; then

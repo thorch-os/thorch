@@ -1,0 +1,46 @@
+From 1f6b57926ec8cce976752f8e12891acadae6c0ff Mon Sep 17 00:00:00 2001
+From: Armada <noreply@armada.local>
+Date: Thu, 10 Dec 2026 16:58:03 +1300
+Subject: [PATCH] clk: qcom: gcc-sm8550: let the PCIe GDSCs collapse in suspend
+
+Flip pcie_0_phy_gdsc, pcie_1_gdsc, and pcie_1_phy_gdsc to PWRSTS_OFF_ON
+(complementing ROCKNIX 0123 on pcie_0_gdsc) so s2idle reaches CX collapse
+and DDR self-refresh.
+---
+ drivers/clk/qcom/gcc-sm8550.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/clk/qcom/gcc-sm8550.c b/drivers/clk/qcom/gcc-sm8550.c
+index 7e029c9c9..8c816c32b 100644
+--- a/drivers/clk/qcom/gcc-sm8550.c
++++ b/drivers/clk/qcom/gcc-sm8550.c
+@@ -3014,7 +3014,7 @@ static struct gdsc pcie_0_phy_gdsc = {
+ 	.pd = {
+ 		.name = "pcie_0_phy_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_RET_ON,
++	.pwrsts = PWRSTS_OFF_ON,
+ 	.flags = VOTABLE | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+ };
+ 
+@@ -3025,7 +3025,7 @@ static struct gdsc pcie_1_gdsc = {
+ 	.pd = {
+ 		.name = "pcie_1_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_RET_ON,
++	.pwrsts = PWRSTS_OFF_ON,
+ 	.flags = VOTABLE | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+ };
+ 
+@@ -3036,7 +3036,7 @@ static struct gdsc pcie_1_phy_gdsc = {
+ 	.pd = {
+ 		.name = "pcie_1_phy_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_RET_ON,
++	.pwrsts = PWRSTS_OFF_ON,
+ 	.flags = VOTABLE | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+ };
+ 
+-- 
+2.55.0
+

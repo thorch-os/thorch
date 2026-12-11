@@ -1,113 +1,63 @@
 # Maintainer: Thorch contributors
 
 pkgname=linux-thorch
-pkgver=7.1.2
-pkgrel=16
-pkgdesc='Thorch-packaged ROCKNIX Linux kernel artifacts for AYN Thor / Qualcomm SM8550'
+pkgver=7.3.5
+pkgrel=4
+pkgdesc='Thorch-packaged Linux kernel, SM8550 DTBs, and modules for AYN Thor'
 arch=(aarch64)
-url='https://github.com/ROCKNIX/distribution'
-license=(GPL-2.0-only)
-depends=(coreutils kmod mkinitcpio 'thorch-boot-bootstrap-ready>=1-1' 'thorch-bsp>=1-27')
-makedepends=(python)
+url='https://github.com/thorch-os/thorch'
+license=('GPL-2.0-only')
+depends=(coreutils kmod)
+optdepends=(
+  'thorch-openabl: OpenABL bootloader kit and safe updater'
+  'thorch-firmware-sm8550: SM8550 DSP, GPU ZAP, and panel firmware'
+)
 provides=("linux=${pkgver}" "linux-aarch64=${pkgver}")
 conflicts=(linux linux-aarch64)
-replaces=(linux linux-aarch64)
-options=('!strip')
-
-_kernel_dir="${THORCH_ROCKNIX_KERNEL_DIR:-${startdir}/../../vendor/rocknix-kernel}"
-
-verify_waydroid_kernel_config() {
-  local image="$1"
-
-  [[ "${THORCH_WAYDROID_KERNEL_REQUIRED:-1}" != "0" ]] || return 0
-  if ! /usr/lib/thorch/boot_image.py check-config \
-      "${image}" "${startdir}/waydroid-kernel.config"; then
-    printf '%s\n' \
-      'Rebuild/import a kernel with Binder IPC and BinderFS enabled, or set' \
-      'THORCH_WAYDROID_KERNEL_REQUIRED=0 for a local non-Waydroid experiment.' >&2
-    return 1
-  fi
-}
-
-verify_waydroid_module_tree() {
-  local modules_dir="$1"
-  local missing=()
-  local module
-  local required_modules=(
-    kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko
-    kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko
-    kernel/net/netfilter/nf_conntrack.ko
-    kernel/net/netfilter/nf_nat.ko
-    kernel/net/netfilter/nft_chain_nat.ko
-    kernel/net/netfilter/nft_masq.ko
-    kernel/net/netfilter/nft_nat.ko
-  )
-
-  for module in "${required_modules[@]}"; do
-    [[ -f "${modules_dir}/${module}" ]] || missing+=("${module}")
-  done
-
-  if [[ "${#missing[@]}" -gt 0 ]]; then
-    printf 'linux-thorch is missing Waydroid network module support:\n' >&2
-    printf '  %s\n' "${missing[@]}" >&2
-    printf 'Rebuild/import a kernel module tree with nftables NAT support.\n' >&2
-    exit 1
-  fi
-}
+replaces=(linux linux-aarch64 thorch-boot-bootstrap-ready)
+options=('!strip' '!debug')
+install=linux-thorch.install
+source=()
+sha256sums=()
 
 package() {
-  local image="${_kernel_dir}/boot/Image"
-  local kernel_boot="${_kernel_dir}/boot/KERNEL"
-  local modules_root="${_kernel_dir}/usr/lib/modules"
-  local kernver expected_kernver
+  local out_dir="${THORCH_KERNEL_OUT_DIR:?THORCH_KERNEL_OUT_DIR must be set}"
+  local kver kernel_dir
 
-  if [[ ! -f "${image}" || ! -f "${kernel_boot}" || ! -d "${modules_root}" ]]; then
-    cat >&2 <<EOF
-Missing ROCKNIX kernel artifacts at:
-  ${_kernel_dir}
+  [[ -f "${out_dir}/Image" ]] || {
+    echo "missing ${out_dir}/Image" >&2
+    return 1
+  }
+  [[ -f "${out_dir}/kernelrelease" ]] || {
+    echo "missing ${out_dir}/kernelrelease" >&2
+    return 1
+  }
+  kver="$(<"${out_dir}/kernelrelease")"
+  kernel_dir="${pkgdir}/usr/lib/thorch/kernel"
 
-Expected:
-  boot/Image
-  boot/KERNEL
-  usr/lib/modules/<kernel-release>/
-
-Import them from a mounted or extracted ROCKNIX image first:
-  ./scripts/import-rocknix-kernel.sh --from-dir <rocknix-root-or-mount>
-EOF
-    exit 1
+  install -Dm644 "${out_dir}/Image" "${kernel_dir}/Image"
+  install -Dm644 "${out_dir}/kernelrelease" "${kernel_dir}/kernelrelease"
+  if [[ -f "${out_dir}/PROVENANCE" ]]; then
+    install -Dm644 "${out_dir}/PROVENANCE" "${kernel_dir}/PROVENANCE"
   fi
 
-  verify_waydroid_kernel_config "${image}"
-
-  kernver="$(find "${modules_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | head -n1)"
-  [[ -n "${kernver}" ]] || {
-    echo "unable to determine kernel release from ${modules_root}" >&2
-    exit 1
-  }
-  expected_kernver="${pkgver}-thorch${pkgrel}"
-  [[ "${kernver}" == "${expected_kernver}" ]] || {
-    printf 'linux-thorch kernel release is %s, expected %s; rebuild the kernel after every package release bump\n' \
-      "${kernver}" "${expected_kernver}" >&2
-    exit 1
-  }
-
-  install -Dm644 "${image}" "${pkgdir}/usr/lib/modules/${kernver}/Image"
-
-  cp -a "${modules_root}/${kernver}/." "${pkgdir}/usr/lib/modules/${kernver}/"
-  find "${pkgdir}/usr/lib/modules/${kernver}" -name build -type l -delete
-  find "${pkgdir}/usr/lib/modules/${kernver}" -name source -type l -delete
-  verify_waydroid_module_tree "${pkgdir}/usr/lib/modules/${kernver}"
-
-  install -Dm644 "${kernel_boot}" "${pkgdir}/usr/share/thorch/rocknix/KERNEL"
-  if [[ -f "${_kernel_dir}/PROVENANCE" ]]; then
-    install -Dm644 "${_kernel_dir}/PROVENANCE" "${pkgdir}/usr/share/licenses/${pkgname}/ROCKNIX-KERNEL-PROVENANCE"
+  install -d "${kernel_dir}/dtbs"
+  local dtb_count=0 dtb
+  shopt -s nullglob
+  for dtb in "${out_dir}"/dtbs/*.dtb; do
+    install -Dm644 "${dtb}" "${kernel_dir}/dtbs/$(basename "${dtb}")"
+    dtb_count=$((dtb_count + 1))
+  done
+  shopt -u nullglob
+  if (( dtb_count == 0 )); then
+    echo "missing DTB payloads in ${out_dir}/dtbs" >&2
+    return 1
   fi
 
-  install -Dm644 /dev/stdin "${pkgdir}/etc/mkinitcpio.d/linux-thorch.preset" <<EOF
-ALL_kver="/usr/lib/modules/${kernver}/Image"
-PRESETS=('default' 'fallback')
-default_image="/boot/initramfs-linux-thorch.img"
-fallback_image="/boot/initramfs-linux-thorch-fallback.img"
-fallback_options="-S autodetect"
-EOF
+  [[ -d "${out_dir}/modroot/usr/lib/modules/${kver}" ]] || {
+    echo "missing kernel modules in ${out_dir}/modroot/usr/lib/modules/${kver}" >&2
+    return 1
+  }
+  install -d "${pkgdir}/usr/lib/modules"
+  cp -a "${out_dir}/modroot/usr/lib/modules/${kver}" "${pkgdir}/usr/lib/modules/${kver}"
 }

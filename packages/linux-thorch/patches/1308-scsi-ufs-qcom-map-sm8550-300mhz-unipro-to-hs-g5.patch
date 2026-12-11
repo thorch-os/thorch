@@ -1,0 +1,33 @@
+From: Thorch contributors
+Subject: [PATCH] scsi: ufs: qcom: map SM8550 300 MHz UniPro clock to HS-G5
+
+SM8550 supports UFS 4.0 HS-G5 at its maximum 300 MHz core_clk_unipro
+OPP, whereas newer controllers use 403 MHz for HS-G5 and 300 MHz for
+HS-G4. Keep the existing 300 MHz -> HS-G4 mapping for other SoCs and
+return UFS_HS_G5 when compatible with qcom,sm8550-ufshc.
+
+Reference: https://github.com/lurenjiamax/linux-thorch/blob/b5355371511091e8c87647b76cf21b1dcc40d285/drivers/ufs/host/ufs-qcom.c#L2542-L2548
+---
+ drivers/ufs/host/ufs-qcom.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index 111111111111..222222222222 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -2586,7 +2586,12 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
+ 		gear = UFS_HS_G5;
+ 		break;
+ 	case 300000000:
+-		gear = UFS_HS_G4;
++		/* SM8550 supports HS-G5 at its maximum 300 MHz UniPro clock.
++		 * Keep the newer-controller 403 MHz mapping for other SoCs.
++		 */
++		gear = of_device_is_compatible(hba->dev->of_node,
++					       "qcom,sm8550-ufshc") ?
++			UFS_HS_G5 : UFS_HS_G4;
+ 		break;
+ 	case 201500000:
+ 		gear = UFS_HS_G3;
+-- 
+2.55.0

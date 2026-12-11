@@ -23,7 +23,7 @@ case "${1:-}" in
     current_mode
     ;;
   run)
-    exec /usr/bin/scx_lavd "--$(current_mode)"
+    exec /usr/bin/scx_lavd "--$(current_mode)" --pinned-slice-us 500 --lb-local-dsq-util-pct 0
     ;;
   toggle|autopilot|performance|balanced|powersave)
     mode="$1"

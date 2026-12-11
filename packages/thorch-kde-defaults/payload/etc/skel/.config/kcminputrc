@@ -1,4 +1,3 @@
 [Libinput]
-# Thorch uses ROCKNIX-style libinput calibration matrices by stable ID_PATH.
-# Avoid per-device KWin OutputName/Orientation seeds here so KWin preserves the
-# side-by-side 3160x1080 touch coordinate model.
+# Touchscreen output affinity (WL_OUTPUT) comes from 90-thorch-touchscreen.rules.
+# KWin handles output rotation automatically; avoid calibration overrides here.

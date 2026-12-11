@@ -1,0 +1,102 @@
+From dec91147495d67f660d0dc9ea275c207935d8c8a Mon Sep 17 00:00:00 2001
+From: jaewun <jaewun@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:59:02 +1300
+Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn: s2idle power rails, HBR3 DP,
+ UHS SDR104
+
+Drop volume-up wake source, move gamepad MCU to switchable vdd_mcu_3v3,
+add s2idle regulator-state-mem constraints on vreg_bob1/vreg_bob2/vreg_l15b_1p8,
+enable HBR3 DP link frequencies for 4K60 output, and remove sdhci-caps-mask
+so UHS-I SDR104 works on stock sdhci-msm.
+---
+ .../boot/dts/qcom/qcs8550-ayn-common.dtsi     | 25 ++++++++++++++++---
+ 1 file changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/qcs8550-ayn-common.dtsi b/arch/arm64/boot/dts/qcom/qcs8550-ayn-common.dtsi
+index e99d42a23..525418a3c 100644
+--- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-common.dtsi
+@@ -56,7 +56,6 @@ key-volume-up {
+ 			gpios = <&pm8550_gpios 6 GPIO_ACTIVE_LOW>;
+ 			linux,code = <KEY_VOLUMEUP>;
+ 			linux,can-disable;
+-			wakeup-source;
+ 		};
+ 	};
+ 
+@@ -336,7 +335,6 @@ vdd_mcu_3v3: vdd-mcu-3v3-regulator {
+ 		startup-delay-us = <10000>;
+ 
+ 		gpio = <&tlmm 99 GPIO_ACTIVE_HIGH>;
+-		regulator-always-on;
+ 		regulator-boot-on;
+ 		enable-active-high;
+ 	};
+@@ -460,6 +458,12 @@ vreg_bob1: bob1 {
+ 			regulator-min-microvolt = <3296000>;
+ 			regulator-max-microvolt = <3960000>;
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++
++			/* Keep codec rail retained in LPM across s2idle */
++			regulator-state-mem {
++				regulator-on-in-suspend;
++				regulator-mode = <RPMH_REGULATOR_MODE_LPM>;
++			};
+ 		};
+ 
+ 		vreg_bob2: bob2 {
+@@ -467,6 +471,10 @@ vreg_bob2: bob2 {
+ 			regulator-min-microvolt = <2720000>;
+ 			regulator-max-microvolt = <3960000>;
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++
++			regulator-state-mem {
++				regulator-off-in-suspend;
++			};
+ 		};
+ 
+ 		vreg_l2b_3p0: ldo2 {
+@@ -574,6 +582,11 @@ vreg_l15b_1p8: ldo15 {
+ 			regulator-allow-set-load;
+ 			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+ 						   RPMH_REGULATOR_MODE_HPM>;
++
++			regulator-state-mem {
++				regulator-on-in-suspend;
++				regulator-mode = <RPMH_REGULATOR_MODE_LPM>;
++			};
+ 		};
+ 
+ 		vreg_l16b_2p8: ldo16 {
+@@ -941,6 +954,11 @@ &mdss_dp0 {
+ 	sound-name-prefix = "Display Port0";
+ };
+ 
++/* Without link-frequencies the msm DP bridge caps 2-lane links at HBR2 (no 4K60). */
++&mdss_dp0_out {
++	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000 8100000000>;
++};
++
+ &mdss_dsi1 {
+ 	vdda-supply = <&vreg_l3e_1p2>;
+ 	status = "okay";
+@@ -1340,7 +1358,6 @@ &sdhc_2 {
+ 	no-mmc;
+ 
+ 	qcom,dll-config = <0x0007442c>;
+-	sdhci-caps-mask = <0x3 0x0>;
+ 
+ 	status = "okay";
+ };
+@@ -1585,7 +1602,7 @@ gamepad: gamepad {
+ 		gamepad-pid = <0x3001>;
+ 		gamepad-rev = <0x0001>;
+ 
+-		vdd-supply = <&vreg_bob2>;
++		vdd-supply = <&vdd_mcu_3v3>;
+ 		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
+ 		pinctrl-0 = <&mcu_en_active>;
+ 		pinctrl-names = "default";
+-- 
+2.55.0
+

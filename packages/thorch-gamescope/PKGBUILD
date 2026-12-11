@@ -1,30 +1,25 @@
 # Maintainer: Thorch contributors
+#
+# Valve gamescope 3.16.31 + handheld display, colour LUT, touch, and frame pacing
+# stack (epoch=1 outranks stock Arch Linux ARM gamescope).
 
 pkgname=thorch-gamescope
-_pkgname=gamescope
-pkgver=3.16.24.r14
-pkgrel=1
-_commit=428688779e481681ddf6e2ea346987889527a0b7
-pkgdesc='SteamOS session compositing window manager with ROCKNIX handheld patches'
+epoch=1
+pkgver=3.16.31.r0
+pkgrel=2
+_commit=f6916aacdecb4476f05746fef4dc49a650c28f05
+pkgdesc='SteamOS session compositing WM patched for AYN Thor / SM8550'
 arch=(aarch64)
 url='https://github.com/ValveSoftware/gamescope'
-license=(
-  BSD-2-Clause
-  BSD-3-Clause
-  LicenseRef-Reshade
-)
+license=(BSD-2-Clause)
 depends=(
-  glibc
-  libstdc++
-  libgcc
-  lcms2
-  libavif
-  libcap.so
+  glslang
+  hwdata
+  libcap
   libdecor
+  libdisplay-info
   libdrm
-  libei
   libinput
-  libpipewire-0.3.so
   libx11
   libxcb
   libxcomposite
@@ -33,7 +28,7 @@ depends=(
   libxext
   libxfixes
   libxi
-  libxkbcommon.so
+  libxkbcommon
   libxmu
   libxrender
   libxres
@@ -41,83 +36,125 @@ depends=(
   libxxf86vm
   luajit
   pixman
+  pipewire
   sdl2
   seatd
   systemd-libs
   vulkan-icd-loader
   wayland
-  xcb-util-errors
   xcb-util-wm
-  xorg-server-xwayland
+  xorg-xwayland
 )
 makedepends=(
-  benchmark
   cmake
   git
   glslang
+  libdisplay-info
+  libxkbcommon
   meson
   ninja
+  pkgconf
+  python
   vulkan-headers
+  wayland
   wayland-protocols
+  xcb-util-errors
+  xcb-util-image
+  xcb-util-keysyms
+  xcb-util-renderutil
+  xorg-xwayland
 )
-provides=("${_pkgname}=${pkgver}")
-conflicts=("${_pkgname}")
-replaces=("${_pkgname}")
+provides=("gamescope=${epoch}:${pkgver}-${pkgrel}")
+conflicts=(gamescope)
+replaces=(gamescope)
+install=gamescope.install
 source=(
-  "git+https://github.com/ValveSoftware/gamescope.git#commit=${_commit}"
-  'git+https://gitlab.freedesktop.org/emersion/libdisplay-info.git'
-  'git+https://gitlab.freedesktop.org/emersion/libliftoff.git'
-  'git+https://github.com/ValveSoftware/openvr.git'
-  'git+https://github.com/Joshua-Ashton/reshade.git'
-  'git+https://github.com/KhronosGroup/SPIRV-Headers.git'
-  'git+https://github.com/Joshua-Ashton/vkroots.git'
-  'wlroots::git+https://gitlab.freedesktop.org/wlroots/wlroots.git#commit=88a869855742281c98c22cab9641b317b8d065ef'
+  "gamescope::git+https://github.com/ValveSoftware/gamescope.git#commit=${_commit}"
+  'icna3520.oled.lua'
+  '0001-WaylandBackend-wire-up-wl_touch-implementation.patch'
+  '0004-DRMBackend-Add-GAMESCOPE_FAKE_OUTPUT_MM-env-to-set-c.patch'
+  '0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest.patch'
+  '0009-steamcompmgr-run-SGSR-when-FSR-is-requested-on-SDR-content.patch'
+  '0010-steamcompmgr-elapsed-time-fps-limiter.patch'
+  '0011-steamcompmgr-skip-identity-colour-LUTs-in-the-composite.patch'
+  '0012-libliftoff-treat-enodev-as-no-fit.patch'
+  '0013-libliftoff-give-planes-the-layer-zpos.patch'
+  '0014-steamcompmgr-report-wayland-windows-to-steam.patch'
+  '0015-wlserver-pass-touch-through-to-native-wayland-windows.patch'
+  '0016-drm-sdr-color-management-through-dpu-output-luts.patch'
+  '0017-drm-synthesize-edid-for-edidless-internal-panels.patch'
+  '0018-drm-support-known-display-profiles-for-edidless-panels.patch'
+  '0019-color-p3-red-is-wide-gamut.patch'
 )
-b2sums=(
+sha256sums=(
   'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
+  '912c8661f6af7e2cc7882f481a9f6d4b18efe09758c8bf17b6219e44292a4b55'
+  '8474eadb43aec62cffedc7dca98ce987618ec5840e63fb0c0e0b35ec432aad61'
+  '4e646910ecaa80475dde2ffa682e9cd1da785b855bb81dd060a63b93c18b7cdf'
+  'bc0dbff25164568fbc7f92bff1c0a1fc5445be3206ed6739ce2528af7f2eb725'
+  '64e54d38a7d801eb218a49308d8dd37c29600c833085c53a3739e4502b7aeca4'
+  '1dced0fb0272c6a671d2988e1f60fb09dc45a933bb220110b2a62d98fb6e1210'
+  'fdf7c85e17c466b5f68eec4eb180d0c7c9a06a1002cd01dc533752d288b0690d'
+  'd5a952e1f1b5f931d6e6969cba4d0bf41ad6fcff0dc46f99bba4f34f5b8c85ad'
+  '08ff673cc02097d7e7b8f7c40d8dca32bcdcee78243c447a19b17d68ef9020c4'
+  '4cbae1ff0e91f945bb27a421ad9b2ca4fdd2548f2ed82b1216f2e523e78f946a'
+  '0c68f5c8bd4022c381ee81e02a46000dea2b01dc90223332ac495b0f48864f08'
+  'c76c375aff26e9e007e0bed3a60806141e39c96842f8248aca07d2a17adcff2b'
+  '6ba23c2d1e260c571127225f1aab8dc8b5105cd45e680c5aff75564ad3fac416'
+  '78401d0488617fdec3c2bc0adde6a6cf9d388fa91106a378e7b7d1b40ac2a158'
+  '02409db0abeaec793d4a7f729487ab645e5bd2b866325e4f531bd28fad800622'
 )
 
 prepare() {
-  cd "${_pkgname}"
+  cd gamescope
+  git submodule update --init --recursive
 
-  meson subprojects download
-
-  for submodule in src/reshade subprojects/{libdisplay-info,libliftoff,openvr,vkroots,wlroots} thirdparty/SPIRV-Headers; do
-    git submodule init "${submodule}"
-    git config "submodule.${submodule}.url" "../${submodule##*/}"
-  done
-  git -c protocol.file.allow=always submodule update
-
-  # ROCKNIX handheld gamescope patch set.
-  local rocknix_gamescope_patches="${THORCH_ROCKNIX_DIR:?THORCH_ROCKNIX_DIR is required}/packages/apps/gamescope/patches"
-  local rocknix_patch
-  for rocknix_patch in \
-    "${rocknix_gamescope_patches}/0001-WaylandBackend-wire-up-wl_touch-implementation.patch" \
-    "${rocknix_gamescope_patches}/0004-DRMBackend-Add-GAMESCOPE_FAKE_OUTPUT_MM-env-to-set-c.patch" \
-    "${rocknix_gamescope_patches}/0005-feature-add-rotation-shader-for-rotating-output.patch" \
-    "${rocknix_gamescope_patches}/0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest.patch"; do
-    [[ -f "${rocknix_patch}" ]] || { printf 'missing ROCKNIX gamescope patch: %s\n' "${rocknix_patch}" >&2; exit 1; }
-    patch -Np1 -i "${rocknix_patch}"
+  local p
+  for p in \
+    0001-WaylandBackend-wire-up-wl_touch-implementation.patch \
+    0004-DRMBackend-Add-GAMESCOPE_FAKE_OUTPUT_MM-env-to-set-c.patch \
+    0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest.patch \
+    0009-steamcompmgr-run-SGSR-when-FSR-is-requested-on-SDR-content.patch \
+    0010-steamcompmgr-elapsed-time-fps-limiter.patch \
+    0011-steamcompmgr-skip-identity-colour-LUTs-in-the-composite.patch \
+    0012-libliftoff-treat-enodev-as-no-fit.patch \
+    0013-libliftoff-give-planes-the-layer-zpos.patch \
+    0014-steamcompmgr-report-wayland-windows-to-steam.patch \
+    0015-wlserver-pass-touch-through-to-native-wayland-windows.patch \
+    0016-drm-sdr-color-management-through-dpu-output-luts.patch \
+    0017-drm-synthesize-edid-for-edidless-internal-panels.patch \
+    0018-drm-support-known-display-profiles-for-edidless-panels.patch \
+    0019-color-p3-red-is-wide-gamut.patch; do
+    patch -p1 < "${srcdir}/${p}"
   done
 }
 
 build() {
-  arch-meson "${_pkgname}" build \
-    -Dforce_fallback_for=glm,stb,libdisplay-info,libliftoff,vkroots,wlroots \
+  cd gamescope
+  export CFLAGS+=" -Wno-error -march=armv9-a+fp16+crypto+i8mm+bf16+memtag+sm4+sha3+nosve+nosve2 -mtune=cortex-x3 -mno-outline-atomics"
+  export CXXFLAGS+=" -Wno-error -march=armv9-a+fp16+crypto+i8mm+bf16+memtag+sm4+sha3+nosve+nosve2 -mtune=cortex-x3 -mno-outline-atomics"
+  meson setup build \
+    --prefix=/usr \
+    --buildtype=release \
+    -Db_lto=false \
+    -Ddrm_backend=enabled \
+    -Dpipewire=enabled \
+    -Denable_openvr_support=false \
+    -Davif_screenshots=disabled \
+    -Dbenchmark=disabled \
+    -Dinput_emulation=disabled \
+    -Drt_cap=enabled \
     -Denable_tests=false \
-    -Dpipewire=enabled
+    -Dsdl2_backend=enabled
   meson compile -C build
 }
 
 package() {
-  DESTDIR="${pkgdir}" meson install -C build \
-    --skip-subprojects
-  install -Dm 644 "${_pkgname}/LICENSE" -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+  cd gamescope
+  meson install -C build --destdir "${pkgdir}"
+  rm -rf "${pkgdir}/usr/include" "${pkgdir}/usr/lib/pkgconfig"
+
+  install -Dm644 "${srcdir}/icna3520.oled.lua" \
+    "${pkgdir}/usr/share/gamescope/scripts/00-gamescope/displays/icna3520.oled.lua"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

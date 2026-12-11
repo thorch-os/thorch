@@ -1,25 +1,28 @@
 # Maintainer: Thorch contributors
 
 pkgname=thorch-firstboot
-pkgver=1
-pkgrel=4
-pkgdesc='QML setup assistant for Thorch'
+pkgver=2.0.0
+pkgrel=9
+pkgdesc='Unified first-boot setup wizard for Thorch on AYN Thor'
 arch=(aarch64)
+url='https://github.com/thorch-os/thorch'
 license=(GPL-2.0-or-later)
-depends=(bash coreutils grep networkmanager polkit polkit-kde-agent python python-pyqt6 qt6-declarative shadow sddm systemd thorch-kde-defaults)
-optdepends=('thorch-installer: SD card expansion and internal storage setup actions'
-            'thorch-gaming-installers: Steam mode setup and autostart'
-            'thorch-waydroid-installer: first-boot Android app support setup')
+depends=(bash coreutils networkmanager polkit qt6-base qt6-declarative sudo systemd thorch-bsp util-linux)
+makedepends=(cmake extra-cmake-modules)
+install=thorch-firstboot.install
 source=()
 sha256sums=()
 
+build() {
+  cmake -B "${srcdir}/build" -S "${startdir}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build "${srcdir}/build"
+}
+
 package() {
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/build"
   cd "${startdir}/payload"
   cp -a . "${pkgdir}/"
-
-  chmod 755 "${pkgdir}/usr/bin/thorch-firstboot"
-  chmod 755 "${pkgdir}/usr/bin/thorch-firstboot-session"
-  chmod 755 "${pkgdir}/usr/bin/thorch-firstboot-session-runner"
-  chmod 755 "${pkgdir}/usr/bin/thorch-firstbootctl"
-  chmod 755 "${pkgdir}/etc/skel/.config/autostart/thorch-firstboot.desktop"
+  chmod 755 "${pkgdir}/usr/lib/thorch/thorch-firstboot-apply"
 }

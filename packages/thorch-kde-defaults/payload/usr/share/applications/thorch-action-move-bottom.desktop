@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Move Active Window to Bottom Screen
+Exec=/usr/bin/thorch-windowctl move-active-bottom
+NoDisplay=true
+OnlyShowIn=KDE;

@@ -2,15 +2,16 @@
 
 pkgname=thorch-bsp
 pkgver=1
-pkgrel=38
+pkgrel=49
 pkgdesc='Thorch AYN Thor boot and board support package'
 arch=(aarch64)
-url='https://github.com/ROCKNIX/distribution'
+url='https://github.com/thorch-os/thorch'
 license=(GPL-2.0-only GPL-2.0-or-later BSD-3-Clause custom)
-depends=(android-tools bash coreutils diffutils dnsmasq dosfstools e2fsprogs file findutils grep gzip iproute2 iw kmod libarchive mkinitcpio mtools networkmanager openssh pacman procps-ng python rfkill scx-scheds sudo systemd util-linux wireless-regdb zram-generator)
+conflicts=(thorch-rocknix-quirks)
+replaces=(thorch-rocknix-quirks)
+depends=(bash coreutils diffutils dnsmasq dosfstools e2fsprogs file findutils grep gzip iproute2 iw kmod libarchive libpulse mtools networkmanager openssh pacman procps-ng python rfkill scx-scheds sudo systemd thorch-firmware-sm8550 thorch-openabl util-linux wireless-regdb wpa_supplicant zram-generator)
 makedepends=(rust)
 backup=(
-  etc/mkinitcpio.conf.d/90-thorch.conf
   etc/sudoers.d/20-thorch-wheel
   etc/thorch/hardware.conf
   etc/thorch/inputd.conf
@@ -59,27 +60,22 @@ package() {
   ln -sf ../AYN/Thor/AYN-Thor.conf \
     "${pkgdir}/usr/share/alsa/ucm2/ayn-AYNThor-/ayn-AYNThor-.conf"
 
-  chmod 755 "${pkgdir}/usr/bin/thorch-rebuild-abl-kernel"
+  chmod 755 "${pkgdir}/usr/bin/thorch-bls-deploy"
   chmod 755 "${pkgdir}/usr/bin/thorch-check-boot"
-  chmod 755 "${pkgdir}/usr/bin/thorch-boot-recover"
-  chmod 755 "${pkgdir}/usr/bin/thorch-update-bootstrap"
   chmod 755 "${pkgdir}/usr/bin/thorch-debug-report"
   chmod 755 "${pkgdir}/usr/bin/thorch-backlight"
   chmod 755 "${pkgdir}/usr/bin/thorch-hw-defaults"
   chmod 755 "${pkgdir}/usr/bin/thorch-hardwarectl"
   chmod 755 "${pkgdir}/usr/bin/thorch-lavd-mode"
-  rm -f "${pkgdir}/usr/bin/thorch-powerkeyd"
   install -Dm755 "${srcdir}/thorch-inputd" "${pkgdir}/usr/bin/thorch-inputd"
+  chmod 755 "${pkgdir}/usr/bin/thorch-mousectl"
   chmod 755 "${pkgdir}/usr/bin/thorch-rgb"
+  chmod 755 "${pkgdir}/usr/bin/thorch-rt-ladder"
   chmod 755 "${pkgdir}/usr/bin/thorch-fancontrol"
   chmod 755 "${pkgdir}/usr/bin/thorch-quicksetting-toggle"
+  chmod 755 "${pkgdir}/usr/bin/thorch-second-screen"
   chmod 755 "${pkgdir}/usr/bin/thorch-usb-gadget"
   chmod 755 "${pkgdir}/usr/bin/thorch-usb-network"
-  chmod 755 "${pkgdir}/usr/lib/thorch/plasma-mobile-action-drawer-mode"
-  chmod 755 "${pkgdir}/usr/lib/thorch/boot-transaction"
-  chmod 755 "${pkgdir}/usr/lib/thorch/boot_image.py"
-  chmod 755 "${pkgdir}/usr/lib/thorch/create-bootstrap-ready-package"
-  chmod 755 "${pkgdir}/usr/lib/initcpio/install/thorch-firmware"
-  chmod 755 "${pkgdir}/usr/lib/initcpio/install/thorch-sd-prefer"
-  chmod 755 "${pkgdir}/usr/lib/initcpio/hooks/thorch-sd-prefer"
+  chmod 755 "${pkgdir}/usr/lib/systemd/system-sleep/thorch-cpuidle-state1"
+  chmod 755 "${pkgdir}/usr/lib/systemd/system-sleep/thorch-usb-role"
 }

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SteamOS branch selector compatibility stub for Thorch.
+case "${1:-}" in
+  -l|--list)
+    printf 'rel\n'
+    ;;
+  -c|--current|"")
+    printf 'rel\n'
+    ;;
+  *)
+    printf 'rel\n'
+    ;;
+esac

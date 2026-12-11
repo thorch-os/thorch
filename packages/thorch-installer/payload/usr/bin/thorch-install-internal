@@ -3,17 +3,20 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-usage: thorch-install-internal [--boot-device /dev/... --root-device /dev/...]
+usage: thorch-install-internal [--probe-json]
+       thorch-install-internal [--boot-device /dev/... --root-device /dev/...]
        thorch-install-internal --create-from-userdata [--userdata-keep-gib N|auto] [--yes]
 
 Installs the currently running Thorch SD system to internal Thor Linux storage.
 This formats the selected boot and root partitions, but never flashes ABL.
+Pass --probe-json for a non-destructive JSON summary of internal target options.
 
 Without device arguments, Thorch auto-detects an existing internal Linux install
-target using ROCKNIX/Thorch labels. It will not create partitions, shrink
-Android userdata, or wipe Android userdata unless --create-from-userdata is
-passed explicitly. When --create-from-userdata is passed, an existing target is
-still preferred; Android userdata is only changed if no existing target is found.
+target using Thorch labels (or legacy ROCKNIX/STORAGE partitions). It will not
+create partitions, shrink Android userdata, or wipe Android userdata unless
+--create-from-userdata is passed explicitly. When --create-from-userdata is passed,
+an existing target is still preferred; Android userdata is only changed if no
+existing target is found.
 
 Required safety confirmation: type INSTALL THORCH when prompted.
 EOF
@@ -35,12 +38,18 @@ target=/mnt/thorch-internal
 create_from_userdata=0
 userdata_keep_gib=""
 assume_yes=0
+probe_json=0
+progress_enabled="${THORCH_INSTALL_PROGRESS:-0}"
 root_fstype=""
 root_mount_options=""
 root_fstab_pass=""
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
+    --probe-json)
+      probe_json=1
+      shift
+      ;;
     --boot-device)
       require_value "$1" "${2:-}"
       boot_device="$2"
@@ -67,6 +76,10 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --yes)
       assume_yes=1
+      shift
+      ;;
+    --progress)
+      progress_enabled=1
       shift
       ;;
     -h|--help)
@@ -122,6 +135,7 @@ base_block() {
 is_removable_root() {
   local src base removable root_label boot_src boot_label
   src="$(findmnt -n -o SOURCE /)"
+  src="${src%%\[*}"
   [[ "${src}" == /dev/* ]] || return 1
   base="$(base_block "${src}")"
   removable="/sys/class/block/${base}/removable"
@@ -129,22 +143,23 @@ is_removable_root() {
 
   # Thor reports the external SD slot as non-removable. Accept the Thorch SD
   # image shape as the second safety signal: root on mmcblk*, root label
-  # THORCH_ROOT, and /boot label ROCKNIX on the same mmc block device.
+  # THORCH_ROOT, and /boot label THORCH on the same mmc block device.
   [[ "${base}" == mmcblk* ]] || return 1
   root_label="$(blkid -s LABEL -o value "${src}" 2>/dev/null || true)"
   [[ "${root_label}" == "THORCH_ROOT" ]] || return 1
   boot_src="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
+  boot_src="${boot_src%%\[*}"
   [[ "${boot_src}" == /dev/* ]] || return 1
   [[ "$(base_block "${boot_src}")" == "${base}" ]] || return 1
   boot_label="$(blkid -s LABEL -o value "${boot_src}" 2>/dev/null || true)"
-  [[ "${boot_label}" == "ROCKNIX" ]]
+  [[ "${boot_label}" == "THORCH" || "${boot_label}" == "ROCKNIX" ]]
 }
 
 reject_android_partition() {
   local dev="$1" allow_system="${2:-0}" text android_names
-  android_names='abl|boot_[ab]|vendor|system|super|metadata|userdata|dtbo|vbmeta|persist|modem|bluetooth|dsp|xbl|tz|hyp|keymaster|recovery'
+  android_names='(abl|boot|vendor|vendor_boot|init_boot|system|super|metadata|userdata|dtbo|vbmeta|vbmeta_system|persist|modem|bluetooth|dsp|xbl|xbl_config|tz|hyp|keymaster|recovery|aop|devcfg|qupfw|shrm|cpucp)(_[ab])?|modemst[12]|fsc|fsg|misc|frp|ssd|uefivarstore|ddr|cdt|logfs'
   if [[ "${allow_system}" -eq 1 ]]; then
-    android_names='abl|boot_[ab]|vendor|super|metadata|userdata|dtbo|vbmeta|persist|modem|bluetooth|dsp|xbl|tz|hyp|keymaster|recovery'
+    android_names='(abl|boot|vendor|vendor_boot|init_boot|super|metadata|userdata|dtbo|vbmeta|vbmeta_system|persist|modem|bluetooth|dsp|xbl|xbl_config|tz|hyp|keymaster|recovery|aop|devcfg|qupfw|shrm|cpucp)(_[ab])?|system_[ab]|modemst[12]|fsc|fsg|misc|frp|ssd|uefivarstore|ddr|cdt|logfs'
   fi
   text="$(lsblk -no NAME,LABEL,PARTLABEL "${dev}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   if grep -Eq "(^|[[:space:]])(${android_names})([[:space:]]|$)" <<<"${text}"; then
@@ -155,12 +170,12 @@ reject_android_partition() {
 reject_android_boot_partition() {
   local dev="$1"
 
-  # qcom-abl requires newly allocated ROCKNIX boot partitions to use the GPT
-  # name "system". Allow that one otherwise-Android name only for a partition
+  # ABL requires newly allocated Linux boot partitions to use the GPT name
+  # "system". Allow that one otherwise-Android name only for a partition
   # created in this invocation or an established FAT filesystem labelled
-  # ROCKNIX. All other Android names remain forbidden.
+  # THORCH or ROCKNIX. All other Android names remain forbidden.
   if [[ "${dev}" == "${created_boot_device}" ]] ||
-    [[ "$(partition_fstype "${dev}")" == "vfat" && "$(partition_label "${dev}")" == "ROCKNIX" ]]; then
+    [[ "$(partition_fstype "${dev}")" == "vfat" && ( "$(partition_label "${dev}")" == "THORCH" || "$(partition_label "${dev}")" == "ROCKNIX" ) ]]; then
     reject_android_partition "${dev}" 1
   else
     reject_android_partition "${dev}"
@@ -170,6 +185,7 @@ reject_android_boot_partition() {
 current_root_base() {
   local src
   src="$(findmnt -n -o SOURCE /)"
+  src="${src%%\[*}"
   [[ "${src}" == /dev/* ]] || return 1
   base_block "${src}"
 }
@@ -211,7 +227,7 @@ configure_root_filesystem() {
     if [[ -n "${THORCH_ROOT_FSTYPE:-}" ]]; then
       fail "unsupported THORCH_ROOT_FSTYPE: ${THORCH_ROOT_FSTYPE}; use ext4 or btrfs"
     fi
-    requested=ext4
+    requested=btrfs
   fi
 
   case "${requested}" in
@@ -223,7 +239,7 @@ configure_root_filesystem() {
     btrfs)
       need mkfs.btrfs
       need btrfs
-      root_mount_options="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,relatime,compress=zstd:1}"
+      root_mount_options="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,noatime,compress=zstd:1}"
       root_fstab_pass=0
       ;;
   esac
@@ -395,15 +411,15 @@ create_target_by_reusing_resized_userdata() {
   (( free_mib >= 10240 )) || return 1
 
   cat <<EOF
-No complete internal Thorch/ROCKNIX target was found, but Android userdata is
+No complete internal Thorch target was found, but Android userdata is
 already smaller than the disk and leaves ${free_mib} MiB for internal Linux.
 
 Thorch will reuse that post-userdata area and will not shrink Android userdata.
 Any stale partitions after userdata will be recreated.
 
 Thorch will create an internal Linux target without changing Android userdata:
-  ROCKNIX boot: 2 GiB after userdata
-  Thorch root:  remaining free space
+  Thorch boot: 2 GiB after userdata
+  Thorch root: remaining free space
 EOF
 
   confirm_or_fail "CREATE THORCH" "Type CREATE THORCH to continue: "
@@ -425,15 +441,15 @@ create_target_by_shrinking_userdata() {
   fi
 
   cat <<EOF
-No existing internal Thorch/ROCKNIX Linux install target was found.
+No existing internal Thorch Linux install target was found.
 
 Thorch can create one by shrinking Android userdata on:
   ${disk}
 
-This matches the ROCKNIX install-to-internal flow:
+This creates a dual-boot internal layout:
   - Android userdata is deleted and recreated smaller.
   - Android userdata contents are wiped.
-  - A 2 GiB ROCKNIX boot partition is created.
+  - A 2 GiB Thorch boot partition is created.
   - The remaining space becomes Thorch's internal Linux root partition.
   - ABL and Android bootloader partitions are not flashed.
 EOF
@@ -448,8 +464,11 @@ EOF
 
   orig_gib=$(( (ud_after_mib - ud_start_mib) / 1024 ))
   min_gib=1
-  reserve_gib=8
-  max_gib=$(( orig_gib - reserve_gib ))
+  # Require the full 2 GiB boot + 8 GiB root (10 GiB = 10240 MiB) before
+  # offering a maximum userdata size, accounting for any post-userdata gap.
+  reserve_gib=10
+  max_gib=$(( (disk_mib - ud_start_mib - 10240) / 1024 ))
+  (( max_gib <= orig_gib )) || max_gib=$(( orig_gib - reserve_gib ))
   (( max_gib >= min_gib )) || fail "not enough userdata space to reserve ${reserve_gib} GiB for Thorch"
 
   echo "Current Android userdata size: ${orig_gib} GiB"
@@ -477,16 +496,22 @@ EOF
   fi
 
   new_ud_end_mib=$(( ud_start_mib + keep_gib * 1024 ))
+  (( disk_mib - (new_ud_end_mib + 2048) >= 8192 )) ||
+    fail "not enough free space after Android userdata for Thorch"
 
   cat <<EOF
 
 Thorch will repartition ${disk}:
   Android userdata: partition ${ud_num}, ${keep_gib} GiB, wiped
-  ROCKNIX boot:     new 2 GiB partition after userdata
-  Thorch root:       new partition using remaining space
+  Thorch boot:      new 2 GiB partition after userdata
+  Thorch root:      new partition using remaining space
 
 EOF
   confirm_or_fail "CREATE THORCH" "Type CREATE THORCH to continue: "
+
+  # Verify and remove any partitions after userdata BEFORE deleting userdata so
+  # a mounted/conflicting trailing partition can never leave userdata deleted.
+  delete_partitions_after_userdata "${disk}" "${ud_end_bytes}"
 
   echo ":: thorch-install phase=resize-userdata"
   parted -s "${disk}" rm "${ud_num}"
@@ -499,14 +524,18 @@ EOF
   [[ -b "${ud_node}" ]] || fail "recreated userdata partition did not appear: ${ud_node}"
   dd if=/dev/zero of="${ud_node}" bs=1M count=8 status=none
 
-  create_target_in_free_space_after_userdata "${disk}" "${new_ud_end_mib}" "${disk_mib}"
+  userdata_bounds "${disk}"
+  create_target_in_free_space_after_userdata "${disk}" "${ud_after_mib}" "${disk_mib}"
 }
 
-find_thorch_internal_target() {
+scan_existing_internal_candidates() {
+  local probe_mode="${1:-0}"
   local current_base name type fstype label partlabel base
-  local boot_candidates=()
-  local root_candidates=()
   local boot root pair_count=0
+  boot_candidates=()
+  root_candidates=()
+  candidate_status="none"
+  candidate_reason=""
 
   current_base="$(current_root_base)"
 
@@ -518,17 +547,35 @@ find_thorch_internal_target() {
     label="$(partition_label "${name}")"
     partlabel="$(partition_partlabel "${name}")"
 
-    if [[ ( "${fstype}" == "vfat" || -z "${fstype}" ) && ( "${label}" == "ROCKNIX" || "${partlabel}" == "ROCKNIX" ) ]]; then
-      reject_android_boot_partition "${name}"
-      require_unmounted "${name}"
+    if [[ ( "${fstype}" == "vfat" || -z "${fstype}" ) && ( "${label}" == "THORCH" || "${label}" == "ROCKNIX" || "${partlabel}" == "THORCH" || "${partlabel}" == "ROCKNIX" ) ]]; then
+      if [[ "${probe_mode}" -eq 1 ]]; then
+        if findmnt -rn -S "${name}" >/dev/null 2>&1; then
+          candidate_status="mounted"
+          candidate_reason="${name} is currently mounted; unmount it before installing"
+          return 0
+        fi
+        ( reject_android_boot_partition "${name}" ) 2>/dev/null || continue
+      else
+        reject_android_boot_partition "${name}"
+        require_unmounted "${name}"
+      fi
       boot_candidates+=("${name}")
     fi
 
     if supported_root_fstype "${fstype}" &&
       [[ "${label}" == "THORCH_ROOT" || "${label}" == "armbi_root" ||
         "${partlabel}" == "THORCH_ROOT" || "${partlabel}" == "STORAGE" ]]; then
-      reject_android_partition "${name}"
-      require_unmounted "${name}"
+      if [[ "${probe_mode}" -eq 1 ]]; then
+        if findmnt -rn -S "${name}" >/dev/null 2>&1; then
+          candidate_status="mounted"
+          candidate_reason="${name} is currently mounted; unmount it before installing"
+          return 0
+        fi
+        ( reject_android_partition "${name}" ) 2>/dev/null || continue
+      else
+        reject_android_partition "${name}"
+        require_unmounted "${name}"
+      fi
       root_candidates+=("${name}")
     fi
   done < <(lsblk -nrpo NAME,TYPE)
@@ -543,6 +590,7 @@ find_thorch_internal_target() {
   done
 
   if [[ "${pair_count}" -eq 1 ]]; then
+    candidate_status="single"
     return 0
   fi
 
@@ -563,10 +611,30 @@ find_thorch_internal_target() {
     if [[ "${chosen_count}" -eq 1 ]]; then
       boot_device="${chosen_boot}"
       root_device="${chosen_root}"
+      candidate_status="adjacent"
       return 0
     fi
-    fail "found multiple possible internal Thorch targets; rerun with --boot-device and --root-device"
+    candidate_status="ambiguous"
+    return 0
   fi
+
+  return 0
+}
+
+find_thorch_internal_target() {
+  local -a boot_candidates=()
+  local -a root_candidates=()
+  local candidate_status="none"
+
+  scan_existing_internal_candidates
+  case "${candidate_status}" in
+    single|adjacent)
+      return 0
+      ;;
+    ambiguous)
+      fail "found multiple possible internal Thorch targets; rerun with --boot-device and --root-device"
+      ;;
+  esac
 
   local disk
   if [[ "${create_from_userdata}" -eq 1 ]] && (( ${#boot_candidates[@]} > 0 || ${#root_candidates[@]} > 0 )) && disk="$(internal_userdata_disk)"; then
@@ -586,6 +654,97 @@ find_thorch_internal_target() {
   fi
 
   fail "no existing Thorch target found; pass --create-from-userdata to shrink/wipe Android userdata and create one"
+}
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "${s}"
+}
+
+probe_internal_json() {
+  local is_sd_boot="false" root_src="" boot_src="" mode="unavailable"
+  local disk="" prob_boot="" prob_root="" reason=""
+  local free_mib=0 orig_gib=0 min_gib=1 max_gib=0 default_gib=0
+  local ud_num="" ud_node="" ud_start_mib=0 ud_end_bytes=0 ud_after_mib=0 disk_mib=0
+  local -a boot_candidates=() root_candidates=()
+  local candidate_status="none" candidate_reason=""
+
+  root_src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+  root_src="${root_src%%\[*}"
+  boot_src="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
+  boot_src="${boot_src%%\[*}"
+
+  if ! is_removable_root; then
+    mode="already_internal"
+    reason="Already running from internal storage"
+  else
+    is_sd_boot="true"
+    scan_existing_internal_candidates 1
+    case "${candidate_status}" in
+      mounted)
+        mode="unavailable"
+        reason="${candidate_reason}"
+        ;;
+      single|adjacent)
+        mode="reuse_existing"
+        prob_boot="${boot_device}"
+        prob_root="${root_device}"
+        disk="/dev/$(base_block "${prob_root}")"
+        ;;
+      ambiguous)
+        mode="unavailable"
+        reason="Multiple possible internal Thorch targets found; select partitions manually"
+        ;;
+      none)
+        disk="$(internal_userdata_disk 2>/dev/null || true)"
+        if [[ -z "${disk}" ]]; then
+          mode="unavailable"
+          reason="No existing Thorch target and no unique Android userdata partition found"
+        else
+          userdata_bounds "${disk}"
+          disk_mib="$(disk_end_mib "${disk}")"
+          free_mib=$(( disk_mib - ud_after_mib ))
+          orig_gib=$(( (ud_after_mib - ud_start_mib) / 1024 ))
+          if (( free_mib >= 10240 )); then
+            mode="reuse_post_userdata"
+          else
+            max_gib=$(( (disk_mib - ud_start_mib - 10240) / 1024 ))
+            (( max_gib <= orig_gib )) || max_gib=$(( orig_gib - 10 ))
+            if (( max_gib >= min_gib )); then
+              mode="shrink_userdata"
+              default_gib=32
+              (( default_gib <= max_gib )) || default_gib="${max_gib}"
+              (( default_gib >= min_gib )) || default_gib="${min_gib}"
+            else
+              mode="unavailable"
+              reason="Not enough space after Android userdata (10 GiB required for Thorch)"
+            fi
+          fi
+        fi
+        ;;
+    esac
+  fi
+
+  printf '{"is_sd_boot":%s,"mode":"%s","root_source":"%s","boot_source":"%s","root_fstype":"%s","disk":"%s","boot_device":"%s","root_device":"%s","post_userdata_free_mib":%d,"userdata_orig_gib":%d,"userdata_min_gib":%d,"userdata_max_gib":%d,"userdata_default_gib":%d,"reason":"%s"}\n' \
+    "${is_sd_boot}" \
+    "$(json_escape "${mode}")" \
+    "$(json_escape "${root_src}")" \
+    "$(json_escape "${boot_src}")" \
+    "$(json_escape "${root_fstype}")" \
+    "$(json_escape "${disk}")" \
+    "$(json_escape "${prob_boot}")" \
+    "$(json_escape "${prob_root}")" \
+    "${free_mib}" \
+    "${orig_gib}" \
+    "${min_gib}" \
+    "${max_gib}" \
+    "${default_gib}" \
+    "$(json_escape "${reason}")"
 }
 
 require_unmounted() {
@@ -649,19 +808,21 @@ prepare_target_dir() {
 }
 
 backup_existing_boot() {
-  local dev="$1" stamp tmp backup
+  local dev="$1" stamp tmp backup rc=0
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   backup="/var/lib/thorch-installer/boot-backups/${stamp}"
   tmp="$(mktemp -d)"
   mkdir -p "${backup}"
   if mount -o ro "${dev}" "${tmp}" 2>/dev/null; then
-    rsync -a "${tmp}/" "${backup}/"
-    umount "${tmp}"
+    rsync -a "${tmp}/" "${backup}/" || rc=$?
+    umount "${tmp}" || true
+    rmdir "${tmp}" || true
+    (( rc == 0 )) || fail "failed backing up existing boot files from ${dev}"
     echo "existing boot files backed up to ${backup}"
   else
+    rmdir "${tmp}" || true
     echo "no readable existing boot filesystem found on ${dev}; skipping boot backup"
   fi
-  rmdir "${tmp}"
 }
 
 source_cache_tmpfs_fstab_entries() {
@@ -686,10 +847,14 @@ ensure_cache_tmpfs_mountpoints() {
 }
 
 require_root
-for cmd in arch-chroot blkid blockdev dd findmnt lsblk mkfs.vfat mount parted partprobe thorch-check-boot thorch-rebuild-abl-kernel readlink rsync sed udevadm umount; do
+for cmd in blkid blockdev dd findmnt lsblk mkfs.vfat mount parted partprobe readlink rsync sed thorch-bls-deploy thorch-check-boot thorch-refresh-abl-kit udevadm umount; do
   need "${cmd}"
 done
 configure_root_filesystem
+if [[ "${probe_json}" -eq 1 ]]; then
+  probe_internal_json
+  exit 0
+fi
 normalize_target
 is_removable_root || fail "refusing to install: current / does not appear to be booted from removable SD"
 
@@ -702,6 +867,14 @@ fi
 
 [[ -b "${boot_device}" ]] || fail "boot device is not a block device: ${boot_device}"
 [[ -b "${root_device}" ]] || fail "root device is not a block device: ${root_device}"
+boot_device="$(readlink -f "${boot_device}")"
+root_device="$(readlink -f "${root_device}")"
+[[ -b "${boot_device}" ]] || fail "boot device is not a block device: ${boot_device}"
+[[ -b "${root_device}" ]] || fail "root device is not a block device: ${root_device}"
+[[ "$(lsblk -dnro TYPE "${boot_device}" 2>/dev/null || true)" == "part" ]] ||
+  fail "boot device is not a partition: ${boot_device}"
+[[ "$(lsblk -dnro TYPE "${root_device}" 2>/dev/null || true)" == "part" ]] ||
+  fail "root device is not a partition: ${root_device}"
 [[ "${boot_device}" != "${root_device}" ]] || fail "boot and root devices must differ"
 
 reject_android_boot_partition "${boot_device}"
@@ -711,7 +884,7 @@ require_unmounted "${root_device}"
 
 cat <<EOF
 Thorch will install the running system to internal storage:
-  boot partition: ${boot_device}  -> FAT32 label ROCKNIX
+  boot partition: ${boot_device}  -> FAT32 label THORCH
   root partition: ${root_device}  -> ${root_fstype} label THORCH_ROOT
 
 This formats both selected partitions. It will not flash ABL.
@@ -724,8 +897,12 @@ backup_existing_boot "${boot_device}"
 require_target_clear
 prepare_target_dir
 
+# Ignore SIGPIPE during destructive format/copy/deploy phases so a closed GUI
+# stdout pipe never aborts mid-install.
+trap '' PIPE
+
 echo ":: thorch-install phase=format"
-mkfs.vfat -F 32 -n ROCKNIX "${boot_device}"
+mkfs.vfat -F 32 -n THORCH "${boot_device}"
 format_root_device
 
 trap cleanup_target_mounts EXIT
@@ -735,7 +912,7 @@ mkdir -p "${target}/boot"
 mount_target "${boot_device}" "${target}/boot"
 
 rsync_progress_args=()
-if [[ "${THORCH_INSTALL_PROGRESS:-0}" == "1" ]]; then
+if [[ "${progress_enabled}" == "1" ]]; then
   rsync_progress_args=(--info=progress2,name0)
 fi
 
@@ -758,37 +935,45 @@ rsync -aAXH --numeric-ids \
 
 mkdir -p "${target}"/{dev,proc,sys,run,tmp,mnt,media}
 chmod 1777 "${target}/tmp"
+install -d -m 0755 "${target}/var/lib/thorch"
+: > "${target}/var/lib/thorch/root-expanded"
 ensure_cache_tmpfs_mountpoints "${cache_tmpfs_fstab_entries}"
 echo ":: thorch-install phase=copy-boot"
-rsync -a "${rsync_progress_args[@]}" /boot/ "${target}/boot/"
+rsync -rt --no-perms --no-owner --no-group --modify-window=1 "${rsync_progress_args[@]}" /boot/ "${target}/boot/"
 
-root_uuid="$(blkid -s UUID -o value "${root_device}")"
-boot_uuid="$(blkid -s UUID -o value "${boot_device}")"
+root_partuuid="$(blkid -s PARTUUID -o value "${root_device}" 2>/dev/null || true)"
+[[ -n "${root_partuuid}" ]] || fail "could not determine PARTUUID for ${root_device}"
+boot_partuuid="$(blkid -s PARTUUID -o value "${boot_device}" 2>/dev/null || true)"
+root_uuid="$(blkid -s UUID -o value "${root_device}" 2>/dev/null || true)"
+boot_uuid="$(blkid -s UUID -o value "${boot_device}" 2>/dev/null || true)"
+root_spec="PARTUUID=${root_partuuid}"
+boot_spec="${boot_partuuid:+PARTUUID=${boot_partuuid}}"
+boot_spec="${boot_spec:-UUID=${boot_uuid}}"
 
 cat > "${target}/etc/fstab" <<EOF
-UUID=${root_uuid} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
-UUID=${boot_uuid} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
+${root_spec} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
+${boot_spec} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
 ${cache_tmpfs_fstab_entries}
 EOF
 
-thorch_mkinitcpio_conf="${target}/etc/mkinitcpio.conf.d/90-thorch.conf"
-[[ -f "${thorch_mkinitcpio_conf}" ]] ||
-  fail "installed root is missing package-owned Thorch mkinitcpio policy"
-grep -Eq '^HOOKS=.*(^|[[:space:](])thorch-sd-prefer([[:space:])]|$)' \
-  "${thorch_mkinitcpio_conf}" ||
-  fail "Thorch mkinitcpio policy is missing thorch-sd-prefer"
-if [[ "${root_fstype}" == "btrfs" ]]; then
-  grep -Eq '^MODULES\+?=.*(^|[[:space:](])btrfs([[:space:])]|$)' \
-    "${thorch_mkinitcpio_conf}" ||
-    fail "Thorch mkinitcpio policy is missing btrfs root support"
-fi
-
-echo ":: thorch-install phase=mkinitcpio"
-arch-chroot "${target}" mkinitcpio -P
-echo ":: thorch-install phase=rebuild-boot"
-thorch-rebuild-abl-kernel --boot-dir "${target}/boot" --root-uuid "${root_uuid}" --rootfstype "${root_fstype}"
+echo ":: thorch-install phase=deploy-boot"
+BOOT_DIR="${target}/boot" \
+SRCROOT="${target}" \
+THORCH_BLS_REQUIRE_MOUNT=1 \
+ROOT_PARTUUID="${root_partuuid}" \
+ROOT_FSTYPE="${root_fstype}" \
+ROOT_FLAGS="${root_mount_options}" \
+  thorch-bls-deploy
+BOOT_DIR="${target}/boot" \
+SRCROOT="${target}" \
+THORCH_ABL_REQUIRE_MOUNT=1 \
+  thorch-refresh-abl-kit
 echo ":: thorch-install phase=check-boot"
-thorch-check-boot --boot-dir "${target}/boot" --root-uuid "${root_uuid}"
+BOOT_DIR="${target}/boot" \
+ROOT_DIR="${target}" \
+ROOT_PARTUUID="${root_partuuid}" \
+THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \
+  thorch-check-boot
 
 echo ":: thorch-install phase=sync"
 sync

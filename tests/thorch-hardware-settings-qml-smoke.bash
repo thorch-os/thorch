@@ -73,6 +73,12 @@ fi
 grep -qx 'status-json' "${log}" || fail "hardware settings UI did not query status-json"
 grep -Fq 'set scheduler ' "${kcm_qml}" ||
   fail "hardware settings UI does not expose scheduler selection"
+grep -Fq 'set profile ' "${kcm_qml}" ||
+  fail "hardware settings UI does not expose performance profiles"
+grep -Fq 'set cpu-underclock ' "${kcm_qml}" ||
+  fail "hardware settings UI does not expose CPU clock presets"
+grep -Fq 'set gpu-clocks ' "${kcm_qml}" ||
+  fail "hardware settings UI does not expose GPU clock range"
 ! grep -R -q 'quicksetting\.scheduler' "${root}/packages" ||
   fail "scheduler control still ships as a Plasma quick setting"
 

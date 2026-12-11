@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Copy OpenABL kit files to /boot/openabl without touching existing backups or flashing ABL.
+set -euo pipefail
+
+boot_dir="${BOOT_DIR:-${THORCH_BOOT_DIR:-/boot}}"
+src_root="${SRCROOT:-}"
+kit_dir="${THORCH_ABL_KIT_DIR:-${src_root}/usr/share/thorch/openabl}"
+require_mount="${THORCH_ABL_REQUIRE_MOUNT:-1}"
+
+if [[ ! -f "${kit_dir}/abl_signed-SM8550.elf" ]]; then
+  echo "thorch-refresh-abl-kit: no OpenABL kit at ${kit_dir}; nothing to do"
+  exit 0
+fi
+
+if [[ "${require_mount}" == "1" ]] && ! mountpoint -q "${boot_dir}"; then
+  echo "thorch-refresh-abl-kit: ${boot_dir} is not mounted — skipping"
+  exit 0
+fi
+
+mount -o remount,rw "${boot_dir}" 2>/dev/null || true
+mkdir -p "${boot_dir}/openabl"
+
+for f in \
+  abl_signed-SM8550.elf \
+  abl_signed-SM8550.elf.sha256 \
+  README \
+  version \
+  backup_abl.sh \
+  flash_abl.sh \
+  restore_backup_abl.sh; do
+  if [[ -f "${kit_dir}/${f}" ]]; then
+    cp -f "${kit_dir}/${f}" "${boot_dir}/openabl/${f}"
+  fi
+done
+chmod 755 \
+  "${boot_dir}/openabl/backup_abl.sh" \
+  "${boot_dir}/openabl/flash_abl.sh" \
+  "${boot_dir}/openabl/restore_backup_abl.sh" 2>/dev/null || true
+
+# Clean obsolete rocknix_abl directory while keeping any user backups.
+old_dir="${boot_dir}/rocknix_abl"
+if [[ -d "${old_dir}" ]]; then
+  for img in abl_a.img abl_b.img; do
+    if [[ -f "${old_dir}/${img}" && ! -e "${boot_dir}/openabl/${img}" ]]; then
+      mv "${old_dir}/${img}" "${boot_dir}/openabl/${img}"
+    fi
+  done
+  rm -f "${old_dir}"/abl_signed-*.elf "${old_dir}/flash_abl.sh" "${old_dir}/backup_abl.sh" "${old_dir}/restore_backup_abl.sh" "${old_dir}/README" "${old_dir}/version"
+  rmdir "${old_dir}" 2>/dev/null || true
+fi
+
+sync
+echo "thorch-refresh-abl-kit: updated ${boot_dir}/openabl (v$(cat "${kit_dir}/version" 2>/dev/null || echo unknown))"

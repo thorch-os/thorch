@@ -57,10 +57,11 @@ make_zone 0 cpuss0-thermal 72000
 make_zone 1 gpuss-0-thermal 84000
 make_zone 2 pm8550-thermal 100000
 make_zone 3 battery 100000
+make_zone 4 pm8550vs-c-thermal 115000
 
 write_config moderate
 run_fan once >/dev/null
-assert_file_value "${tmp}/sys/class/hwmon/hwmon3/pwm1_enable" 1
+assert_file_value "${tmp}/sys/class/hwmon/hwmon3/pwm1_enable" 3
 assert_file_value "${tmp}/sys/class/hwmon/hwmon3/pwm1" 204
 
 write_config quiet

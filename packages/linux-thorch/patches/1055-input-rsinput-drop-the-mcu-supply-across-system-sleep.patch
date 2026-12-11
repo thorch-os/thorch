@@ -1,0 +1,75 @@
+From 205264630c15e3c1ec2e17060c5b25b628e4aeea Mon Sep 17 00:00:00 2001
+From: Armada <noreply@armada.local>
+Date: Thu, 10 Dec 2026 16:56:49 +1300
+Subject: [PATCH] input: rsinput: drop the MCU supply across system sleep
+
+Disable the gamepad MCU 3.3 V supply on system suspend and re-enable it
+on resume before re-initialising the MCU.
+---
+ drivers/input/joystick/rsinput.c | 25 ++++++++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 6edad7ac7..b5c5e18dd 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -133,6 +133,7 @@ struct rsinput_driver {
+     struct input_dev *input;
+     struct platform_device *platform_dev;
+     struct regulator *vdd;
++    bool vdd_off;
+     struct gpio_desc *boot_gpio;
+     struct gpio_desc *enable_gpio;
+     struct gpio_desc *reset_gpio;
+@@ -670,12 +671,14 @@ static void rsinput_remove(struct serdev_device *serdev) {
+     if (drv->reset_gpio)
+         gpiod_set_value_cansleep(drv->reset_gpio, 0);
+ 
+-    regulator_disable(drv->vdd);
++    if (!drv->vdd_off)
++        regulator_disable(drv->vdd);
+ }
+ 
+ static int rsinput_suspend(struct device *dev)
+ {
+     struct rsinput_driver *drv = dev_get_drvdata(dev);
++    int error;
+ 
+     /*
+      * Quiesce the gamepad MCU across system suspend so continuous UART traffic
+@@ -687,12 +690,32 @@ static int rsinput_suspend(struct device *dev)
+     if (drv->reset_gpio)
+         gpiod_set_value_cansleep(drv->reset_gpio, 0);
+ 
++    if (!drv->vdd_off) {
++        error = regulator_disable(drv->vdd);
++        if (error) {
++            dev_err(dev, "Failed to disable MCU supply: %d\n", error);
++            rsinput_init_commands(drv);
++            return error;
++        }
++        drv->vdd_off = true;
++    }
++
+     return 0;
+ }
+ 
+ static int rsinput_resume(struct device *dev)
+ {
+     struct rsinput_driver *drv = dev_get_drvdata(dev);
++    int error;
++
++    if (drv->vdd_off) {
++        error = regulator_enable(drv->vdd);
++        if (error) {
++            dev_err(dev, "Failed to enable MCU supply: %d\n", error);
++            return error;
++        }
++        drv->vdd_off = false;
++    }
+ 
+     return rsinput_init_commands(drv);
+ }
+-- 
+2.55.0
+

@@ -1,0 +1,1 @@
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="bottom_touchscreen", TEST!="/run/thorch/second-screen", ENV{LIBINPUT_IGNORE_DEVICE}="1"

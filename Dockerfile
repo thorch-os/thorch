@@ -13,7 +13,6 @@ SHELL ["/bin/bash", "-c"]
 # disposable container, so disable that nested sandbox before synchronizing.
 RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \
     && packages=( \
-      android-tools \
       arch-install-scripts \
       base-devel \
       bc \
@@ -23,6 +22,7 @@ RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \
       cpio \
       curl \
       desktop-file-utils \
+      distcc \
       dosfstools \
       dtc \
       e2fsprogs \
@@ -40,6 +40,7 @@ RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \
       pacman-contrib \
       pahole \
       python \
+      python-yaml \
       rsync \
       rust \
       squashfs-tools \

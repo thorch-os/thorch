@@ -186,7 +186,8 @@ run_plain_chroot_cmd() {
       if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
         chroot "${rootfs}" /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@" || status=$?
       else
-        chroot "${rootfs}" /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@" || status=$?
+        export QEMU_CPU="${QEMU_CPU:-cortex-a76}"
+        chroot "${rootfs}" /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 QEMU_CPU="${QEMU_CPU}" "$@" || status=$?
       fi
       exit "${status}"
     ' bash "${rootfs}" "$@"
@@ -208,9 +209,10 @@ run_aarch64_rootfs_cmd() {
           --quiet --pipe --machine="${machine}" --register=no --directory="${rootfs}" \
           /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@"
       else
+        export QEMU_CPU="${QEMU_CPU:-cortex-a76}"
         systemd-nspawn \
           --quiet --pipe --machine="${machine}" --register=no --directory="${rootfs}" \
-          /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@"
+          /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 QEMU_CPU="${QEMU_CPU}" "$@"
       fi
       ;;
   esac
@@ -400,6 +402,7 @@ configure_chroot_resolver() {
 thorch_stock_firmware_packages() {
   printf '%s\n' \
     linux-firmware \
+    linux-firmware-amd \
     linux-firmware-amdgpu \
     linux-firmware-atheros \
     linux-firmware-broadcom \
@@ -416,7 +419,7 @@ thorch_stock_firmware_packages() {
     linux-firmware-qlogic \
     linux-firmware-radeon \
     linux-firmware-realtek \
-    linux-firmware-whence
+    linux-firmware-ti
 }
 
 remove_chroot_packages_if_installed() {
@@ -447,9 +450,7 @@ mask_chroot_stock_kernel_hooks() {
 
   install -d "${rootfs}/etc/pacman.d/hooks"
   ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/60-mkinitcpio-remove.hook"
-  ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/60-thorch-boot-transaction-prepare.hook"
   ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/90-mkinitcpio-install.hook"
-  ln -sf /dev/null "${rootfs}/etc/pacman.d/hooks/95-thorch-boot-transaction-commit.hook"
 }
 
 extract_alarm_rootfs() {
@@ -487,43 +488,39 @@ repair_alarm_usrmerge_links() {
   ensure_usrmerge_link "${rootfs}/lib64" usr/lib
 }
 
-validate_rocknix_kernel_provenance() {
+validate_thorch_kernel_provenance() {
   local kernel_dir="$1"
   local expected_kernel_release="${2:-$(linux_thorch_expected_kernel_release)}"
   local provenance="${kernel_dir}/PROVENANCE"
   local expected_kernel_ref="${THORCH_KERNEL_REF:-}"
-  local firmware provenance_ref="" provenance_release="" module_releases
+  local dtb provenance_ref="" provenance_release="" module_releases
+
+  [[ -f "${kernel_dir}/Image" ]] || \
+    die "missing built kernel Image at ${kernel_dir}/Image; run make kernel"
+  dtb="${kernel_dir}/dtbs/qcs8550-ayn-thor.dtb"
+  [[ -f "${dtb}" ]] || \
+    die "missing built Thor DTB at ${dtb}; run make kernel"
 
   if [[ ! -f "${provenance}" ]]; then
-    warn "missing ROCKNIX kernel provenance at ${provenance}"
-  elif grep -Eq '(^ROCKNIX_REF=smoke-test-existing-kernel-tree$|^SOURCE_(BOOT|ROOT)_DIR=.*/packages/[^/]+/pkg($|/)|^SOURCE_(IMAGE|DTB|MODULES)=packages/[^/]+/pkg/)' "${provenance}"; then
-    die "ROCKNIX kernel provenance points at a local makepkg/smoke-test output; re-import from a mounted or extracted ROCKNIX image"
+    warn "missing kernel provenance at ${provenance}"
   else
     provenance_ref="$(awk -F= '$1 == "THORCH_KERNEL_REF" {print substr($0, index($0, "=") + 1); exit}' "${provenance}" 2>/dev/null || true)"
     provenance_release="$(awk -F= '$1 == "THORCH_KERNEL_RELEASE" {print substr($0, index($0, "=") + 1); exit}' "${provenance}" 2>/dev/null || true)"
   fi
 
   if [[ -n "${expected_kernel_ref}" && -n "${provenance_ref}" && "${provenance_ref}" != "${expected_kernel_ref}" ]]; then
-    die "ROCKNIX kernel artifacts were built from ${provenance_ref}, but THORCH_KERNEL_REF is ${expected_kernel_ref}; run make kernel"
+    die "kernel artifacts were built from ${provenance_ref}, but THORCH_KERNEL_REF is ${expected_kernel_ref}; run make kernel"
   fi
 
-  module_releases="$(find "${kernel_dir}/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | paste -sd, -)"
-  [[ -n "${module_releases}" ]] || die "ROCKNIX kernel artifacts are missing /usr/lib/modules; run make kernel"
+  module_releases="$(find "${kernel_dir}/modroot/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | paste -sd, -)"
+  [[ -n "${module_releases}" ]] || die "kernel artifacts are missing modroot/usr/lib/modules; run make kernel"
   if [[ "${module_releases}" != "${expected_kernel_release}" ]]; then
-    die "ROCKNIX kernel modules are ${module_releases}, but linux-thorch requires ${expected_kernel_release}; run make kernel"
+    die "kernel modules are ${module_releases}, but linux-thorch requires ${expected_kernel_release}; run make kernel"
   fi
   if [[ -n "${provenance_release}" ]] &&
     ! tr ',' '\n' <<<"${module_releases}" | grep -Fxq -- "${provenance_release}"; then
-    die "ROCKNIX kernel modules are ${module_releases}, but provenance records ${provenance_release}; run make kernel"
+    die "kernel modules are ${module_releases}, but provenance records ${provenance_release}; run make kernel"
   fi
-
-  for firmware in \
-    qcom/a740_sqe.fw \
-    qcom/gmu_gen70200.bin \
-    qcom/sm8550/a740_zap.mbn; do
-    [[ -f "${kernel_dir}/usr/lib/firmware/${firmware}" ]] || \
-      die "ROCKNIX kernel artifacts are missing firmware ${firmware}; re-import from a ROCKNIX image with /SYSTEM"
-  done
 }
 
 linux_thorch_expected_kernel_release() {
@@ -540,30 +537,21 @@ linux_thorch_expected_kernel_release() {
   printf '%s-thorch%s\n' "${pkgver}" "${pkgrel}"
 }
 
-rocknix_kernel_artifacts_current() {
+thorch_kernel_artifacts_current() {
   local kernel_dir="$1"
   local expected_kernel_release="${2:-$(linux_thorch_expected_kernel_release)}"
-  local provenance_release module_releases
+  local provenance_release module_releases provenance_digest expected_digest
 
-  [[ -f "${kernel_dir}/boot/Image" ]] || return 1
-  [[ -f "${kernel_dir}/boot/KERNEL" ]] || return 1
+  [[ -f "${kernel_dir}/Image" ]] || return 1
+  [[ -f "${kernel_dir}/dtbs/qcs8550-ayn-thor.dtb" ]] || return 1
+  [[ -f "${kernel_dir}/kernelrelease" ]] || return 1
   [[ -f "${kernel_dir}/PROVENANCE" ]] || return 1
   provenance_release="$(awk -F= '$1 == "THORCH_KERNEL_RELEASE" {print substr($0, index($0, "=") + 1); exit}' "${kernel_dir}/PROVENANCE" 2>/dev/null || true)"
   [[ "${provenance_release}" == "${expected_kernel_release}" ]] || return 1
-  module_releases="$(find "${kernel_dir}/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | paste -sd, -)"
-  [[ "${module_releases}" == "${expected_kernel_release}" ]]
-}
-
-validate_rocknix_runtime_provenance() {
-  local runtime_dir="$1"
-  local provenance="${runtime_dir}/PROVENANCE"
-
-  if [[ ! -f "${provenance}" ]]; then
-    warn "missing ROCKNIX runtime provenance at ${provenance}"
-    return 0
-  fi
-
-  if grep -Eq '(^ROCKNIX_REF=smoke-test-existing-kernel-tree$|^SOURCE_(ROOT_DIR|RUNTIME_ROOT)=.*/packages/[^/]+/(pkg|src)($|/))' "${provenance}"; then
-    die "ROCKNIX runtime provenance points at a local makepkg/smoke-test output; re-import from a mounted or extracted ROCKNIX image"
-  fi
+  module_releases="$(find "${kernel_dir}/modroot/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | paste -sd, -)"
+  [[ "${module_releases}" == "${expected_kernel_release}" ]] || return 1
+  provenance_digest="$(awk -F= '$1 == "THORCH_KERNEL_PATCH_INPUT_DIGEST" {print substr($0, index($0, "=") + 1); exit}' "${kernel_dir}/PROVENANCE" 2>/dev/null || true)"
+  [[ -n "${provenance_digest}" ]] || return 1
+  expected_digest="$("$(repo_root)/scripts/build-thorch-kernel.sh" --print-input-digest 2>/dev/null || true)"
+  [[ -n "${expected_digest}" && "${provenance_digest}" == "${expected_digest}" ]]
 }

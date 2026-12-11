@@ -1,102 +1,105 @@
 # Maintainer: Thorch contributors
+#
+# MangoHud + mangoapp 0.8.4 with Qualcomm SM8550 GPU, devfreq, battery power_now,
+# frame-paced mangoapp redraw, and unreadable fdinfo fixes.
 
 pkgname=thorch-mangohud
-pkgver=0.8.4_rocknix
-pkgrel=1
+epoch=1
+pkgver=0.8.4
+pkgrel=3
 _commit=992103e4fb744897826de04ea00a2f71e7018214
-_imgui_ver=1.91.6
-_implot_ver=0.16
-_spdlog_ver=1.14.1
-_vulkan_headers_ver=1.4.346
-_vulkan_utility_libraries_ver=1.4.346
-pkgdesc='MangoHud with ROCKNIX Qualcomm GPU and battery patches plus config'
+pkgdesc='Vulkan/OpenGL performance overlay and mangoapp for AYN Thor / SM8550'
 arch=(aarch64)
 url='https://github.com/flightlessmango/MangoHud'
 license=(MIT)
 depends=(
-  dbus
-  gcc-libs
+  libgcc
+  libstdc++
   glfw
   glibc
+  libcap
+  libdrm
+  libglvnd
   libx11
   libxcb
-  mesa
-  python
+  libxkbcommon
   vulkan-icd-loader
   wayland
 )
 makedepends=(
-  cmake
-  fmt
   git
+  glfw
   glslang
+  libcap
+  libdrm
+  libglvnd
+  libx11
   libxkbcommon
   libxrandr
+  mesa
   meson
   ninja
   python-mako
-  spdlog
   vulkan-headers
+  wayland
   wayland-protocols
 )
-provides=(mangohud)
+provides=("mangohud=${epoch}:${pkgver}-${pkgrel}")
 conflicts=(mangohud)
+replaces=(mangohud)
 source=(
-  "https://github.com/flightlessmango/MangoHud/archive/${_commit}.tar.gz"
-  "imgui-${_imgui_ver}.tar.gz::https://github.com/ocornut/imgui/archive/refs/tags/v${_imgui_ver}.tar.gz"
-  "imgui_${_imgui_ver}-3_patch.zip::https://wrapdb.mesonbuild.com/v2/imgui_${_imgui_ver}-3/get_patch"
-  "implot-${_implot_ver}.zip::https://github.com/epezent/implot/archive/refs/tags/v${_implot_ver}.zip"
-  "implot_${_implot_ver}-1_patch.zip::https://wrapdb.mesonbuild.com/v2/implot_${_implot_ver}-1/get_patch"
-  "spdlog-${_spdlog_ver}.tar.gz::https://github.com/gabime/spdlog/archive/refs/tags/v${_spdlog_ver}.tar.gz"
-  "spdlog_${_spdlog_ver}-1_patch.zip::https://wrapdb.mesonbuild.com/v2/spdlog_${_spdlog_ver}-1/get_patch"
-  "vulkan-headers-${_vulkan_headers_ver}.tar.gz::https://github.com/KhronosGroup/Vulkan-Headers/archive/v${_vulkan_headers_ver}.tar.gz"
-  "vulkan-utility-libraries-${_vulkan_utility_libraries_ver}.tar.gz::https://github.com/KhronosGroup/Vulkan-Utility-Libraries/archive/v${_vulkan_utility_libraries_ver}.tar.gz"
-  "qualcomm-battery-power-now.patch"
+  "MangoHud::git+https://github.com/flightlessmango/MangoHud.git#commit=${_commit}"
+  'MangoHud.conf'
+  '0001-Qualcomm-GPU-support.patch'
+  '0002-GPU-devfreq.patch'
+  '0003-Battery-name.patch'
+  '0004-Qualcomm-battery-power-now.patch'
+  '0005-RAM-name.patch'
+  '0006-mangoapp-pace-redraw-to-frame-messages.patch'
+  '0007-msm-hottest-gpu-zone.patch'
+  '0008-gpu_fdinfo-skip-unreadable-fdinfo.patch'
 )
-b2sums=(
+sha256sums=(
   'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
-  'SKIP'
+  'cef3032c3a4fd05d679ad86395cb0128d4546a6d2d84d02d7c45684132ba0681'
+  'b2ca605b6771b52e3ee7db7e579f233f00592896210021349c4a9fdbcceabd5b'
+  'dca621cc219726e9312303a1d606b26943203d6ba666802312f84ba5efad4275'
+  '7b1bb759b57a4e6ea8b67896a57ad0aaf0aa4032abbd9426e67b4811927f6b2c'
+  '455ec27c56990ae3e27d5cca59724a0b5ed207bbcb2724b4a5fe1b02c2638e7b'
+  '62eeb550fd1f46699b75201d767224ad072dddeb6d55771ad78d72b14d0231a5'
+  'dead205469557f9b9db9b8ad81f80c1d178f2c428544fb298037517a4fc40cba'
+  '456829da3154dcac87bb0b2043ff66c9d13bf62220c5ddd8e3e969c1f9b277d8'
+  '5e295bf048133b5b3d9e3a0dc1494c281ef5d1501977a18bc202d65447664439'
 )
-backup=(etc/MangoHud.conf)
 
 prepare() {
-  cd "MangoHud-${_commit}"
-  patch -Np1 -i "${startdir}/sm8550-gpu.patch"
-  patch -Np1 -i "${startdir}/qualcomm-battery-power-now.patch"
-  cp -a subprojects/packagefiles/vulkan-headers/. "${srcdir}/Vulkan-Headers-${_vulkan_headers_ver}/"
-  cp -a subprojects/packagefiles/vulkan-utility-libraries/. "${srcdir}/Vulkan-Utility-Libraries-${_vulkan_utility_libraries_ver}/"
-  ln -s "${srcdir}/imgui-${_imgui_ver}" subprojects/
-  ln -s "${srcdir}/implot-${_implot_ver}" subprojects/
-  ln -s "${srcdir}/spdlog-${_spdlog_ver}" subprojects/
-  ln -s "${srcdir}/Vulkan-Headers-${_vulkan_headers_ver}" subprojects/
-  ln -s "${srcdir}/Vulkan-Utility-Libraries-${_vulkan_utility_libraries_ver}" subprojects/
+  cd MangoHud
+  local p
+  for p in \
+    0001-Qualcomm-GPU-support.patch \
+    0002-GPU-devfreq.patch \
+    0003-Battery-name.patch \
+    0004-Qualcomm-battery-power-now.patch \
+    0005-RAM-name.patch \
+    0006-mangoapp-pace-redraw-to-frame-messages.patch \
+    0007-msm-hottest-gpu-zone.patch \
+    0008-gpu_fdinfo-skip-unreadable-fdinfo.patch; do
+    git apply -p1 "${srcdir}/${p}"
+  done
 }
 
 build() {
-  arch-meson "MangoHud-${_commit}" build \
-    -Dwith_xnvctrl=disabled \
-    -Dwith_x11=enabled \
-    -Dwith_wayland=enabled \
-    -Dtests=disabled \
-    -Dmangoplot=disabled \
-    -Dmangoapp=true
+  cd MangoHud
+  meson setup build --prefix=/usr --buildtype=plain \
+    -Dmangoapp=true \
+    -Dwith_nvml=disabled \
+    -Dwith_xnvctrl=disabled
   meson compile -C build
 }
 
 package() {
-  DESTDIR="${pkgdir}" meson install -C build
-  local rocknix_config="${THORCH_ROCKNIX_DIR:?THORCH_ROCKNIX_DIR is required}/packages/apps/mangohud/config/MangoHud.conf"
-  [[ -f "${rocknix_config}" ]] || { printf 'missing ROCKNIX MangoHud config: %s\n' "${rocknix_config}" >&2; exit 1; }
-  install -Dm644 "${rocknix_config}" "${pkgdir}/etc/MangoHud.conf"
-  install -Dm644 "${rocknix_config}" "${pkgdir}/usr/share/thorch/mangohud/MangoHud.conf"
-  sed -i 's/^# battery_time$/battery_time/' "${pkgdir}/etc/MangoHud.conf" "${pkgdir}/usr/share/thorch/mangohud/MangoHud.conf"
-  install -Dm644 "MangoHud-${_commit}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  cd MangoHud
+  meson install -C build --destdir "${pkgdir}"
+  install -Dm644 "${srcdir}/MangoHud.conf" "${pkgdir}/usr/share/thorch/mangohud/MangoHud.conf"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

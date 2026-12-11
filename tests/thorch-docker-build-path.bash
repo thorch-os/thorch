@@ -7,7 +7,6 @@ dockerfile="${root}/Dockerfile"
 dockerignore="${root}/.dockerignore"
 builder_workflow="${root}/.github/workflows/builder-image.yml"
 build_docs="${root}/docs/build.md"
-nightly_docs="${root}/docs/nightly-actions.md"
 ownership_script="${root}/scripts/fix-container-ownership.sh"
 image_builder="${root}/scripts/build-image.sh"
 fast_image_builder="${root}/scripts/build-image-fast.sh"
@@ -160,8 +159,5 @@ grep -q 'type=sha,format=long,suffix=-arm64' "${builder_workflow}" ||
 
 grep -q 'make docker-<target>' "${build_docs}" ||
   fail "build docs do not describe docker-* targets"
-
-grep -q 'make docker-nightly' "${nightly_docs}" ||
-  fail "nightly docs do not describe the Docker nightly path"
 
 printf 'thorch Docker build path checks passed\n'

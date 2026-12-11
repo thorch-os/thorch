@@ -1,0 +1,140 @@
+# Maintainer: Thorch contributors
+#
+# FEX x86/x86-64 usermode emulator built from source with host+guest thunks.
+
+pkgname=thorch-fex
+_commit=896a8691229cb7fc30169dae34bd6edad46b5f4f
+pkgver=2610.20261012.896a8691
+pkgrel=3
+pkgdesc='Fast usermode x86/x86-64 emulator for AArch64 with host+guest thunks'
+arch=(aarch64)
+url='https://github.com/FEX-Emu/FEX'
+license=(MIT)
+depends=(
+  alsa-lib
+  erofs-utils
+  fuse2
+  libdrm
+  libglvnd
+  libx11
+  libxrandr
+  qt6-base
+  qt6-declarative
+  squashfuse
+  systemd-libs
+  vulkan-icd-loader
+  wayland
+)
+makedepends=(
+  clang
+  cmake
+  git
+  libepoxy
+  lld
+  llvm
+  ninja
+  openssl
+  pkgconf
+  python
+  python-setuptools
+  sdl2-compat
+  zlib
+)
+provides=(fex-emu)
+conflicts=(fex-emu thorch-fex-bin)
+replaces=(thorch-fex-bin)
+options=('!lto')
+
+_glibc='2.43+r22+g8362e8ce10b2-2'
+_gcc='16.1.1+r12+g301eb08fa2c5-1'
+_apihdr='7.1-1'
+_arch='https://archive.archlinux.org/packages'
+
+source=(
+  "fex::git+https://github.com/FEX-Emu/FEX.git#commit=${_commit}"
+  'toolchain_x86_64.cmake'
+  'toolchain_x86_32.cmake'
+  'Config.json'
+  '0001-cmake-drop-invalid-install-code-depends.patch'
+  "fexsysroot-glibc.pkg.tar.zst::${_arch}/g/glibc/glibc-${_glibc}-x86_64.pkg.tar.zst"
+  "fexsysroot-lib32-glibc.pkg.tar.zst::${_arch}/l/lib32-glibc/lib32-glibc-${_glibc}-x86_64.pkg.tar.zst"
+  "fexsysroot-gcc.pkg.tar.zst::${_arch}/g/gcc/gcc-${_gcc}-x86_64.pkg.tar.zst"
+  "fexsysroot-gcc-libs.pkg.tar.zst::${_arch}/g/gcc-libs/gcc-libs-${_gcc}-x86_64.pkg.tar.zst"
+  "fexsysroot-lib32-gcc-libs.pkg.tar.zst::${_arch}/l/lib32-gcc-libs/lib32-gcc-libs-${_gcc}-x86_64.pkg.tar.zst"
+  "fexsysroot-linux-api-headers.pkg.tar.zst::${_arch}/l/linux-api-headers/linux-api-headers-${_apihdr}-x86_64.pkg.tar.zst"
+)
+noextract=(
+  'fexsysroot-glibc.pkg.tar.zst'
+  'fexsysroot-lib32-glibc.pkg.tar.zst'
+  'fexsysroot-gcc.pkg.tar.zst'
+  'fexsysroot-gcc-libs.pkg.tar.zst'
+  'fexsysroot-lib32-gcc-libs.pkg.tar.zst'
+  'fexsysroot-linux-api-headers.pkg.tar.zst'
+)
+sha256sums=(
+  'SKIP'
+  'a47186fc4d1500640baf37eaf09732aa33c435a8ce1cc6dcf5fd53da5dc0404e'
+  'eb784719c4098b007a39c08c281af9f6674b4eb19227b98ce640e0419256455a'
+  '8e53764e833dbaf8da9707b1097cdcd461582895031b7a18c31830ba6e28b6e0'
+  '56f1fb2f6d270e68c0036e04372b179c8c18bfa6d2146f1fe3b1d2ac343d8211'
+  '2c20828b3a571b272697671c90b1e3a8c426d6a7e7fb99a242099373f2710fe1'
+  '23180e188d93640712c7e3ba81c08eb517011454f4b2a389354f6338e3a0d831'
+  '80ecc89c7ca567a2c1d460803e1efa434040861f824c34d8fe7000bf27ad82c0'
+  '6e1e94eced9459789a5b9193b2f11937d6192e26b7caf6d2e5a47edb0cc69351'
+  'ff756f1e0d83a44d2ef636528e4b3d1c321ea0bc2045ba3b0553f000ddc2719f'
+  'a6edb1e19a58c43abb93b38e70eb327b2e8b0c15aa74abf31a187c0ee6a5d732'
+)
+
+prepare() {
+  cd "${srcdir}/fex"
+  patch -Np1 -i "${srcdir}/0001-cmake-drop-invalid-install-code-depends.patch"
+  git submodule update --init --recursive
+
+  rm -rf "${srcdir}/sysroot"
+  mkdir -p "${srcdir}/sysroot"
+  local pkg
+  for pkg in "${srcdir}"/fexsysroot-*.pkg.tar.zst; do
+    LC_ALL=C bsdtar -xpf "${pkg}" -C "${srcdir}/sysroot"
+  done
+  rm -f "${srcdir}/sysroot"/.{BUILDINFO,INSTALL,MTREE,PKGINFO} 2>/dev/null || true
+  [[ -e "${srcdir}/sysroot/usr/lib/libstdc++.so" ]] || ln -sf libstdc++.so.6 "${srcdir}/sysroot/usr/lib/libstdc++.so"
+  [[ -e "${srcdir}/sysroot/usr/lib32/libstdc++.so" ]] || ln -sf libstdc++.so.6 "${srcdir}/sysroot/usr/lib32/libstdc++.so"
+
+  local cppinc="/$(cd "${srcdir}/sysroot" && ls -d usr/include/c++/*)"
+  sed -i "s,%CPPINC%,${cppinc},g" "${srcdir}/toolchain_x86_64.cmake" "${srcdir}/toolchain_x86_32.cmake"
+}
+
+build() {
+  cd "${srcdir}/fex"
+  export CC=clang CXX=clang++
+  cmake -G Ninja -S . -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DTUNE_CPU=cortex-a55 \
+    -DUSE_LINKER=lld \
+    -DENABLE_OFFLINE_TELEMETRY=OFF \
+    -DBUILD_TESTING=OFF \
+    -DBUILD_FEX_LINUX_TESTS=OFF \
+    -DBUILD_THUNKS=ON \
+    -DENABLE_CLANG_THUNKS=ON \
+    -DX86_DEV_ROOTFS="${srcdir}/sysroot" \
+    -DX86_64_TOOLCHAIN_FILE="${srcdir}/toolchain_x86_64.cmake" \
+    -DX86_32_TOOLCHAIN_FILE="${srcdir}/toolchain_x86_32.cmake" \
+    -DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON \
+    -DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON \
+    -DCMAKE_DISABLE_FIND_PACKAGE_Catch2=ON \
+    -DFMT_MODULE=OFF \
+    -DCMAKE_CXX_MODULE_STD=OFF \
+    -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+  ninja -C build -j"${FEX_NINJA_JOBS:-4}"
+}
+
+package() {
+  cd "${srcdir}/fex"
+  DESTDIR="${pkgdir}" ninja -C build install
+  install -dm0755 "${pkgdir}/usr/share/fex-emu/RootFS"
+  install -dm0755 "${pkgdir}/usr/share/fex-emu/overlays"
+  install -Dm0644 "${srcdir}/Config.json" "${pkgdir}/usr/share/fex-emu/Config.json"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

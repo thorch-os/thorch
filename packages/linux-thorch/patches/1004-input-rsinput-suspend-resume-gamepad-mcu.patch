@@ -1,0 +1,52 @@
+From a5a1eb8dc2744b6df03f66c93eca8239e70d8038 Mon Sep 17 00:00:00 2001
+From: jaewun <jaewun@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:56:43 +1300
+Subject: [PATCH] input: rsinput: suspend and resume the gamepad MCU across
+ system sleep
+
+Quiesce the MCU enable and reset GPIOs on system suspend before UART port
+teardown so continuous MCU streaming cannot storm the GENI IRQ.
+---
+ drivers/input/joystick/rsinput.c | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 4d44b1deb..b2ba19851 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -626,6 +626,23 @@ static void rsinput_remove(struct serdev_device *serdev) {
+     regulator_disable(drv->vdd);
+ }
+ 
++static int rsinput_suspend(struct device *dev)
++{
++    struct rsinput_driver *drv = dev_get_drvdata(dev);
++
++    /*
++     * Quiesce the gamepad MCU across system suspend so continuous UART traffic
++     * cannot storm the GENI IRQ during port teardown.
++     */
++    if (drv->enable_gpio)
++        gpiod_set_value_cansleep(drv->enable_gpio, 0);
++
++    if (drv->reset_gpio)
++        gpiod_set_value_cansleep(drv->reset_gpio, 0);
++
++    return 0;
++}
++
+ static int rsinput_resume(struct device *dev)
+ {
+     struct rsinput_driver *drv = dev_get_drvdata(dev);
+@@ -633,7 +650,7 @@ static int rsinput_resume(struct device *dev)
+     return rsinput_init_commands(drv);
+ }
+ 
+-static DEFINE_SIMPLE_DEV_PM_OPS(rsinput_pm_ops, NULL, rsinput_resume);
++static DEFINE_SIMPLE_DEV_PM_OPS(rsinput_pm_ops, rsinput_suspend, rsinput_resume);
+ 
+ static const struct of_device_id rsinput_of_match[] = {
+     { .compatible = "gamepad,rsinput" },
+-- 
+2.55.0
+

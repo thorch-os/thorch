@@ -1,7 +1,6 @@
 [Unit]
 Description=Apply Thorch PWM fan control profile
 After=systemd-udevd.service
-ConditionPathExistsGlob=/sys/class/hwmon/hwmon*/pwm1
 
 [Service]
 Type=simple

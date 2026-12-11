@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  done_file="/var/lib/thorch/firstboot.done"
+  zoneinfo_dir="/usr/share/zoneinfo"
+  regdom_file="/etc/conf.d/wireless-regdom"
+  timedatectl_cmd="timedatectl"
+  hostnamectl_cmd="hostnamectl"
+  chpasswd_cmd="chpasswd"
+  iw_cmd="iw"
+  passwd_file="/etc/passwd"
+  group_file="/etc/group"
+else
+  done_file="${THORCH_FIRSTBOOT_DONE_FILE:-/var/lib/thorch/firstboot.done}"
+  zoneinfo_dir="${THORCH_FIRSTBOOT_ZONEINFO_DIR:-/usr/share/zoneinfo}"
+  regdom_file="${THORCH_FIRSTBOOT_REGDOM_FILE:-/etc/conf.d/wireless-regdom}"
+  timedatectl_cmd="${THORCH_FIRSTBOOT_TIMEDATECTL:-timedatectl}"
+  hostnamectl_cmd="${THORCH_FIRSTBOOT_HOSTNAMECTL:-hostnamectl}"
+  chpasswd_cmd="${THORCH_FIRSTBOOT_CHPASSWD:-chpasswd}"
+  iw_cmd="${THORCH_FIRSTBOOT_IW:-iw}"
+  passwd_file="${THORCH_FIRSTBOOT_PASSWD_FILE:-/etc/passwd}"
+  group_file="${THORCH_FIRSTBOOT_GROUP_FILE:-/etc/group}"
+fi
+
+timezone=""
+hostname_val=""
+user_val=""
+password_stdin=0
+
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --timezone)
+      [[ "$#" -ge 2 ]] || { printf 'thorch-firstboot-apply: --timezone requires a value\n' >&2; exit 2; }
+      timezone="$2"
+      shift 2
+      ;;
+    --hostname)
+      [[ "$#" -ge 2 ]] || { printf 'thorch-firstboot-apply: --hostname requires a value\n' >&2; exit 2; }
+      hostname_val="$2"
+      shift 2
+      ;;
+    --user)
+      [[ "$#" -ge 2 ]] || { printf 'thorch-firstboot-apply: --user requires a value\n' >&2; exit 2; }
+      user_val="$2"
+      shift 2
+      ;;
+    --password-stdin)
+      password_stdin=1
+      shift
+      ;;
+    *)
+      printf 'thorch-firstboot-apply: unknown option: %s\n' "$1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -n "${timezone}" ]]; then
+  if [[ ! "${timezone}" =~ ^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$ ]] ||
+     [[ "${timezone}" == *..* ]] ||
+     [[ ! -f "${zoneinfo_dir}/${timezone}" ]]; then
+    printf 'thorch-firstboot-apply: invalid timezone: %s\n' "${timezone}" >&2
+    exit 1
+  fi
+  "${timedatectl_cmd}" set-timezone "${timezone}"
+
+  # Derive ISO-3166 wireless regulatory domain from zone1970.tab so 5GHz/6GHz channels match the user's region
+  if [[ -r "${zoneinfo_dir}/zone1970.tab" ]]; then
+    cc="$(awk -F'\t' -v tz="${timezone}" '!/^#/ && $3 == tz { split($1, a, ","); print a[1]; exit }' "${zoneinfo_dir}/zone1970.tab")"
+    if [[ "${cc}" =~ ^[A-Z]{2}$ ]]; then
+      if [[ "${THORCH_FIRSTBOOT_ZONEINFO_DIR:-/usr/share/zoneinfo}" == "/usr/share/zoneinfo" || -n "${THORCH_FIRSTBOOT_REGDOM_FILE:-}" ]]; then
+        install -d -m 0755 "$(dirname "${regdom_file}")"
+        printf 'WIRELESS_REGDOM="%s "\n' "${cc}" > "${regdom_file}"
+        chmod 0644 "${regdom_file}"
+      fi
+      if command -v "${iw_cmd}" >/dev/null 2>&1; then
+        "${iw_cmd}" reg set "${cc}" >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
+fi
+
+if [[ -n "${hostname_val}" ]]; then
+  if [[ ! "${hostname_val}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+    printf 'thorch-firstboot-apply: invalid hostname: %s\n' "${hostname_val}" >&2
+    exit 1
+  fi
+  "${hostnamectl_cmd}" set-hostname "${hostname_val}"
+fi
+
+if [[ "${password_stdin}" -eq 1 ]]; then
+  [[ -n "${user_val}" ]] || {
+    printf 'thorch-firstboot-apply: --user is required with --password-stdin\n' >&2
+    exit 2
+  }
+  uid="$(awk -F: -v u="${user_val}" '$1 == u { print $3; exit }' "${passwd_file}")"
+  if [[ ! "${uid}" =~ ^[0-9]+$ ]] || (( uid < 1000 )) ||
+     [[ -n "${PKEXEC_UID:-}" && "${PKEXEC_UID}" != "${uid}" ]] ||
+     ! awk -F: -v u="${user_val}" '
+       $1 == "wheel" {
+         n = split($4, members, ",")
+         for (i = 1; i <= n; i++) {
+           if (members[i] == u) {
+             ok = 1
+           }
+         }
+       }
+       END { exit !ok }
+     ' "${group_file}"; then
+    printf 'thorch-firstboot-apply: refusing password update for non-wheel or system user %s\n' "${user_val}" >&2
+    exit 1
+  fi
+  IFS= read -r new_password || true
+  if [[ -z "${new_password}" ]]; then
+    printf 'thorch-firstboot-apply: password must not be empty\n' >&2
+    exit 1
+  fi
+  printf '%s:%s\n' "${user_val}" "${new_password}" | "${chpasswd_cmd}"
+fi
+
+install -d -m 0755 "$(dirname "${done_file}")"
+printf 'completed=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${done_file}"
+chmod 0644 "${done_file}"

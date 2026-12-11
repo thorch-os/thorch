@@ -6,7 +6,7 @@ if ! command -v FEX >/dev/null 2>&1; then
 FEX is required but is not installed.
 
 Install the Thorch package first:
-  pacman -S --needed --noconfirm thorch-fex-bin
+  pacman -S --needed --noconfirm thorch-fex
 EOF
   exit 1
 fi
@@ -76,17 +76,21 @@ templates = tuple(filter(None, (
     pathlib.Path("/usr/share/thorch/fex-emu/Config.json"),
 )))
 
+template = next((candidate for candidate in templates if candidate.exists()), None)
+template_data = {}
+if template is not None:
+    try:
+        template_data = json.loads(template.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"Invalid packaged FEX config {template}: {exc}")
+
 if path.exists():
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise SystemExit(f"Refusing to overwrite invalid user FEX config {path}: {exc}")
 else:
-    template = next((candidate for candidate in templates if candidate.exists()), None)
-    try:
-        data = json.loads(template.read_text(encoding="utf-8")) if template else {}
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"Invalid packaged FEX config {template}: {exc}")
+    data = template_data
 
 if not isinstance(data, dict):
     raise SystemExit(f"Invalid user FEX config {path}: top level must be an object")
@@ -94,9 +98,30 @@ config = data.setdefault("Config", {})
 if not isinstance(config, dict):
     raise SystemExit(f"Invalid user FEX config {path}: Config must be an object")
 
-# Migrate only the old Thorch-managed relative selections. Preserve an explicit
-# user-selected rootfs and every unrelated FEX tuning choice.
-if config.get("RootFS") in (None, "", "ArchLinux", "ArchLinux.sqsh"):
+# Always merge packaged SM8550 template defaults without overriding existing user keys
+# (FEXRootFSFetcher creates a minimal Config.json before write_fex_config_defaults runs).
+if isinstance(template_data, dict):
+    tpl_cfg = template_data.get("Config", {})
+    if isinstance(tpl_cfg, dict):
+        for key, value in tpl_cfg.items():
+            if key != "RootFS":
+                config.setdefault(key, value)
+    tpl_thunks = template_data.get("ThunksDB", {})
+    if isinstance(tpl_thunks, dict):
+        thunks_pre = data.setdefault("ThunksDB", {})
+        if isinstance(thunks_pre, dict):
+            for key, value in tpl_thunks.items():
+                thunks_pre.setdefault(key, value)
+
+# Migrate only Thorch-managed placeholder/relative selections. Preserve an
+# explicit user-selected rootfs and every unrelated FEX tuning choice.
+if config.get("RootFS") in (
+    None,
+    "",
+    "ArchLinux",
+    "ArchLinux.sqsh",
+    "/usr/share/fex-emu/RootFS/ArchLinux.sqsh",
+):
     config["RootFS"] = rootfs_path
 
 defaults = {
@@ -104,7 +129,14 @@ defaults = {
     "ThunkHostLibs": "/usr/lib/fex-emu/HostThunks",
     "ThunkGuestLibs": "/usr/share/fex-emu/GuestThunks",
     "TSOEnabled": "1",
+    "HalfBarrierTSOEnabled": "1",
+    "DisableL2Cache": "0",
+    "VolatileMetadata": "1",
+    "HideHybrid": "1",
+    "HideHypervisorBit": "1",
+    "MonoHacks": "1",
     "Multiblock": "1",
+    "SMCChecks": "mtrack",
     "X87ReducedPrecision": "1",
     "SilentLog": "1",
     "OutputLog": "server",
@@ -113,11 +145,12 @@ for key, value in defaults.items():
     config.setdefault(key, value)
 
 thunk_defaults = {
-    "GL": 1,
-    "Vulkan": 1,
-    "drm": 1,
-    "asound": 1,
-    "WaylandClient": 1,
+    "GL": 0,
+    "Vulkan": 0,
+    "EGL": 0,
+    "drm": 0,
+    "asound": 0,
+    "WaylandClient": 0,
     "fex_thunk_test": 0,
 }
 thunks = data.setdefault("ThunksDB", {})
@@ -145,7 +178,7 @@ unpack_fex_rootfs_for_freedreno() {
     exit 1
   }
 
-  # Keep a writable tree so the matching ROCKNIX x86_64 Freedreno guest library
+  # Keep a writable tree so the matching x86_64 Freedreno guest library
   # can replace the generic FEX image copy. Fetch the compressed image first,
   # then unpack it atomically at idle I/O priority so the SD card remains
   # responsive while several GiB of rootfs data are written.
@@ -246,7 +279,7 @@ restore_guest_freedreno_from_rootfs() {
   fi
 }
 
-install_rocknix_guest_freedreno() {
+install_guest_freedreno() {
   local rootfs_dir="$1" rootfs_file="$2" rootfs_tree="$3" guest_lib source_lib
 
   guest_lib="${rootfs_tree}/usr/lib/libvulkan_freedreno.so"
@@ -265,8 +298,15 @@ restart_binfmt
 
 legacy_config_dst="${HOME}/.fex-emu"
 xdg_config_dst="${XDG_CONFIG_HOME:-${HOME}/.config}/fex-emu"
+mkdir -p "${legacy_config_dst}"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"${legacy_config_dst}/.thorch-install-fex.lock"
+  if ! flock -n 9; then
+    echo "Another FEX setup process is already running; waiting for it to finish..." >&2
+    flock 9
+  fi
+fi
 if [[ ! -e "${legacy_config_dst}/Config.json" && -e "${xdg_config_dst}/Config.json" ]]; then
-  mkdir -p "${legacy_config_dst}"
   cp -a "${xdg_config_dst}/." "${legacy_config_dst}/"
 fi
 
@@ -300,8 +340,12 @@ if command -v FEXRootFSFetcher >/dev/null 2>&1; then
     echo "FEXRootFSFetcher did not install a valid Arch rootfs." >&2
     exit 1
   fi
-  unpack_fex_rootfs_for_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
-  install_rocknix_guest_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
+  if [[ "${THORCH_FEX_UNPACK_ROOTFS:-0}" == "1" ]]; then
+    unpack_fex_rootfs_for_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
+  fi
+  if [[ -d "${rootfs_tree}/usr/lib" ]]; then
+    install_guest_freedreno "${rootfs_dir}" "${rootfs_file}" "${rootfs_tree}"
+  fi
 else
   echo "FEXRootFSFetcher is missing from the installed FEX package." >&2
   exit 1

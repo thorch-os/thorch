@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+dir="/sdcard/openabl"
+elf="${dir}/abl_signed-%DEVICE%.elf"
+if [ -f "${elf}.sha256" ]; then
+  (cd "${dir}" && sha256sum -c "abl_signed-%DEVICE%.elf.sha256")
+fi
+dd if="${elf}" of=/dev/block/by-name/abl_a bs=1M
+dd if="${elf}" of=/dev/block/by-name/abl_b bs=1M
+sync

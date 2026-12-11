@@ -1,0 +1,2 @@
+# Use BFQ and 4 MiB read-ahead on microSD cards to avoid interactive stalls during installs.
+ACTION=="add|change", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="4096"

@@ -1,7 +1,8 @@
-# Thorch handheld defaults for Plasma 6.7 powerdevil (PowerDevilProfileSettings.kcfg).
-# Actions: 0 = do nothing, 1 = sleep. Idle display dim/turn-off stays disabled:
-# gamepad input does not reset the Wayland idle timer, so an idle-dimmed screen
-# would go dark mid-game.
+# Thorch handheld defaults for Plasma 6.7+ powerdevil (PowerDevilProfileSettings.kcfg).
+# Actions: 0 = do nothing, 1 = sleep. Idle display dim/turn-off AND idle auto-suspend
+# stay disabled by default: gamepad input does not reset the Wayland idle timer, so
+# auto-suspend or idle-dim would trigger mid-game while playing with the built-in controls.
+# Closing the lid or pressing the power button sleeps immediately.
 
 [AC][Display]
 DimDisplayWhenIdle=false
@@ -18,7 +19,7 @@ DimDisplayWhenIdle=false
 TurnOffDisplayWhenIdle=false
 
 [Battery][SuspendAndShutdown]
-AutoSuspendAction=1
+AutoSuspendAction=0
 AutoSuspendIdleTimeoutSec=600
 LidAction=1
 PowerButtonAction=1
@@ -29,7 +30,7 @@ TurnOffDisplayWhenIdle=false
 UseProfileSpecificDisplayBrightness=false
 
 [LowBattery][SuspendAndShutdown]
-AutoSuspendAction=1
+AutoSuspendAction=0
 AutoSuspendIdleTimeoutSec=300
 LidAction=1
 PowerButtonAction=1

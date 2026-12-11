@@ -1,0 +1,104 @@
+From: Thorch contributors <jaewun@users.noreply.github.com>
+Subject: [PATCH] inputpanel: route virtual keyboard to configured output on creation and reset
+
+--- a/src/inputpanelv1window.cpp
++++ b/src/inputpanelv1window.cpp
+@@ -19,6 +19,8 @@
+ #include "wayland_server.h"
+ #include "workspace.h"
+ 
++#include <QFile>
++
+ namespace KWin
+ {
+ 
+@@ -26,8 +28,11 @@
+     : WaylandWindow(panelSurface->surface())
+     , m_panelSurface(panelSurface)
+ {
+-    setOutput(workspace()->activeOutput());
+-    setMoveResizeOutput(workspace()->activeOutput());
++    const auto panelOutput = inputPanelOutput();
++    if (panelOutput) {
++        setOutput(panelOutput);
++        setMoveResizeOutput(panelOutput);
++    }
+     setSkipSwitcher(true);
+     setSkipPager(true);
+     setSkipTaskbar(true);
+@@ -93,6 +96,35 @@
+     }
+ }
+ 
++LogicalOutput *InputPanelV1Window::inputPanelOutput() const
++{
++    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++    if (!runtimeDir.isEmpty()) {
++        QFile file(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
++        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
++            const QString configured = QString::fromUtf8(file.readAll()).trimmed();
++            if (configured.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) {
++                return workspace()->activeOutput();
++            }
++            if (!configured.isEmpty()) {
++                if (auto output = workspace()->findOutput(configured)) {
++                    return output;
++                }
++            }
++        }
++    }
++    QByteArray outputName = qgetenv("THORCH_VIRTUAL_KEYBOARD_CONNECTOR");
++    if (outputName.isEmpty()) {
++        outputName = qgetenv("ARMADA_VIRTUAL_KEYBOARD_CONNECTOR");
++    }
++    if (!outputName.isEmpty()) {
++        if (auto output = workspace()->findOutput(QString::fromUtf8(outputName))) {
++            return output;
++        }
++    }
++    return workspace()->activeOutput();
++}
++
+ void InputPanelV1Window::resetPosition()
+ {
+     Q_ASSERT(!isDeleted());
+@@ -104,12 +138,17 @@
+         // maliit creates a fullscreen overlay so use the input shape as the window geometry.
+         m_windowGeometry = surface()->input().boundingRect();
+ 
+-        const auto activeOutput = workspace()->activeOutput();
++        const auto panelOutput = inputPanelOutput();
++        if (!panelOutput) {
++            return;
++        }
++        setOutput(panelOutput);
++        setMoveResizeOutput(panelOutput);
+         RectF availableArea;
+         if (waylandServer()->isScreenLocked()) {
+-            availableArea = workspace()->clientArea(FullScreenArea, this, activeOutput);
++            availableArea = workspace()->clientArea(FullScreenArea, this, panelOutput);
+         } else {
+-            availableArea = workspace()->clientArea(MaximizeArea, this, activeOutput);
++            availableArea = workspace()->clientArea(MaximizeArea, this, panelOutput);
+         }
+ 
+         RectF geo = m_windowGeometry;
+@@ -118,7 +157,7 @@
+         if (geo.width() < availableArea.width()) {
+             geo.moveHorizontalCenter(availableArea.horizontalCenter());
+         } else { // otherwise align to be centred within the screen
+-            const RectF outputArea = activeOutput->geometry();
++            const RectF outputArea = panelOutput->geometry();
+             geo.moveHorizontalCenter(outputArea.horizontalCenter());
+         }
+ 
+--- a/src/inputpanelv1window.h
++++ b/src/inputpanelv1window.h
+@@ -93,6 +93,7 @@
+     void showTopLevel(OutputInterface *output, InputPanelSurfaceV1Interface::Position position);
+     void showOverlayPanel();
+     void resetPosition();
++    LogicalOutput *inputPanelOutput() const;
+     void reposition();
+     void handleMapped();
+     void handleUnmapped();

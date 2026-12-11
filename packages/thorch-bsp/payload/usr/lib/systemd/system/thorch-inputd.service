@@ -1,6 +1,6 @@
 [Unit]
 Description=Thorch hardware hotkey input daemon
-After=systemd-udevd.service
+After=systemd-udevd.service inputplumber.service
 
 [Service]
 Type=simple

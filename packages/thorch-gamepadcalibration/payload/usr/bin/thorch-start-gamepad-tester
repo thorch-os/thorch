@@ -7,4 +7,10 @@ if [[ ! -f "${tester}" ]]; then
   exit 1
 fi
 
+# Switch InputPlumber out of Desktop Mouse mode so the virtual gamepad is
+# exposed to the browser Gamepad API immediately when testing.
+if command -v thorch-mousectl >/dev/null 2>&1 && thorch-mousectl is-enabled >/dev/null 2>&1; then
+  thorch-mousectl off >/dev/null 2>&1 || true
+fi
+
 exec xdg-open "${tester}"

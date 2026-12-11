@@ -53,7 +53,12 @@ if grep -Fq 'thorch-display-setup' "${steamos_mode}"; then
   fail "SteamOS mode still resets the display layout"
 fi
 assert_containment_screen "${desktop_layout}" org.kde.panel 0
-assert_containment_screen "${desktop_layout}" org.kde.plasma.mobile.panel 1
+if grep -Fq 'plugin=org.kde.plasma.mobile.panel' "${desktop_layout}"; then
+  fail "desktop layout still contains legacy org.kde.plasma.mobile.panel on DSI-1"
+fi
+if grep -Fq 'plugin=org.thorch.controlcenter' "${desktop_layout}"; then
+  fail "desktop layout should let LayerBottom thorch-bottom-shell own the DSI-1 dashboard"
+fi
 assert_containment_screen "${mobile_layout}" org.kde.plasma.mobile.panel 1
 
 mkdir -p "${tmp}/bin" "${tmp}/runtime"

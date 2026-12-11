@@ -2,6 +2,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -d /usr/lib/qt6/bin && ":${PATH}:" != *":/usr/lib/qt6/bin:"* ]]; then
+  export PATH="/usr/lib/qt6/bin:${PATH}"
+fi
 
 usage() {
   cat <<'EOF'
@@ -37,7 +40,6 @@ makepkg
 mcopy
 mdir
 mkfs.vfat
-mkbootimg
 pacman
 python3
 qmlformat
@@ -162,7 +164,6 @@ if (( ${#yaml_files[@]} > 0 )); then
     -d '{extends: default, rules: {comments: {min-spaces-from-content: 1}, document-start: disable, line-length: {max: 200}, truthy: disable}}' \
     "${yaml_files[@]}"
 fi
-scripts/configure-github-repository.sh --validate >/dev/null
 
 note "package manifest and PKGBUILD metadata"
 if [[ -f scripts/package-manifest.py ]]; then
@@ -184,14 +185,6 @@ python3 scripts/package-manifest.py validate-dependencies \
   --srcinfo-dir "${srcinfo_tmp}"
 rm -rf "${srcinfo_tmp}"
 trap - EXIT
-
-if [[ -f scripts/check-package-versions.py ]]; then
-  if [[ -n "${comparison_base}" ]]; then
-    python3 scripts/check-package-versions.py --base-ref "${comparison_base}"
-  else
-    printf 'package-version: no valid THORCH_CI_BASE_REF; monotonic comparison skipped\n'
-  fi
-fi
 
 note "ShellCheck"
 shell_files=()

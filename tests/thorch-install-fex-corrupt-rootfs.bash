@@ -93,11 +93,26 @@ compgen -G "${rootfs_dir}/ArchLinux.sqsh.invalid.*" >/dev/null ||
 grep -q 'valid squashfs' "${rootfs_dir}/ArchLinux.sqsh" ||
   fail "replacement rootfs was not installed"
 
-[[ -d "${rootfs_dir}/ArchLinux/usr/lib" ]] ||
-  fail "replacement rootfs was not unpacked"
+[[ ! -d "${rootfs_dir}/ArchLinux" ]] ||
+  fail "default Armada SquashFS mode should keep ArchLinux.sqsh compressed without slow unpacking"
 
-grep -q '"RootFS": ".*/ArchLinux"' "${home}/.fex-emu/Config.json" ||
-  fail "FEX config was not pointed at unpacked rootfs"
+grep -q '"RootFS": ".*/ArchLinux.sqsh"' "${home}/.fex-emu/Config.json" ||
+  fail "FEX config was not pointed directly at compressed ArchLinux.sqsh"
+
+# Verify opt-in unpack mode still works cleanly when THORCH_FEX_UNPACK_ROOTFS=1
+unpack_home="${tmp}/unpack-home"
+unpack_rootfs="${unpack_home}/.fex-emu/RootFS"
+mkdir -p "${unpack_rootfs}"
+printf 'valid squashfs\n' > "${unpack_rootfs}/ArchLinux.sqsh"
+THORCH_FEX_UNPACK_ROOTFS=1 \
+  HOME="${unpack_home}" \
+  FEX_ROOTFS_DIR="${unpack_rootfs}" \
+  PATH="${tmp}:${PATH}" \
+  "${script}" >/dev/null
+[[ -d "${unpack_rootfs}/ArchLinux/usr/lib" ]] ||
+  fail "opt-in THORCH_FEX_UNPACK_ROOTFS=1 did not unpack rootfs"
+grep -q '"RootFS": ".*/ArchLinux"' "${unpack_home}/.fex-emu/Config.json" ||
+  fail "opt-in unpack mode did not point FEX config at unpacked rootfs"
 
 python3 - "${home}/.fex-emu/Config.json" "${tmp}/chosen-rootfs" <<'PY'
 import json
@@ -157,8 +172,8 @@ import pathlib
 import sys
 
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-for thunk in ("GL", "Vulkan", "drm", "asound", "WaylandClient"):
-    assert data["ThunksDB"][thunk] == 1, (thunk, data["ThunksDB"][thunk])
+for thunk in ("GL", "Vulkan", "EGL", "drm", "asound", "WaylandClient"):
+    assert data["ThunksDB"][thunk] == 0, (thunk, data["ThunksDB"][thunk])
 PY
 
 xdg_home="${tmp}/xdg-home"

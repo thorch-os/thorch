@@ -1,0 +1,146 @@
+From 8fad79600a7db6f4ca06c405380fc272f791c97d Mon Sep 17 00:00:00 2001
+From: jaewun <jaewun@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:59:02 +1300
+Subject: [PATCH] arm64: dts: qcom: qcs8550-ayn-thor: hall wake, LRA haptics,
+ touch, panels, sticks
+
+Configure Thor hardware fixes:
+- Pull up open-drain Hall lid GPIO and gate power key wake on open lid
+- Switch pm8550b_hv_haptics to LRA mode at 1300 mV (PR #40)
+- Set rsinput axis-range = <1024> for full stick deflection
+- Drop kernel touchscreen swap/invert so Wayland compositors orient touch
+- Retain bottom touchscreen power in suspend
+- Add lower panel gamma curve (2.7) and upper panel 8bpc DPU dither
+---
+ arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts | 62 +++++++++++++++++--
+ 1 file changed, 57 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts b/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
+index 18fc7b2e2..e514db5c1 100644
+--- a/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
++++ b/arch/arm64/boot/dts/qcom/qcs8550-ayn-thor.dts
+@@ -31,8 +31,10 @@ key-ayn {
+ 
+ 	gpio-keys-lid {
+ 		compatible = "gpio-keys";
++		pinctrl-0 = <&hall_lid_n>;
++		pinctrl-names = "default";
+ 
+-		hall-lid-sensor {
++		lid_switch: hall-lid-sensor {
+ 			label = "Hall Lid Sensor";
+ 			gpios = <&tlmm 17 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <EV_SW>;
+@@ -166,9 +168,16 @@ multi-ledl4 {
+ 	};
+ };
+ 
++&gamepad {
++	axis-range = <1024>;
++};
++
+ &display_panel {
+ 	compatible = "chipone,icna3520";
+ 
++	/* 8bpc DSI link; dither the DPU 10-bit downconvert to reduce banding */
++	armada,dpu-8bpc-dither;
++
+ 	pinctrl-0 = <&dsi_s_rst_active>, <&dsi_s_te_active>;
+ 	pinctrl-1 = <&dsi_s_rst_suspend>, <&dsi_s_te_suspend>;
+ 	pinctrl-names = "default", "sleep";
+@@ -277,8 +286,6 @@ touchscreen@38 {
+ 
+ 		touchscreen-size-x = <1080>;
+ 		touchscreen-size-y = <1920>;
+-		touchscreen-swapped-x-y;
+-		touchscreen-inverted-x;
+ 
+ 		label = "top_touchscreen";
+ 	};
+@@ -395,11 +402,10 @@ touchscreen@38 {
+ 
+ 		touchscreen-size-x = <1080>;
+ 		touchscreen-size-y = <1240>;
+-		touchscreen-swapped-x-y;
+-		touchscreen-inverted-x;
+ 
+ 		label = "bottom_touchscreen";
+ 
++		edt,retain-power-in-suspend;
+ 		no-regmap-bulk-read;
+ 	};
+ };
+@@ -412,6 +418,10 @@ panel@0 {
+ 		reg = <0>;
+ 		compatible = "ch13726a,thor";
+ 
++		/* Match lower panel brightness perception to upper panel */
++		pocknix,brightness-gamma-milli = <2700>;
++		pocknix,brightness-min = <1>;
++
+ 		pinctrl-0 = <&dsi_p_rst_active>, <&dsi_p_te_active>;
+ 		pinctrl-1 = <&dsi_p_rst_suspend>, <&dsi_p_te_suspend>;
+ 		pinctrl-names = "default", "sleep";
+@@ -447,6 +457,36 @@ &mdss_dsi1_out {
+ 	qcom,te-source = "mdp_vsync_s";
+ };
+ 
++&pm8550b_hv_haptics {
++	/* Drive the LRA as an LRA (not ERM) capped at stock 1300 mV (PR #40). */
++	/delete-property/ qcom,use-erm;
++	qcom,vmax-mv = <1300>;
++
++	effect_0 {
++		qcom,wf-vmax-mv = <1300>;
++	};
++
++	effect_1 {
++		qcom,wf-vmax-mv = <1300>;
++	};
++
++	effect_2 {
++		qcom,wf-vmax-mv = <1300>;
++	};
++
++	effect_3 {
++		qcom,wf-vmax-mv = <1300>;
++	};
++
++	effect_4 {
++		qcom,wf-vmax-mv = <1300>;
++	};
++
++	effect_5 {
++		qcom,wf-vmax-mv = <1300>;
++	};
++};
++
+ &tlmm {
+ 	key_ayn_n: key-ayn-n-state {
+ 		pins = "gpio41";
+@@ -454,6 +494,14 @@ key_ayn_n: key-ayn-n-state {
+ 		bias-pull-up;
+ 		output-disable;
+ 	};
++
++	/* Open-drain hall output needs internal pull-up so lid-open reads high. */
++	hall_lid_n: hall-lid-n-state {
++		pins = "gpio17";
++		function = "gpio";
++		bias-pull-up;
++		output-disable;
++	};
+ };
+ 
+ &remoteproc_adsp {
+@@ -469,3 +517,7 @@ &spk_amp_l {
+ &spk_amp_r {
+ 	firmware-name = "qcom/sm8550/ayn/thor/aw883xx_acf.bin";
+ };
++
++&pon_pwrkey {
++	lid-switch = <&lid_switch>;
++};
+-- 
+2.55.0
+

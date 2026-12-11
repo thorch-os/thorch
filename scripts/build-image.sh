@@ -11,7 +11,7 @@ usage() {
 usage: scripts/build-image.sh [--skip-package-build] [--reuse-rootfs]
 
 Builds a Thorch Arch Linux ARM raw image for AYN Thor. The image contains a FAT
-boot partition labelled ROCKNIX and a THORCH_ROOT root partition. It is intended
+boot partition labelled THORCH and a THORCH_ROOT root partition. It is intended
 to boot as an SD installer/recovery system, then install itself internally.
 
 This builder does not mount image partitions or bind-mount host /dev, /proc, or
@@ -90,6 +90,7 @@ root_img=
 stock_kernel_firmware=(linux-aarch64)
 mapfile -t stock_firmware_packages < <(thorch_stock_firmware_packages)
 stock_kernel_firmware+=("${stock_firmware_packages[@]}")
+alarm_bloat_packages=(ex-vi-compat vim vim-runtime dhcpcd netctl net-tools)
 
 build_mount_dirs=(
   "${build_dir}/btrfs-resize-root"
@@ -192,25 +193,12 @@ if cache_tmpfs_enabled; then
 fi
 thorch_user_q="$(printf '%q' "${THORCH_USER}")"
 
-rocknix_kernel_artifacts_ready() {
-  local kernel_dir="${root}/${THORCH_ROCKNIX_KERNEL_DIR}"
-  rocknix_kernel_artifacts_current "${kernel_dir}" &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/a740_sqe.fw" ]] &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/gmu_gen70200.bin" ]] &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/sm8550/a740_zap.mbn" ]]
-}
-
-if [[ ! -d "${root}/${THORCH_FIRMWARE_DIR}/qcom/sm8550/ayn/thor" ]]; then
-  log "syncing public ROCKNIX SM8550 firmware"
-  "${script_dir}/sync-rocknix-sources.sh" --ref "${ROCKNIX_REF}" --with-firmware
-fi
-if ! rocknix_kernel_artifacts_ready; then
-  log "syncing ROCKNIX runtime and source-building Thorch SM8550 kernel artifacts"
-  "${script_dir}/sync-rocknix-kernel.sh"
-fi
-validate_rocknix_kernel_provenance "${root}/${THORCH_ROCKNIX_KERNEL_DIR}"
-
 if [[ "${skip_package_build}" -eq 0 ]]; then
+  if ! thorch_kernel_artifacts_current "${root}/${THORCH_KERNEL_OUT_DIR}"; then
+    log "source-building Thorch Linux kernel artifacts"
+    "${script_dir}/build-thorch-kernel.sh"
+  fi
+  validate_thorch_kernel_provenance "${root}/${THORCH_KERNEL_OUT_DIR}"
   image_packages_csv="$(IFS=,; printf '%s' "${image_packages[*]}")"
   "${script_dir}/build-packages.sh" --packages "${image_packages_csv}"
 fi
@@ -301,9 +289,14 @@ stage_image_repository() {
   sed -i \
     -e '/^DisableSandbox$/d' \
     -e '/^DisableSandboxFilesystem$/d' \
+    -e '/^NoExtract[[:space:]]*=.*usr\/share\/doc\/\*/d' \
+    -e '/^# Thorch ABI-pinned packages/d' \
+    -e '/^IgnorePkg[[:space:]]*=.*linux-thorch/d' \
     -e 's/^#CheckSpace$/CheckSpace/' \
     "${rootfs_dir}/etc/pacman.conf"
   sed -i '/^\[options\]/a DisableSandboxFilesystem' \
+    "${rootfs_dir}/etc/pacman.conf"
+  sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/gtk-doc/* usr/share/help/*' \
     "${rootfs_dir}/etc/pacman.conf"
   cp "${rootfs_dir}/etc/pacman.conf" "${pacman_build_conf}"
   configure_pacman_for_emulated_build "${pacman_build_conf}"
@@ -316,8 +309,11 @@ EOF
 }
 
 image_boot_transaction_hook_names=(
-  60-thorch-boot-transaction-prepare.hook
-  95-thorch-boot-transaction-commit.hook
+  60-mkinitcpio-remove.hook
+  90-mkinitcpio-install.hook
+  90-linux-thorch.hook
+  91-thorch-cmdline.hook
+  95-thorch-openabl.hook
 )
 
 mask_image_boot_transaction_hooks() {
@@ -374,27 +370,31 @@ install_image_packages() {
   # system. Suppress only Thorch's live-update hooks while pacman composes it;
   # the normal image path below generates and validates the payload explicitly.
   mask_image_boot_transaction_hooks
-  # The pristine ALARM root contains a stock kernel and firmware. Remove them
-  # in a dependency-checked transaction so pacman does not stop for conflict
-  # prompts when installing their explicit Thorch replacements.
+  # The pristine ALARM root contains a stock kernel, firmware, and base tools
+  # unneeded on Thorch. Remove them in a dependency-checked transaction before
+  # installing their explicit Thorch replacements.
   remove_chroot_packages_if_installed \
-    "${rootfs_dir}" "${rootfs_machine}" "${stock_kernel_firmware[@]}" || status=$?
+    "${rootfs_dir}" "${rootfs_machine}" "${stock_kernel_firmware[@]}" "${alarm_bloat_packages[@]}" || status=$?
   if [[ "${status}" -eq 0 ]]; then
     run_rootfs "pacman --config /etc/pacman-thorch-build.conf -Syu --noconfirm ${package_args}" || status=$?
   fi
   unmask_image_boot_transaction_hooks || status=$?
   [[ "${status}" -eq 0 ]] || return "${status}"
   verify_image_package_versions
-
-  # Finish the legacy-mask migration only after pacman has released its lock.
-  # The delivered image is then guarded for every future kernel transaction.
-  run_rootfs "thorch-update-bootstrap >/dev/null"
 }
 
 unstage_image_repository() {
   rm -f "${rootfs_dir}/etc/pacman-thorch-build.conf" \
     "${rootfs_dir}/var/lib/pacman/sync/thorch.db" \
     "${rootfs_dir}/var/lib/pacman/sync/thorch.files"
+  sed -i \
+    -e '/^# Thorch ABI-pinned packages/d' \
+    -e '/^IgnorePkg[[:space:]]*=.*linux-thorch/d' \
+    "${rootfs_dir}/etc/pacman.conf"
+  sed -i \
+    -e '/^\[options\]/a IgnorePkg = linux-thorch thorch-kwin thorch-plasma-keyboard thorch-mesa thorch-gamescope thorch-fex thorch-mangohud thorch-inputplumber' \
+    -e '/^\[options\]/a # Thorch ABI-pinned packages (upgrade via Thorch repo/releases)' \
+    "${rootfs_dir}/etc/pacman.conf"
 }
 
 cleanup_rootfs_for_image() {
@@ -402,8 +402,10 @@ cleanup_rootfs_for_image() {
   rm -f "${rootfs_dir}/usr/bin/qemu-aarch64-static"
   rm -rf "${rootfs_dir}/var/cache/pacman/pkg/"*
   rm -rf "${rootfs_dir}/var/cache/thorch/"*
+  rm -rf "${rootfs_dir}/usr/share/doc/"* "${rootfs_dir}/usr/share/gtk-doc/"* "${rootfs_dir}/usr/share/help/"*
   rm -rf "${rootfs_dir}/tmp/"* "${rootfs_dir}/var/tmp/"*
   rm -f "${rootfs_dir}/var/log/"*.log
+  ln -sfn /run/systemd/resolve/stub-resolv.conf "${rootfs_dir}/etc/resolv.conf"
   install -d -m 0755 "${rootfs_dir}/var/cache/pacman/pkg" "${rootfs_dir}/var/cache/thorch"
   install -d -m 1777 "${rootfs_dir}/tmp" "${rootfs_dir}/var/tmp"
 }
@@ -431,10 +433,10 @@ ensure_btrfs_root_support() {
 create_root_filesystem_image() {
   case "${root_fstype}" in
     ext4)
-      mkfs.ext4 -F -L THORCH_ROOT -U "${root_uuid}" -d "${rootfs_dir}" "${root_img}" >/dev/null
+      mkfs.ext4 -F -L "${THORCH_ROOT_LABEL}" -U "${root_uuid}" -d "${rootfs_dir}" "${root_img}" >/dev/null
       ;;
     btrfs)
-      mkfs.btrfs -f -L THORCH_ROOT -U "${root_uuid}" \
+      mkfs.btrfs -f -L "${THORCH_ROOT_LABEL}" -U "${root_uuid}" \
         --byte-count "${root_bytes}" \
         "${root_img}" >/dev/null
       populate_btrfs_image
@@ -606,6 +608,8 @@ else
   stage_qemu_for_rootfs
   [[ -x "${rootfs_dir}/usr/bin/pacman" && -d "${rootfs_dir}/var/lib/pacman" ]] || die "cannot reuse missing rootfs: ${rootfs_dir}"
   repair_alarm_usrmerge_links "${rootfs_dir}"
+  configure_chroot_resolver "${rootfs_dir}"
+  configure_alarm_pacman "${rootfs_dir}"
   log "reusing populated rootfs ${rootfs_dir}"
   stage_image_repository
   log "refreshing the full system and local Thorch packages in reused rootfs"
@@ -628,18 +632,30 @@ done
 if (( ${#unexpected_stock_packages[@]} > 0 )); then
   die "unexpected stock kernel/firmware packages installed: ${unexpected_stock_packages[*]}"
 fi
-run_rootfs "test -f /usr/lib/firmware/qcom/a740_sqe.fw && test -f /usr/lib/firmware/qcom/gmu_gen70200.bin && test -f /usr/lib/firmware/qcom/sm8550/a740_zap.mbn" || \
-  die "missing ROCKNIX Adreno firmware files"
+run_rootfs "test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/adsp.mbn && test -f /usr/lib/firmware/updates/qcom/sm8550/ayn/thor/battmgr.jsn && test -f /usr/lib/firmware/updates/ath12k/WCN7850/hw2.0/amss.bin && test -f /usr/lib/firmware/updates/qcom/a740_sqe.fw && test -f /usr/lib/firmware/updates/qcom/gmu_gen70200.bin && test -f /usr/lib/firmware/updates/qcom/sm8550/a740_zap.mbn && test -f /usr/lib/firmware/updates/qca/hmtbtfw20.tlv" || \
+  die "missing Thorch SM8550 / Adreno / Bluetooth firmware files"
+if [[ -f "${rootfs_dir}/usr/lib/thorch/os-release" ]]; then
+  install -Dm0644 "${rootfs_dir}/usr/lib/thorch/os-release" "${rootfs_dir}/etc/os-release"
+fi
 
 log "configuring Thorch user and services"
+printf 'thorch\n' > "${rootfs_dir}/etc/hostname"
+if [[ -f "${rootfs_dir}/etc/locale.gen" ]]; then
+  if grep -Eq '^#?en_US\.UTF-8 UTF-8' "${rootfs_dir}/etc/locale.gen"; then
+    sed -i 's/^#en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' "${rootfs_dir}/etc/locale.gen"
+  else
+    printf 'en_US.UTF-8 UTF-8\n' >> "${rootfs_dir}/etc/locale.gen"
+  fi
+  run_rootfs "locale-gen"
+fi
 cat > "${rootfs_dir}/etc/locale.conf" <<'EOF'
-LANG=C.UTF-8
+LANG=en_US.UTF-8
 EOF
 run_rootfs "for g in wheel adm video input audio storage render; do getent group \$g >/dev/null || groupadd -r \$g; done"
-run_rootfs "id ${thorch_user_q} >/dev/null 2>&1 || useradd -m -s /bin/bash -G wheel,adm,video,input,audio,storage,render ${thorch_user_q}"
 if [[ "${THORCH_USER}" != "alarm" ]]; then
-  run_rootfs "if id alarm >/dev/null 2>&1; then userdel -r alarm >/dev/null 2>&1 || usermod -L -s /usr/bin/nologin alarm; fi"
+  run_rootfs "if id alarm >/dev/null 2>&1; then userdel -r alarm >/dev/null 2>&1 || usermod -L -s /usr/bin/nologin alarm; fi; getent group alarm >/dev/null 2>&1 && groupdel alarm >/dev/null 2>&1 || true"
 fi
+run_rootfs "id ${thorch_user_q} >/dev/null 2>&1 || useradd -m -s /bin/bash -G wheel,adm,video,input,audio,storage,render ${thorch_user_q}"
 initialize_rootfs_passwords
 case "${THORCH_DEFAULT_SESSION}" in
   plasma|plasma-desktop) default_session_mode=desktop ;;
@@ -660,9 +676,10 @@ run_rootfs "chown -R ${THORCH_USER}:${THORCH_USER} /home/${THORCH_USER}"
 # The ALARM tarball may not include an empty /boot entry once boot contents are excluded.
 install -d "${rootfs_dir}/boot"
 root_uuid="$(uuidgen)"
+boot_partuuid="$(uuidgen)"
+root_partuuid="$(uuidgen)"
 fat_id="$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"
 fat_id="${fat_id^^}"
-boot_uuid="${fat_id:0:4}-${fat_id:4:4}"
 cache_tmpfs_fstab=
 if cache_tmpfs_enabled; then
   thorch_uid="$(run_rootfs_cmd /usr/bin/id -u "${THORCH_USER}" | strip_control_output)"
@@ -673,20 +690,26 @@ if cache_tmpfs_enabled; then
 fi
 
 cat > "${rootfs_dir}/etc/fstab" <<EOF
-UUID=${root_uuid} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
-UUID=${boot_uuid} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
+PARTUUID=${root_partuuid} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
+PARTUUID=${boot_partuuid} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
 ${cache_tmpfs_fstab}
 EOF
-rocknix_kernver="$(find "${root}/${THORCH_ROCKNIX_KERNEL_DIR}/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort | head -n1 || true)"
-[[ -n "${rocknix_kernver}" ]] || die "unable to determine imported ROCKNIX kernel release"
-install -Dm644 "${root}/${THORCH_ROCKNIX_KERNEL_DIR}/boot/Image" \
-  "${rootfs_dir}/usr/lib/modules/${rocknix_kernver}/Image"
-run_rootfs "mkinitcpio -P"
-install -Dm644 "${root}/${THORCH_ROCKNIX_KERNEL_DIR}/boot/KERNEL" \
-  "${rootfs_dir}/usr/share/thorch/rocknix/KERNEL"
-run_rootfs "thorch-rebuild-abl-kernel --root-uuid ${root_uuid} --rootfstype ${root_fstype}"
-rm -f "${rootfs_dir}/boot/Image"
-run_rootfs "thorch-check-boot --root-uuid ${root_uuid}"
+BOOT_DIR="${rootfs_dir}/boot" \
+SRCROOT="${rootfs_dir}" \
+THORCH_BLS_REQUIRE_MOUNT=0 \
+ROOT_PARTUUID="${root_partuuid}" \
+ROOT_FSTYPE="${root_fstype}" \
+ROOT_FLAGS="${root_mount_options}" \
+  "${rootfs_dir}/usr/bin/thorch-bls-deploy"
+BOOT_DIR="${rootfs_dir}/boot" \
+SRCROOT="${rootfs_dir}" \
+THORCH_ABL_REQUIRE_MOUNT=0 \
+  "${rootfs_dir}/usr/bin/thorch-refresh-abl-kit"
+BOOT_DIR="${rootfs_dir}/boot" \
+ROOT_DIR="${rootfs_dir}" \
+ROOT_PARTUUID="${root_partuuid}" \
+THORCH_CHECK_BOOT_ALLOW_UNMOUNTED=1 \
+  "${rootfs_dir}/usr/bin/thorch-check-boot"
 # Product service defaults live with their owning packages. Applying presets
 # here composes those policies without duplicating the service inventory.
 ssh_build_preset="${rootfs_dir}/etc/systemd/system-preset/00-thorch-build-ssh.preset"
@@ -697,7 +720,25 @@ if ssh_enabled; then
 fi
 systemctl --root "${rootfs_dir}" preset-all >/dev/null
 systemctl --root "${rootfs_dir}" --global preset-all >/dev/null
+systemctl --root "${rootfs_dir}" disable \
+  systemd-networkd.service \
+  systemd-networkd.socket \
+  systemd-networkd-varlink.socket \
+  systemd-networkd-varlink-metrics.socket \
+  systemd-networkd-resolve-hook.socket \
+  systemd-networkd-wait-online.service >/dev/null 2>&1 || true
+rm -f \
+  "${rootfs_dir}/etc/systemd/system/multi-user.target.wants/systemd-networkd.service" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd.socket" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd-varlink.socket" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd-varlink-metrics.socket" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd-resolve-hook.socket" \
+  "${rootfs_dir}/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service"
 rm -f "${ssh_build_preset}"
+# Pre-initialize Flathub so Bazaar and Flatpak work out-of-the-box on first boot.
+if [[ -x "${rootfs_dir}/usr/bin/flatpak" ]]; then
+  run_rootfs "flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true"
+fi
 # An empty build-time password leaves both accounts locked; firstboot provisions
 # the owner's password before password authentication can succeed. Builds may
 # still opt out of starting SSH with THORCH_ENABLE_SSH=0.
@@ -712,7 +753,7 @@ install -d "${boot_stage}"
 rsync -a "${rootfs_dir}/boot/." "${boot_stage}/"
 find "${rootfs_dir}/boot" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 truncate -s "${boot_size}" "${boot_img}"
-mkfs.vfat -F 32 -n ROCKNIX -i "${fat_id}" "${boot_img}" >/dev/null
+mkfs.vfat -F 32 -n "${THORCH_BOOT_LABEL}" -i "${fat_id}" "${boot_img}" >/dev/null
 shopt -s nullglob dotglob
 boot_entries=("${boot_stage}"/*)
 if [[ "${#boot_entries[@]}" -gt 0 ]]; then
@@ -765,8 +806,8 @@ sfdisk "${image}" >/dev/null <<EOF
 label: gpt
 unit: sectors
 
-start=${first_lba}, size=${boot_sectors}, type=${rocknix_boot_type}, name=system, attrs=LegacyBIOSBootable
-start=${root_start}, size=${root_sectors}, type=linux, name=storage
+start=${first_lba}, size=${boot_sectors}, type=${rocknix_boot_type}, uuid=${boot_partuuid}, name=system, attrs=LegacyBIOSBootable
+start=${root_start}, size=${root_sectors}, type=linux, uuid=${root_partuuid}, name=${THORCH_ROOT_LABEL}
 EOF
 
 dd if="${boot_img}" of="${image}" bs="${sector_size}" seek="${first_lba}" conv=notrunc status=none

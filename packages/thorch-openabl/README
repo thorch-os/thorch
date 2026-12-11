@@ -1,0 +1,14 @@
+OpenABL v1.3 for AYN Thor (SM8550)
+
+Install from rooted Android:
+1. Copy this openabl/ directory from the Thorch boot partition to the root of
+   Android Internal Storage (/sdcard/openabl).
+2. Run `sh /sdcard/openabl/backup_abl.sh` as root (saves abl_a.img and abl_b.img;
+   copy these backups off the device before repartitioning or installing to UFS).
+3. Run `sh /sdcard/openabl/flash_abl.sh` as root to install OpenABL to abl_a and abl_b.
+4. Reboot holding Volume Down to open the OpenABL menu, set Boot mode to Linux
+   (and Device model to AYN Thor if needed), then select Start.
+
+Or from fastboot (with an unlocked bootloader):
+  fastboot flash abl_a abl_signed-SM8550.elf
+  fastboot flash abl_b abl_signed-SM8550.elf

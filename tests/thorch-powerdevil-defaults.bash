@@ -20,16 +20,14 @@ file_mode() {
 
 [[ ! -e "${legacy_default}" ]] ||
   fail "obsolete Plasma 5 power profile is still installed into new homes"
-grep -Fqx 'AutoSuspendAction=0' "${defaults}" ||
-  fail "AC profile does not disable automatic suspend"
+[[ "$(grep -Fc 'AutoSuspendAction=0' "${defaults}")" -eq 3 ]] ||
+  fail "all profiles must disable idle auto-suspend so gamepad play never suspends mid-game"
 grep -Fqx 'AutoSuspendIdleTimeoutSec=900' "${defaults}" ||
   fail "AC profile does not retain a valid 15-minute timeout"
-[[ "$(grep -Fc 'AutoSuspendAction=1' "${defaults}")" -eq 2 ]] ||
-  fail "battery profiles do not select sleep"
 grep -Fqx 'AutoSuspendIdleTimeoutSec=600' "${defaults}" ||
-  fail "battery profile does not suspend after 10 minutes"
+  fail "battery profile does not retain a valid 10-minute timeout"
 grep -Fqx 'AutoSuspendIdleTimeoutSec=300' "${defaults}" ||
-  fail "low-battery profile does not suspend after 5 minutes"
+  fail "low-battery profile does not retain a valid 5-minute timeout"
 [[ "$(grep -Fc 'LidAction=1' "${defaults}")" -eq 3 ]] ||
   fail "lid close does not select sleep in every profile"
 [[ "$(grep -Fc 'PowerButtonAction=1' "${defaults}")" -eq 3 ]] ||

@@ -2,14 +2,14 @@
 
 pkgname=thorch-gaming-installers
 pkgver=1
-pkgrel=49
+pkgrel=57
 pkgdesc='Steam ARM64 and required FEX gaming setup for Thorch'
 arch=(aarch64)
 license=(GPL-2.0-or-later)
-depends=(bash binutils coreutils curl e2fsprogs file findutils gzip jq libxinerama lsof lsb-release openal procps-ng python sed squashfs-tools sudo systemd tar udisks2 unzip util-linux xz thorch-firmware-rocknix thorch-mesa wget xorg-xwininfo thorch-fex-bin)
+depends=(bash binutils coreutils curl e2fsprogs file findutils gzip jq libxinerama lsof lsb-release openal procps-ng python sdl3_image sed squashfs-tools squashfuse sudo systemd tar udisks2 unzip util-linux xz thorch-firmware-sm8550 thorch-mesa wget xorg-server-xvfb xorg-xwininfo thorch-fex)
 optdepends=('thorch-gamescope: patched Steam gamepad UI session'
             'gamescope: fallback Steam gamepad UI session'
-            'thorch-mangohud: ROCKNIX SM8550 MangoHud overlay config'
+            'thorch-mangohud: SM8550 MangoHud overlay config'
             'vulkan-tools: Vulkan diagnostics'
             'thorch-gamepadcalibration: gamepad testing and GPcal joystick calibration')
 source=()
@@ -19,6 +19,7 @@ install=thorch-gaming-installers.install
 package() {
   cd "${startdir}/payload"
   cp -a . "${pkgdir}/"
+  chmod 755 "${pkgdir}/usr/bin/steam"
   chmod 755 "${pkgdir}/usr/bin/thorch-install-fex"
   chmod 755 "${pkgdir}/usr/bin/thorch-fex-binfmt"
   chmod 755 "${pkgdir}/usr/bin/thorch-install-gaming-stack"
@@ -30,6 +31,8 @@ package() {
   chmod 755 "${pkgdir}/usr/bin/thorch-setup-steam-arm64"
   chmod 755 "${pkgdir}/usr/bin/thorch-start-steam-arm64"
   chmod 755 "${pkgdir}/usr/bin/thorch-steamos-mode"
+  chmod 755 "${pkgdir}/usr/bin/steamos-session-select"
+  chmod 755 "${pkgdir}/usr/bin/steamos-select-branch"
   chmod 755 "${pkgdir}/usr/bin/steamos-update"
   chmod 755 "${pkgdir}/usr/bin/jupiter-biosupdate"
   chmod 755 "${pkgdir}/usr/bin/set-timezone"

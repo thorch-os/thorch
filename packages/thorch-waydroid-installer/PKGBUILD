@@ -2,7 +2,7 @@
 
 pkgname=thorch-waydroid-installer
 pkgver=1
-pkgrel=2
+pkgrel=3
 pkgdesc='First-boot Waydroid setup helper for Thorch'
 arch=(aarch64)
 license=(GPL-2.0-or-later)

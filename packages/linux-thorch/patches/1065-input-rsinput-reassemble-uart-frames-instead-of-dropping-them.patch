@@ -1,0 +1,130 @@
+From 443ef2da6c5d55f4cd6d218bc317ec936d3f3ae3 Mon Sep 17 00:00:00 2001
+From: Armada <noreply@armada.local>
+Date: Thu, 10 Dec 2026 16:58:00 +1300
+Subject: [PATCH] input: rsinput: reassemble UART frames instead of dropping
+ them
+
+Buffer partial serdev callbacks, resynchronise on the 4-byte frame header,
+and reset buffered tail bytes on MCU re-init.
+---
+ drivers/input/joystick/rsinput.c | 72 +++++++++++++++++++++++++-------
+ 1 file changed, 57 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index c44ec19bc..6ec675e2d 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -145,6 +145,7 @@ struct rsinput_driver {
+     bool invert_rx;
+     bool invert_ry;
+     uint8_t rx_buf[1024];
++    size_t rx_len;
+     uint8_t sequence_number;
+     struct completion version_ack;
+     bool version_ack_pending;
+@@ -218,6 +219,7 @@ static void rsinput_power_on_mcu(struct rsinput_driver *drv) {
+ }
+ 
+ static int rsinput_init_commands(struct rsinput_driver *drv) {
++    drv->rx_len = 0;
+     const unsigned long timeout = msecs_to_jiffies(MCU_VERSION_ACK_TIMEOUT_MS);
+     uint8_t version_request[] = {DATA_COMMOD_VERSION};
+     int attempt;
+@@ -417,39 +419,79 @@ static void rsinput_process_data(struct rsinput_driver *drv, const uint8_t *data
+     }
+ }
+ 
++/*
++ * serdev makes no framing guarantee: a callback may contain part of a
++ * frame or multiple frames.
++ */
+ static size_t rsinput_rx(struct serdev_device *serdev, const u8 *data, size_t count) {
+     struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
+-    uint8_t received_checksum, computed_checksum;
++    size_t consumed = 0, avail;
+ 
+     if (!drv || !data || count == 0) {
+         dev_warn_ratelimited(&serdev->dev, "Invalid RX data\n");
+-        goto error;
++        return count;
+     }
+ 
+     if (count > sizeof(drv->rx_buf)) {
+         dev_warn_ratelimited(&serdev->dev, "RX buffer overflow\n");
+-        goto error;
++        drv->rx_len = 0;
++        return count;
+     }
+ 
+-    memcpy(drv->rx_buf, data, count);
++    if (drv->rx_len + count > sizeof(drv->rx_buf))
++        drv->rx_len = 0;
+ 
+-    if (count < MCU_PKT_SIZE_MIN) {
+-        dev_warn_ratelimited(&serdev->dev, "Frame too short for checksum validation\n");
+-        goto error;
+-    }
++    memcpy(drv->rx_buf + drv->rx_len, data, count);
++    drv->rx_len += count;
++    avail = drv->rx_len;
++
++    while (avail >= MCU_PKT_SIZE_MIN) {
++        const uint8_t *frame = drv->rx_buf + consumed;
++        uint16_t payload_length;
++        size_t frame_length;
++        uint8_t received_checksum, computed_checksum;
++
++        if (frame[0] != FRAME_HEAD_1 || frame[1] != FRAME_HEAD_2 ||
++            frame[2] != FRAME_HEAD_3 || frame[3] != FRAME_HEAD_4) {
++            consumed++;
++            avail--;
++            continue;
++        }
++
++        payload_length = frame[FRAME_POS_LEN_L] | (frame[FRAME_POS_LEN_H] << 8);
++        frame_length = MCU_PKT_SIZE_MIN + payload_length;
+ 
+-    received_checksum = drv->rx_buf[count - 1];
++        if (frame_length > sizeof(drv->rx_buf)) {
++            dev_warn_ratelimited(&serdev->dev,
++                                 "Invalid frame length (%zu)\n", frame_length);
++            consumed++;
++            avail--;
++            continue;
++        }
++
++        if (avail < frame_length)
++            break;
+ 
+-    computed_checksum = compute_checksum(drv->rx_buf, count);
++        received_checksum = frame[frame_length - 1];
++        computed_checksum = compute_checksum(frame, frame_length);
++        if (computed_checksum != received_checksum) {
++            dev_warn_ratelimited(&serdev->dev, "Checksum mismatch\n");
++            consumed++;
++            avail--;
++            continue;
++        }
+ 
+-    if (computed_checksum != received_checksum) {
+-        dev_warn_ratelimited(&serdev->dev, "Checksum mismatch\n");
+-        goto error;
++        rsinput_process_data(drv, frame, frame_length);
++        consumed += frame_length;
++        avail -= frame_length;
+     }
+ 
+-    rsinput_process_data(drv, drv->rx_buf, count);
++    if (consumed > 0) {
++        if (avail > 0)
++            memmove(drv->rx_buf, drv->rx_buf + consumed, avail);
++        drv->rx_len = avail;
++    }
+ 
+-error:
+     return count;
+ }
+ 
+-- 
+2.55.0
+

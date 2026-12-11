@@ -78,7 +78,7 @@ for arg in -noverifyfiles -nobootstrapupdate -skipinitialbootstrap -norepairfile
 done
 
 while IFS= read -r ld_library_path; do
-  [[ "${ld_library_path}" == "${steam_root}/lib/aarch64-linux-gnu" ]] ||
+  [[ "${ld_library_path}" == "${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu" ]] ||
     fail "unexpected LD_LIBRARY_PATH: ${ld_library_path}"
 done < "${tmp}/steam-env.log"
 

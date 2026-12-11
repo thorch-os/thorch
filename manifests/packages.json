@@ -1,9 +1,30 @@
 {
   "schema_version": 1,
   "aliases": {
-    "thorch-fex": "thorch-fex-bin"
+    "kwin": "thorch-kwin",
+    "plasma-keyboard": "thorch-plasma-keyboard",
+    "thorch-fex-bin": "thorch-fex",
+    "thorch-firmware-rocknix": "thorch-firmware-sm8550"
   },
   "packages": [
+    {
+      "name": "linux-thorch",
+      "path": "packages/linux-thorch",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": ["THORCH_KERNEL_OUT_DIR"]
+    },
+    {
+      "name": "thorch-openabl",
+      "path": "packages/thorch-openabl",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
+    },
+    {
+      "name": "thorch-firmware-sm8550",
+      "path": "packages/thorch-firmware-sm8550",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
+    },
     {
       "name": "thorch-bsp",
       "path": "packages/thorch-bsp",
@@ -11,38 +32,14 @@
       "build_inputs": []
     },
     {
-      "name": "thorch-boot-bootstrap-ready",
-      "path": "packages/thorch-boot-bootstrap-ready",
-      "profiles": ["build", "image"],
-      "build_inputs": []
-    },
-    {
-      "name": "linux-thorch",
-      "path": "packages/linux-thorch",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": ["THORCH_ROCKNIX_KERNEL_DIR"]
-    },
-    {
-      "name": "thorch-firmware-rocknix",
-      "path": "packages/thorch-firmware-rocknix",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": ["THORCH_FIRMWARE_DIR", "THORCH_ROCKNIX_KERNEL_DIR"]
-    },
-    {
-      "name": "thorch-mesa",
-      "path": "packages/thorch-mesa",
+      "name": "thorch-kwin",
+      "path": "packages/thorch-kwin",
       "profiles": ["build", "image", "release"],
       "build_inputs": []
     },
     {
-      "name": "kwin",
-      "path": "packages/kwin",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": []
-    },
-    {
-      "name": "plasma-keyboard",
-      "path": "packages/plasma-keyboard",
+      "name": "thorch-plasma-keyboard",
+      "path": "packages/thorch-plasma-keyboard",
       "profiles": ["build", "image", "release"],
       "build_inputs": []
     },
@@ -65,16 +62,40 @@
       "build_inputs": []
     },
     {
-      "name": "thorch-fex-bin",
-      "path": "packages/thorch-fex-bin",
+      "name": "thorch-inputplumber",
+      "path": "packages/thorch-inputplumber",
       "profiles": ["build", "image", "release"],
-      "build_inputs": ["THORCH_ROCKNIX_RUNTIME_DIR"]
+      "build_inputs": []
+    },
+    {
+      "name": "thorch-mesa",
+      "path": "packages/thorch-mesa",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
+    },
+    {
+      "name": "thorch-fex",
+      "path": "packages/thorch-fex",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
     },
     {
       "name": "thorch-gamescope",
       "path": "packages/thorch-gamescope",
       "profiles": ["build", "image", "release"],
-      "build_inputs": ["THORCH_ROCKNIX_DIR/packages/apps/gamescope/patches"]
+      "build_inputs": []
+    },
+    {
+      "name": "thorch-mangohud",
+      "path": "packages/thorch-mangohud",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
+    },
+    {
+      "name": "thorch-gamepadcalibration",
+      "path": "packages/thorch-gamepadcalibration",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
     },
     {
       "name": "thorch-gaming-installers",
@@ -83,36 +104,15 @@
       "build_inputs": []
     },
     {
+      "name": "thorch-tools",
+      "path": "packages/thorch-tools",
+      "profiles": ["build", "image", "release"],
+      "build_inputs": []
+    },
+    {
       "name": "thorch-waydroid-installer",
       "path": "packages/thorch-waydroid-installer",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": []
-    },
-    {
-      "name": "thorch-inputplumber",
-      "path": "packages/thorch-inputplumber",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": []
-    },
-    {
-      "name": "thorch-rocknix-quirks",
-      "path": "packages/thorch-rocknix-quirks",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": ["THORCH_ROCKNIX_DIR/packages/hardware/quirks/platforms/SM8550"]
-    },
-    {
-      "name": "thorch-mangohud",
-      "path": "packages/thorch-mangohud",
-      "profiles": ["build", "image", "release"],
-      "build_inputs": [
-        "THORCH_ROCKNIX_DIR/packages/apps/mangohud/patches/SM8550",
-        "THORCH_ROCKNIX_DIR/packages/apps/mangohud/config"
-      ]
-    },
-    {
-      "name": "thorch-gamepadcalibration",
-      "path": "packages/thorch-gamepadcalibration",
-      "profiles": ["build", "image", "release"],
+      "profiles": ["build", "release"],
       "build_inputs": []
     }
   ]

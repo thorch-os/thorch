@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SteamOS session selector shim for Thorch.
+# When the user selects "Switch to Desktop" from Steam Deck Gaming Mode's Power
+# menu, Steam invokes `steamos-session-select plasma` (or no args).
+target="${1:-plasma}"
+case "${target}" in
+  plasma|plasma-wayland|plasma-wayland-persistent|desktop|"")
+    if [[ -x /usr/bin/thorch-steamos-mode ]]; then
+      exec /usr/bin/thorch-steamos-mode stop
+    fi
+    ;;
+  gamescope|steamos|steam)
+    if [[ -x /usr/bin/thorch-steamos-mode ]]; then
+      exec /usr/bin/thorch-steamos-mode start
+    fi
+    ;;
+  *)
+    echo "steamos-session-select: unsupported target '${target}', returning to desktop" >&2
+    if [[ -x /usr/bin/thorch-steamos-mode ]]; then
+      exec /usr/bin/thorch-steamos-mode stop
+    fi
+    ;;
+esac

@@ -1,0 +1,137 @@
+From d726c2d1f83f83df197644715791252ae8e30915 Mon Sep 17 00:00:00 2001
+From: jaewun <jaewun@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:56:44 +1300
+Subject: [PATCH] input: rsinput: handshake the MCU version before params on
+ init
+
+Wait for the MCU version reply with retries before sending params so post-resume
+init cannot race MCU boot.
+---
+ drivers/input/joystick/rsinput.c | 63 ++++++++++++++++++++++++++++----
+ 1 file changed, 55 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index b2ba19851..6edad7ac7 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -6,9 +6,11 @@
+  *
+  */
+ 
++#include <linux/completion.h>
+ #include <linux/errno.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/init.h>
++#include <linux/jiffies.h>
+ #include <linux/input.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -123,6 +125,8 @@ module_param(axis_righty_antideadzone,int,0660);
+ #define MCU_PKT_SIZE_MIN          9
+ 
+ #define MCU_VERSION_MAX_LEN       64
++#define MCU_VERSION_ACK_TIMEOUT_MS 200
++#define MCU_INIT_MAX_ATTEMPTS      3
+ 
+ struct rsinput_driver {
+     struct serdev_device *serdev;
+@@ -138,6 +142,8 @@ struct rsinput_driver {
+     bool invert_ry;
+     uint8_t rx_buf[1024];
+     uint8_t sequence_number;
++    struct completion version_ack;
++    bool version_ack_pending;
+ };
+ 
+ static bool rumble_enable = true;
+@@ -189,9 +195,7 @@ static int rsinput_send_command(struct rsinput_driver *drv, uint8_t cmd, const u
+     return serdev_device_write_buf(drv->serdev, frame, frame_len);
+ }
+ 
+-static int rsinput_init_commands(struct rsinput_driver *drv) {
+-    int error;
+-
++static void rsinput_power_on_mcu(struct rsinput_driver *drv) {
+     if (drv->boot_gpio)
+         gpiod_set_value_cansleep(drv->boot_gpio, 0);
+ 
+@@ -207,14 +211,47 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+         gpiod_set_value_cansleep(drv->reset_gpio, 1);
+ 
+     msleep(100);
++}
++
++static int rsinput_init_commands(struct rsinput_driver *drv) {
++    const unsigned long timeout = msecs_to_jiffies(MCU_VERSION_ACK_TIMEOUT_MS);
+     uint8_t version_request[] = {DATA_COMMOD_VERSION};
+-    error = rsinput_send_command(drv, CMD_COMMOD, version_request, sizeof(version_request));
+-    if (error < 0) {
+-        dev_err(&drv->serdev->dev, "Failed to request MCU version: %d\n", error);
+-        return error;
++    int attempt;
++    int error;
++
++    for (attempt = 1; attempt <= MCU_INIT_MAX_ATTEMPTS; attempt++) {
++        rsinput_power_on_mcu(drv);
++
++        reinit_completion(&drv->version_ack);
++        drv->version_ack_pending = true;
++        smp_wmb();
++
++        error = rsinput_send_command(drv, CMD_COMMOD, version_request,
++                                     sizeof(version_request));
++        if (error < 0) {
++            drv->version_ack_pending = false;
++            dev_err(&drv->serdev->dev,
++                    "Failed to request MCU version: %d\n", error);
++            return error;
++        }
++
++        if (wait_for_completion_timeout(&drv->version_ack, timeout)) {
++            drv->version_ack_pending = false;
++            break;
++        }
++
++        drv->version_ack_pending = false;
++        dev_warn(&drv->serdev->dev,
++                 "MCU version handshake timed out (attempt %d/%d)\n",
++                 attempt, MCU_INIT_MAX_ATTEMPTS);
++    }
++
++    if (attempt > MCU_INIT_MAX_ATTEMPTS) {
++        dev_err(&drv->serdev->dev,
++                "MCU did not acknowledge version request; not sending params\n");
++        return -ETIMEDOUT;
+     }
+ 
+-    msleep(100);
+     uint8_t mcu_params[] = {
+         DATA_COMMOD_SET_PAR,
+         0x01,
+@@ -245,6 +282,14 @@ static void handle_cmd_commod(struct rsinput_driver *drv, const uint8_t *data, s
+             } else {
+                 dev_err(&drv->serdev->dev, "Invalid MCU version response length\n");
+             }
++            smp_rmb();
++            if (READ_ONCE(drv->version_ack_pending)) {
++                complete(&drv->version_ack);
++            } else {
++                dev_dbg(&drv->serdev->dev,
++                        "Ignoring unsolicited MCU version reply (seq 0x%02x)\n",
++                        data[FRAME_POS_SEQ]);
++            }
+             break;
+         case DATA_COMMOD_SET_PAR:
+             dev_info(&drv->serdev->dev, "MCU parameters set successfully\n");
+@@ -458,6 +503,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     if (!drv)
+     return -ENOMEM;
+ 
++    init_completion(&drv->version_ack);
++
+     drv->invert_x = device_property_present(&serdev->dev, "invert-x");
+     drv->invert_y = device_property_present(&serdev->dev, "invert-y");
+     drv->invert_rx = device_property_present(&serdev->dev, "invert-rx");
+-- 
+2.55.0
+
