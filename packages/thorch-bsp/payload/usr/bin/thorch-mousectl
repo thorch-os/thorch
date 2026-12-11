@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_file="${THORCH_MOUSE_STATE_FILE:-/run/thorch/controller-mouse.state}"
+cmd="${1:-status}"
+
+usage() {
+  echo "usage: thorch-mousectl status|is-enabled|on|off|toggle" >&2
+  exit 2
+}
+
+read_state() {
+  local raw=""
+  if [[ -r "${state_file}" ]]; then
+    IFS= read -r raw < "${state_file}" || true
+  fi
+  case "${raw}" in
+    off|0|false|disabled) printf 'off\n' ;;
+    *) printf 'on\n' ;;
+  esac
+}
+
+emit_osd() {
+  local value="$1"
+  [[ "${THORCH_MOUSECTL_NO_OSD:-0}" != "1" ]] || return 0
+  command -v qdbus6 >/dev/null 2>&1 || return 0
+
+  local uid runtime_dir bus_addr label icon
+  uid="$(id -u)"
+  if [[ "${uid}" -eq 0 ]]; then
+    local candidate
+    for candidate in /run/user/*/bus; do
+      [[ -S "${candidate}" ]] || continue
+      bus_addr="unix:path=${candidate}"
+      break
+    done
+  else
+    runtime_dir="${XDG_RUNTIME_DIR:-/run/user/${uid}}"
+    [[ -S "${runtime_dir}/bus" ]] && bus_addr="unix:path=${runtime_dir}/bus"
+  fi
+  [[ -n "${bus_addr:-}" ]] || return 0
+
+  if [[ "${value}" == "on" ]]; then
+    label="Controller Mouse: ON"
+    icon="input-mouse"
+  else
+    label="Controller Mouse: OFF"
+    icon="input-gaming"
+  fi
+  DBUS_SESSION_BUS_ADDRESS="${bus_addr}" \
+    timeout 1s qdbus6 org.kde.plasmashell /org/kde/osdService showText "${icon}" "${label}" >/dev/null 2>&1 || true
+}
+
+write_state() {
+  local value="$1"
+  local parent
+  parent="$(dirname "${state_file}")"
+  if [[ ! -d "${parent}" ]]; then
+    mkdir -p "${parent}"
+    chmod 0775 "${parent}" 2>/dev/null || true
+    chown root:wheel "${parent}" 2>/dev/null || true
+  fi
+  printf '%s\n' "${value}" > "${state_file}"
+  chmod 0664 "${state_file}" 2>/dev/null || true
+  chown root:wheel "${state_file}" 2>/dev/null || true
+  emit_osd "${value}"
+}
+
+case "${cmd}" in
+  status)
+    read_state
+    ;;
+  is-enabled)
+    [[ "$(read_state)" == "on" ]]
+    ;;
+  on|off)
+    write_state "${cmd}"
+    printf '%s\n' "${cmd}"
+    ;;
+  toggle)
+    if [[ "$(read_state)" == "on" ]]; then
+      write_state off
+      printf 'off\n'
+    else
+      write_state on
+      printf 'on\n'
+    fi
+    ;;
+  *)
+    usage
+    ;;
+esac

@@ -6,7 +6,15 @@ systemctl_cmd="${THORCH_HARDWARE_SYSTEMCTL:-systemctl}"
 rgb_cmd="${THORCH_HARDWARE_RGB:-/usr/bin/thorch-rgb}"
 hw_defaults_cmd="${THORCH_HARDWARE_DEFAULTS:-/usr/bin/thorch-hw-defaults}"
 legacy_dir="${THORCH_HARDWARE_LEGACY_DIR:-/etc/thorch}"
+sysfs_root="${THORCH_HARDWARE_SYSFS_ROOT:-/sys}"
 
+perf_profile="balanced"
+cpu_underclock="small"
+cpu_max_policy0="0"
+cpu_max_policy3="0"
+cpu_max_policy7="0"
+gpu_min_mhz="0"
+gpu_max_mhz="0"
 cpu_boost="1"
 disable_cpu0_idle_state1="1"
 cpu_governor="performance"
@@ -25,6 +33,10 @@ usage:
   thorch-hardwarectl status
   thorch-hardwarectl status-json
   thorch-hardwarectl migrate
+  thorch-hardwarectl set profile eco|balanced|performance|max|custom
+  thorch-hardwarectl set cpu-underclock none|small|medium|large|custom
+  thorch-hardwarectl set cpu-clocks POLICY0_KHZ POLICY3_KHZ POLICY7_KHZ
+  thorch-hardwarectl set gpu-clocks MIN_MHZ MAX_MHZ
   thorch-hardwarectl set scheduler lavd|regular
   thorch-hardwarectl set cpu-boost on|off
   thorch-hardwarectl set cpu-governor performance|schedutil|ondemand|powersave|auto
@@ -57,12 +69,26 @@ require_byte() {
   fi
 }
 
+require_uint_range() {
+  local name="$1" value="$2" min="$3" max="$4"
+  if ! is_uint "${value}" || ((value < min || value > max)); then
+    die "${name} must be an integer from ${min} to ${max}"
+  fi
+}
+
 load_config() {
   if [[ -r "${config}" ]]; then
     # shellcheck source=/dev/null
     source "${config}"
   fi
 
+  perf_profile="${THORCH_PERF_PROFILE:-${perf_profile}}"
+  cpu_underclock="${THORCH_CPU_UNDERCLOCK:-${cpu_underclock}}"
+  cpu_max_policy0="${THORCH_CPU_MAX_POLICY0:-${cpu_max_policy0}}"
+  cpu_max_policy3="${THORCH_CPU_MAX_POLICY3:-${cpu_max_policy3}}"
+  cpu_max_policy7="${THORCH_CPU_MAX_POLICY7:-${cpu_max_policy7}}"
+  gpu_min_mhz="${THORCH_GPU_MIN_MHZ:-${gpu_min_mhz}}"
+  gpu_max_mhz="${THORCH_GPU_MAX_MHZ:-${gpu_max_mhz}}"
   cpu_boost="${THORCH_CPU_BOOST:-${cpu_boost}}"
   disable_cpu0_idle_state1="${THORCH_DISABLE_CPU0_IDLE_STATE1:-${disable_cpu0_idle_state1}}"
   cpu_governor="${THORCH_CPU_GOVERNOR:-${cpu_governor}}"
@@ -129,6 +155,13 @@ import sys
 config = Path(sys.argv[1])
 legacy_paths = [Path(value) for value in sys.argv[2:]]
 allowed = {
+    "THORCH_PERF_PROFILE",
+    "THORCH_CPU_UNDERCLOCK",
+    "THORCH_CPU_MAX_POLICY0",
+    "THORCH_CPU_MAX_POLICY3",
+    "THORCH_CPU_MAX_POLICY7",
+    "THORCH_GPU_MIN_MHZ",
+    "THORCH_GPU_MAX_MHZ",
     "THORCH_CPU_BOOST",
     "THORCH_CPU_GOVERNOR",
     "THORCH_GPU_GOVERNOR",
@@ -237,7 +270,18 @@ require_root_for_set() {
 }
 
 apply_hw_defaults() {
+  local extra_apply="${THORCH_CPU_APPLY_NONBOOST_MAX:-0}"
+  if [[ -n "${THORCH_CPU_UNDERCLOCK+x}" || -n "${THORCH_GPU_MIN_MHZ+x}" || -n "${THORCH_GPU_MAX_MHZ+x}" ]]; then
+    extra_apply="1"
+  fi
   THORCH_CPU_BOOST="${cpu_boost}" \
+  THORCH_CPU_UNDERCLOCK="${cpu_underclock}" \
+  THORCH_CPU_MAX_POLICY0="${cpu_max_policy0}" \
+  THORCH_CPU_MAX_POLICY3="${cpu_max_policy3}" \
+  THORCH_CPU_MAX_POLICY7="${cpu_max_policy7}" \
+  THORCH_CPU_APPLY_NONBOOST_MAX="${extra_apply}" \
+  THORCH_GPU_MIN_MHZ="${gpu_min_mhz}" \
+  THORCH_GPU_MAX_MHZ="${gpu_max_mhz}" \
   THORCH_DISABLE_CPU0_IDLE_STATE1="${disable_cpu0_idle_state1}" \
   THORCH_CPU_GOVERNOR="${cpu_governor}" \
   THORCH_GPU_GOVERNOR="${gpu_governor}" \
@@ -274,6 +318,13 @@ print_status() {
   local scheduler
   load_config
   scheduler="$(current_scheduler)"
+  printf 'perf_profile: %s\n' "${perf_profile}"
+  printf 'cpu_underclock: %s\n' "${cpu_underclock}"
+  printf 'cpu_max_policy0: %s\n' "${cpu_max_policy0}"
+  printf 'cpu_max_policy3: %s\n' "${cpu_max_policy3}"
+  printf 'cpu_max_policy7: %s\n' "${cpu_max_policy7}"
+  printf 'gpu_min_mhz: %s\n' "${gpu_min_mhz}"
+  printf 'gpu_max_mhz: %s\n' "${gpu_max_mhz}"
   printf 'scheduler: %s\n' "${scheduler}"
   printf 'cpu_boost: %s\n' "${cpu_boost}"
   printf 'disable_cpu0_idle_state1: %s\n' "${disable_cpu0_idle_state1}"
@@ -290,16 +341,86 @@ print_status_json() {
   local scheduler
   load_config
   scheduler="$(current_scheduler)"
-  python - "${cpu_boost}" "${disable_cpu0_idle_state1}" "${cpu_governor}" "${gpu_governor}" "${fan_profile}" "${fan_sensor_mode}" "${rgb_mode}" "${rgb_brightness}" "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}" "${scheduler}" <<'PY'
+  python - \
+    "${cpu_boost}" "${disable_cpu0_idle_state1}" "${cpu_governor}" "${gpu_governor}" \
+    "${fan_profile}" "${fan_sensor_mode}" "${rgb_mode}" "${rgb_brightness}" \
+    "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}" "${scheduler}" \
+    "${perf_profile}" "${cpu_underclock}" "${cpu_max_policy0}" "${cpu_max_policy3}" \
+    "${cpu_max_policy7}" "${gpu_min_mhz}" "${gpu_max_mhz}" "${sysfs_root}" <<'PY'
 import json
+from pathlib import Path
 import sys
 
 r = int(sys.argv[9])
 g = int(sys.argv[10])
 b = int(sys.argv[11])
 fan_profile = sys.argv[5]
+sysfs_root = Path(sys.argv[20])
+
+fallback_cpu = {
+    "policy0": [307200, 441600, 556800, 672000, 787200, 902400, 1017600, 1132800, 1248000, 1363200, 1459200, 1555200, 1670400, 1785600, 1900800, 2016000],
+    "policy3": [499200, 614400, 729600, 844800, 960000, 1075200, 1209600, 1324800, 1440000, 1555200, 1670400, 1804800, 1920000, 2054400, 2188800, 2323200, 2457600, 2592000, 2707200, 2803200],
+    "policy7": [595200, 729600, 864000, 979200, 1113600, 1228800, 1363200, 1478400, 1612800, 1728000, 1843200, 1977600, 2092800, 2227200, 2361600, 2476800, 2611200, 2726400, 2841600, 2956800, 3187200],
+}
+fallback_gpu = [125, 220, 295, 348, 401, 475, 550, 615, 680]
+
+def read_ints(path: Path):
+    if not path.is_file():
+        return []
+    out = []
+    for tok in path.read_text(encoding="utf-8").split():
+        if tok.isdigit():
+            out.append(int(tok))
+    return out
+
+cpu_avail = {}
+cpufreq_dir = sysfs_root / "devices/system/cpu/cpufreq"
+for name in ("policy0", "policy3", "policy7"):
+    pdir = cpufreq_dir / name
+    if not pdir.is_dir() and name == "policy3" and (cpufreq_dir / "policy4").is_dir():
+        pdir = cpufreq_dir / "policy4"
+    freqs = sorted(set(read_ints(pdir / "scaling_available_frequencies") + read_ints(pdir / "scaling_boost_frequencies")))
+    cpu_avail[name] = freqs if freqs else fallback_cpu[name]
+
+gpu_dir = sysfs_root / "class/devfreq/3d00000.gpu"
+if not gpu_dir.is_dir():
+    gpu_dir = sysfs_root / "devices/platform/soc@0/3d00000.gpu/devfreq/3d00000.gpu"
+gpu_hz = read_ints(gpu_dir / "available_frequencies")
+gpu_avail = sorted({round(v / 1_000_000) for v in gpu_hz}) if gpu_hz else fallback_gpu
+
+def read_int(path: Path, default: int = 0):
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        return int(text) if text.isdigit() else default
+    except OSError:
+        return default
+
+cur_policy0 = read_int(cpufreq_dir / "policy0/scaling_max_freq", cpu_avail["policy0"][-1])
+p3_dir = cpufreq_dir / "policy3" if (cpufreq_dir / "policy3").is_dir() else cpufreq_dir / "policy4"
+cur_policy3 = read_int(p3_dir / "scaling_max_freq", cpu_avail["policy3"][-1])
+cur_policy7 = read_int(cpufreq_dir / "policy7/scaling_max_freq", cpu_avail["policy7"][-1])
+cur_gpu_min = round(read_int(gpu_dir / "min_freq", gpu_avail[0] * 1_000_000) / 1_000_000)
+cur_gpu_max = round(read_int(gpu_dir / "max_freq", gpu_avail[-1] * 1_000_000) / 1_000_000)
 
 print(json.dumps({
+    "perf_profile": sys.argv[13],
+    "cpu_underclock": sys.argv[14],
+    "cpu_max_policy0": int(sys.argv[15]),
+    "cpu_max_policy3": int(sys.argv[16]),
+    "cpu_max_policy7": int(sys.argv[17]),
+    "gpu_min_mhz": int(sys.argv[18]),
+    "gpu_max_mhz": int(sys.argv[19]),
+    "cpu_current_max_khz": {
+        "policy0": cur_policy0,
+        "policy3": cur_policy3,
+        "policy7": cur_policy7,
+    },
+    "gpu_current_mhz": {
+        "min": cur_gpu_min,
+        "max": cur_gpu_max,
+    },
+    "cpu_available_khz": cpu_avail,
+    "gpu_available_mhz": gpu_avail,
     "scheduler": sys.argv[12],
     "cpu_boost": sys.argv[1],
     "cpu_boost_enabled": sys.argv[1] == "1",
@@ -319,6 +440,151 @@ print(json.dumps({
     "rgb_static_hex": f"#{r:02X}{g:02X}{b:02X}",
 }, separators=(",", ":")))
 PY
+}
+
+set_profile() {
+  local value="$1"
+  local next_underclock next_boost next_cpu_gov next_gpu_gov next_gpu_min next_gpu_max next_fan
+
+  case "${value}" in
+    eco)
+      next_underclock="large"
+      next_boost="0"
+      next_cpu_gov="schedutil"
+      next_gpu_gov="simple_ondemand"
+      next_gpu_min="125"
+      next_gpu_max="550"
+      next_fan="quiet"
+      ;;
+    balanced)
+      next_underclock="small"
+      next_boost="1"
+      next_cpu_gov="schedutil"
+      next_gpu_gov="simple_ondemand"
+      next_gpu_min="125"
+      next_gpu_max="680"
+      next_fan="moderate"
+      ;;
+    performance)
+      next_underclock="none"
+      next_boost="1"
+      next_cpu_gov="schedutil"
+      next_gpu_gov="simple_ondemand"
+      next_gpu_min="125"
+      next_gpu_max="680"
+      next_fan="aggressive"
+      ;;
+    max)
+      next_underclock="none"
+      next_boost="1"
+      next_cpu_gov="performance"
+      next_gpu_gov="performance"
+      next_gpu_min="680"
+      next_gpu_max="680"
+      next_fan="aggressive"
+      ;;
+    custom)
+      write_config_value THORCH_PERF_PROFILE custom
+      return 0
+      ;;
+    *)
+      die "profile must be eco, balanced, performance, max, or custom"
+      ;;
+  esac
+
+  write_config_value THORCH_PERF_PROFILE "${value}"
+  write_config_value THORCH_CPU_UNDERCLOCK "${next_underclock}"
+  write_config_value THORCH_CPU_MAX_POLICY0 0
+  write_config_value THORCH_CPU_MAX_POLICY3 0
+  write_config_value THORCH_CPU_MAX_POLICY7 0
+  write_config_value THORCH_CPU_BOOST "${next_boost}"
+  write_config_value THORCH_CPU_GOVERNOR "${next_cpu_gov}"
+  write_config_value THORCH_GPU_GOVERNOR "${next_gpu_gov}"
+  write_config_value THORCH_GPU_MIN_MHZ "${next_gpu_min}"
+  write_config_value THORCH_GPU_MAX_MHZ "${next_gpu_max}"
+  write_config_value THORCH_FAN_PROFILE "${next_fan}"
+
+  load_config
+  perf_profile="${value}"
+  cpu_underclock="${next_underclock}"
+  cpu_max_policy0=0
+  cpu_max_policy3=0
+  cpu_max_policy7=0
+  cpu_boost="${next_boost}"
+  cpu_governor="${next_cpu_gov}"
+  gpu_governor="${next_gpu_gov}"
+  gpu_min_mhz="${next_gpu_min}"
+  gpu_max_mhz="${next_gpu_max}"
+  fan_profile="${next_fan}"
+
+  THORCH_CPU_APPLY_NONBOOST_MAX=1 apply_hw_defaults
+  apply_fan_profile
+}
+
+set_cpu_underclock() {
+  local value="$1"
+  case "${value}" in
+    none|small|medium|large|custom) ;;
+    *) die "cpu-underclock must be none, small, medium, large, or custom" ;;
+  esac
+
+  write_config_value THORCH_PERF_PROFILE custom
+  write_config_value THORCH_CPU_UNDERCLOCK "${value}"
+  if [[ "${value}" != "custom" ]]; then
+    write_config_value THORCH_CPU_MAX_POLICY0 0
+    write_config_value THORCH_CPU_MAX_POLICY3 0
+    write_config_value THORCH_CPU_MAX_POLICY7 0
+  fi
+
+  load_config
+  perf_profile="custom"
+  cpu_underclock="${value}"
+  if [[ "${value}" != "custom" ]]; then
+    cpu_max_policy0=0
+    cpu_max_policy3=0
+    cpu_max_policy7=0
+  fi
+  THORCH_CPU_APPLY_NONBOOST_MAX=1 apply_hw_defaults
+}
+
+set_cpu_clocks() {
+  local p0="$1" p3="$2" p7="$3"
+  require_uint_range policy0_khz "${p0}" 0 5000000
+  require_uint_range policy3_khz "${p3}" 0 5000000
+  require_uint_range policy7_khz "${p7}" 0 5000000
+
+  write_config_value THORCH_PERF_PROFILE custom
+  write_config_value THORCH_CPU_UNDERCLOCK custom
+  write_config_value THORCH_CPU_MAX_POLICY0 "${p0}"
+  write_config_value THORCH_CPU_MAX_POLICY3 "${p3}"
+  write_config_value THORCH_CPU_MAX_POLICY7 "${p7}"
+
+  load_config
+  perf_profile="custom"
+  cpu_underclock="custom"
+  cpu_max_policy0="${p0}"
+  cpu_max_policy3="${p3}"
+  cpu_max_policy7="${p7}"
+  THORCH_CPU_APPLY_NONBOOST_MAX=1 apply_hw_defaults
+}
+
+set_gpu_clocks() {
+  local min_mhz="$1" max_mhz="$2"
+  require_uint_range gpu_min_mhz "${min_mhz}" 0 2000
+  require_uint_range gpu_max_mhz "${max_mhz}" 0 2000
+  if (( min_mhz > 0 && max_mhz > 0 && min_mhz > max_mhz )); then
+    die "gpu-clocks MIN_MHZ (${min_mhz}) cannot exceed MAX_MHZ (${max_mhz})"
+  fi
+
+  write_config_value THORCH_PERF_PROFILE custom
+  write_config_value THORCH_GPU_MIN_MHZ "${min_mhz}"
+  write_config_value THORCH_GPU_MAX_MHZ "${max_mhz}"
+
+  load_config
+  perf_profile="custom"
+  gpu_min_mhz="${min_mhz}"
+  gpu_max_mhz="${max_mhz}"
+  apply_hw_defaults
 }
 
 set_scheduler() {
@@ -343,8 +609,10 @@ set_cpu_boost() {
     1|0) ;;
     *) die "cpu-boost must be on or off" ;;
   esac
+  write_config_value THORCH_PERF_PROFILE custom
   write_config_value THORCH_CPU_BOOST "${value}"
   load_config
+  perf_profile="custom"
   cpu_boost="${value}"
   apply_cpu_boost
 }
@@ -361,9 +629,11 @@ set_governors() {
     *) die "gpu-governor must be performance, simple_ondemand, powersave, userspace, or auto" ;;
   esac
 
+  write_config_value THORCH_PERF_PROFILE custom
   write_config_value THORCH_CPU_GOVERNOR "${cpu_value}"
   write_config_value THORCH_GPU_GOVERNOR "${gpu_value}"
   load_config
+  perf_profile="custom"
   cpu_governor="${cpu_value}"
   gpu_governor="${gpu_value}"
   apply_governors
@@ -475,6 +745,22 @@ case "${cmd}" in
     require_root_for_set set "$@"
     subcmd="${1:-}"
     case "${subcmd}" in
+      profile)
+        [[ "$#" -eq 2 ]] || usage
+        set_profile "$2"
+        ;;
+      cpu-underclock)
+        [[ "$#" -eq 2 ]] || usage
+        set_cpu_underclock "$2"
+        ;;
+      cpu-clocks)
+        [[ "$#" -eq 4 ]] || usage
+        set_cpu_clocks "$2" "$3" "$4"
+        ;;
+      gpu-clocks)
+        [[ "$#" -eq 3 ]] || usage
+        set_gpu_clocks "$2" "$3"
+        ;;
       scheduler)
         [[ "$#" -eq 2 ]] || usage
         set_scheduler "$2"

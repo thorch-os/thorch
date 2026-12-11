@@ -21,9 +21,27 @@ KCM.SimpleKCM {
     property string pendingAction: ""
     property string pendingActionSection: ""
 
+    readonly property var defaultPolicy0Khz: [307200, 441600, 556800, 672000, 787200, 902400, 1017600, 1132800, 1248000, 1363200, 1459200, 1555200, 1670400, 1785600, 1900800, 2016000]
+    readonly property var defaultPolicy3Khz: [499200, 614400, 729600, 844800, 960000, 1075200, 1209600, 1324800, 1440000, 1555200, 1670400, 1804800, 1920000, 2054400, 2188800, 2323200, 2457600, 2592000, 2707200, 2803200]
+    readonly property var defaultPolicy7Khz: [595200, 729600, 864000, 979200, 1113600, 1228800, 1363200, 1478400, 1612800, 1728000, 1843200, 1977600, 2092800, 2227200, 2361600, 2476800, 2611200, 2726400, 2841600, 2956800, 3187200]
+    readonly property var defaultGpuMhz: [125, 220, 295, 348, 401, 475, 550, 615, 680]
+
+    property var cpuAvailPolicy0: defaultPolicy0Khz
+    property var cpuAvailPolicy3: defaultPolicy3Khz
+    property var cpuAvailPolicy7: defaultPolicy7Khz
+    property var gpuAvailMhz: defaultGpuMhz
+
+    property string perfProfile: "balanced"
+    property string cpuUnderclock: "small"
+    property int cpuMaxPolicy0: 2016000
+    property int cpuMaxPolicy3: 2323200
+    property int cpuMaxPolicy7: 2476800
+    property int gpuMinMhz: 125
+    property int gpuMaxMhz: 680
+
     property string scheduler: "lavd"
     property string cpuBoost: "1"
-    property string cpuGovernor: "performance"
+    property string cpuGovernor: "schedutil"
     property string gpuGovernor: "simple_ondemand"
     property string fanProfile: "moderate"
     property string fanSensorMode: "max"
@@ -33,9 +51,17 @@ KCM.SimpleKCM {
     property int rgbStaticG: 128
     property int rgbStaticB: 255
 
+    property string pendingPerfProfile: "balanced"
+    property string pendingCpuUnderclock: "small"
+    property int pendingCpuMaxPolicy0: 2016000
+    property int pendingCpuMaxPolicy3: 2323200
+    property int pendingCpuMaxPolicy7: 2476800
+    property int pendingGpuMinMhz: 125
+    property int pendingGpuMaxMhz: 680
+
     property string pendingScheduler: "lavd"
     property string pendingCpuBoost: "1"
-    property string pendingCpuGovernor: "performance"
+    property string pendingCpuGovernor: "schedutil"
     property string pendingGpuGovernor: "simple_ondemand"
     property string pendingFanProfile: "moderate"
     property string pendingFanSensorMode: "max"
@@ -48,6 +74,9 @@ KCM.SimpleKCM {
     readonly property string controlCommand: "thorch-hardwarectl"
     readonly property string statusCommand: controlCommand + " status-json"
     readonly property string normalizedFanProfile: fanProfile === "auto" ? "moderate" : fanProfile
+    readonly property bool profileDirty: pendingPerfProfile !== perfProfile
+    readonly property bool clocksDirty: pendingCpuUnderclock !== cpuUnderclock || (pendingCpuUnderclock === "custom" && (pendingCpuMaxPolicy0 !== cpuMaxPolicy0 || pendingCpuMaxPolicy3 !== cpuMaxPolicy3 || pendingCpuMaxPolicy7 !== cpuMaxPolicy7))
+    readonly property bool gpuClocksDirty: pendingGpuMinMhz !== gpuMinMhz || pendingGpuMaxMhz !== gpuMaxMhz
     readonly property bool schedulerDirty: pendingScheduler !== scheduler
     readonly property bool cpuDirty: pendingCpuBoost !== cpuBoost
     readonly property bool governorsDirty: pendingCpuGovernor !== cpuGovernor || pendingGpuGovernor !== gpuGovernor
@@ -63,8 +92,75 @@ KCM.SimpleKCM {
         return hex.length < 2 ? "0" + hex : hex;
     }
 
+    function arrayOrDefault(candidate, fallback) {
+        return Array.isArray(candidate) && candidate.length > 0 ? candidate : fallback;
+    }
+
+    function indexForValue(list, target) {
+        if (!Array.isArray(list) || list.length === 0) {
+            return 0;
+        }
+        let bestIdx = 0;
+        let bestDiff = Math.abs(list[0] - target);
+        for (let i = 1; i < list.length; ++i) {
+            const diff = Math.abs(list[i] - target);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    function formatKhz(khz) {
+        if (khz >= 1000000) {
+            return (khz / 1000000).toFixed(2) + " GHz";
+        }
+        return Math.round(khz / 1000) + " MHz";
+    }
+
+    function presetCpuTargets(preset, avail0, avail3, avail7, boostOn) {
+        const p0Max = avail0[avail0.length - 1];
+        const p3Max = avail3[avail3.length - 1];
+        const p7Max = avail7[avail7.length - 1];
+        switch (preset) {
+        case "small":
+            return [2016000, 2323200, 2476800];
+        case "medium":
+            return [1555200, 2054400, 2092800];
+        case "large":
+            return [1459200, 1785600, 1843200];
+        case "none":
+        default:
+            return [p0Max, p3Max, boostOn ? p7Max : 2956800];
+        }
+    }
+
     function parseStatus(stdout) {
         const payload = JSON.parse(stdout);
+        const cpuAvailObj = payload.cpu_available_khz || {};
+        cpuAvailPolicy0 = arrayOrDefault(cpuAvailObj.policy0, defaultPolicy0Khz);
+        cpuAvailPolicy3 = arrayOrDefault(cpuAvailObj.policy3, defaultPolicy3Khz);
+        cpuAvailPolicy7 = arrayOrDefault(cpuAvailObj.policy7, defaultPolicy7Khz);
+        gpuAvailMhz = arrayOrDefault(payload.gpu_available_mhz, defaultGpuMhz);
+
+        perfProfile = payload.perf_profile || "balanced";
+        cpuUnderclock = payload.cpu_underclock || "small";
+
+        const presetTargets = presetCpuTargets(cpuUnderclock, cpuAvailPolicy0, cpuAvailPolicy3, cpuAvailPolicy7, payload.cpu_boost_enabled !== false);
+        const curMaxObj = payload.cpu_current_max_khz || {};
+        const p0Cfg = Number(payload.cpu_max_policy0 || 0);
+        const p3Cfg = Number(payload.cpu_max_policy3 || 0);
+        const p7Cfg = Number(payload.cpu_max_policy7 || 0);
+        cpuMaxPolicy0 = p0Cfg > 0 ? p0Cfg : Number(curMaxObj.policy0 || presetTargets[0]);
+        cpuMaxPolicy3 = p3Cfg > 0 ? p3Cfg : Number(curMaxObj.policy3 || presetTargets[1]);
+        cpuMaxPolicy7 = p7Cfg > 0 ? p7Cfg : Number(curMaxObj.policy7 || presetTargets[2]);
+
+        const gMinCfg = Number(payload.gpu_min_mhz || 0);
+        const gMaxCfg = Number(payload.gpu_max_mhz || 0);
+        const gpuCurObj = payload.gpu_current_mhz || {};
+        gpuMinMhz = gMinCfg > 0 ? gMinCfg : Number(gpuCurObj.min || gpuAvailMhz[0]);
+        gpuMaxMhz = gMaxCfg > 0 ? gMaxCfg : Number(gpuCurObj.max || gpuAvailMhz[gpuAvailMhz.length - 1]);
 
         scheduler = payload.scheduler;
         cpuBoost = payload.cpu_boost_enabled ? "1" : "0";
@@ -78,17 +174,30 @@ KCM.SimpleKCM {
         rgbStaticG = payload.rgb_static_g;
         rgbStaticB = payload.rgb_static_b;
 
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "clocks" || appliedSectionOnRefresh === "gpuClocks" || appliedSectionOnRefresh === "cpu" || appliedSectionOnRefresh === "governors") {
+            pendingPerfProfile = perfProfile;
+        }
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "clocks") {
+            pendingCpuUnderclock = cpuUnderclock;
+            pendingCpuMaxPolicy0 = cpuMaxPolicy0;
+            pendingCpuMaxPolicy3 = cpuMaxPolicy3;
+            pendingCpuMaxPolicy7 = cpuMaxPolicy7;
+        }
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "gpuClocks") {
+            pendingGpuMinMhz = gpuMinMhz;
+            pendingGpuMaxMhz = gpuMaxMhz;
+        }
         if (!preservePendingOnRefresh || appliedSectionOnRefresh === "scheduler") {
             pendingScheduler = scheduler;
         }
-        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "cpu") {
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "cpu") {
             pendingCpuBoost = cpuBoost;
         }
-        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "governors") {
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "governors") {
             pendingCpuGovernor = cpuGovernor;
             pendingGpuGovernor = gpuGovernor;
         }
-        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "cooling") {
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "cooling") {
             pendingFanProfile = fanProfile === "auto" ? "moderate" : fanProfile;
             pendingFanSensorMode = fanSensorMode;
         }
@@ -121,6 +230,22 @@ KCM.SimpleKCM {
         actionSource.connectSource(command);
     }
 
+    function saveProfile() {
+        runAction(controlCommand + " set profile " + pendingPerfProfile, qsTr("performance profile"), "profile");
+    }
+
+    function saveClocks() {
+        if (pendingCpuUnderclock === "custom") {
+            runAction(controlCommand + " set cpu-clocks " + pendingCpuMaxPolicy0 + " " + pendingCpuMaxPolicy3 + " " + pendingCpuMaxPolicy7, qsTr("CPU cluster clocks"), "clocks");
+        } else {
+            runAction(controlCommand + " set cpu-underclock " + pendingCpuUnderclock, qsTr("CPU clock preset"), "clocks");
+        }
+    }
+
+    function saveGpuClocks() {
+        runAction(controlCommand + " set gpu-clocks " + pendingGpuMinMhz + " " + pendingGpuMaxMhz, qsTr("GPU clocks"), "gpuClocks");
+    }
+
     function saveCpu() {
         runAction(controlCommand + " set cpu-boost " + (pendingCpuBoost === "1" ? "on" : "off"), qsTr("CPU boost"), "cpu");
     }
@@ -139,6 +264,22 @@ KCM.SimpleKCM {
 
     function saveLighting() {
         runAction(controlCommand + " set rgb-state " + pendingRgbMode + " " + pendingRgbBrightness + " " + pendingRgbStaticR + " " + pendingRgbStaticG + " " + pendingRgbStaticB, qsTr("lighting"), "lighting");
+    }
+
+    function revertProfile() {
+        pendingPerfProfile = perfProfile;
+    }
+
+    function revertClocks() {
+        pendingCpuUnderclock = cpuUnderclock;
+        pendingCpuMaxPolicy0 = cpuMaxPolicy0;
+        pendingCpuMaxPolicy3 = cpuMaxPolicy3;
+        pendingCpuMaxPolicy7 = cpuMaxPolicy7;
+    }
+
+    function revertGpuClocks() {
+        pendingGpuMinMhz = gpuMinMhz;
+        pendingGpuMaxMhz = gpuMaxMhz;
     }
 
     function revertCpu() {
@@ -210,7 +351,7 @@ KCM.SimpleKCM {
     }
 
     ColumnLayout {
-        width: Math.min(page.availableWidth, Kirigami.Units.gridUnit * 36)
+        width: Math.min(page.availableWidth, Kirigami.Units.gridUnit * 38)
         spacing: Kirigami.Units.largeSpacing
 
         RowLayout {
@@ -242,6 +383,302 @@ KCM.SimpleKCM {
             text: qsTr("Saving %1…").arg(page.pendingAction)
             type: Kirigami.MessageType.Information
             visible: page.actionRunning
+        }
+
+        Components.SectionBlock {
+            title: qsTr("Performance profile")
+            description: qsTr("One-tap SM8550 clock, governor, GPU, and fan presets matching Armada & Pocknix.")
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width >= Kirigami.Units.gridUnit * 28 ? 4 : 2
+                columnSpacing: Kirigami.Units.smallSpacing
+                rowSpacing: Kirigami.Units.smallSpacing
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingPerfProfile
+                    description: qsTr("1.84 GHz · 550 MHz · Quiet")
+                    optionValue: "eco"
+                    text: qsTr("Eco")
+                    onClicked: page.pendingPerfProfile = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingPerfProfile
+                    description: qsTr("2.48 GHz · 680 MHz · Daily")
+                    optionValue: "balanced"
+                    text: qsTr("Balanced")
+                    onClicked: page.pendingPerfProfile = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingPerfProfile
+                    description: qsTr("3.19 GHz · 680 MHz · Aggro")
+                    optionValue: "performance"
+                    text: qsTr("Performance")
+                    onClicked: page.pendingPerfProfile = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingPerfProfile
+                    description: qsTr("Locked Boost & GPU 680 MHz")
+                    optionValue: "max"
+                    text: qsTr("Max")
+                    onClicked: page.pendingPerfProfile = optionValue
+                }
+            }
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                color: Kirigami.Theme.disabledTextColor
+                text: qsTr("Active caps: Little %1 · Big %2 · Prime %3 · GPU %4–%5 MHz").arg(page.formatKhz(page.cpuMaxPolicy0)).arg(page.formatKhz(page.cpuMaxPolicy3)).arg(page.formatKhz(page.cpuMaxPolicy7)).arg(page.gpuMinMhz).arg(page.gpuMaxMhz)
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    color: Kirigami.Theme.highlightColor
+                    text: qsTr("Custom profile active (clocks/governors manually tuned)")
+                    visible: page.pendingPerfProfile === "custom"
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    visible: page.pendingPerfProfile !== "custom"
+                }
+
+                QQC2.Button {
+                    enabled: page.profileDirty && !page.actionRunning
+                    text: qsTr("Revert")
+                    onClicked: page.revertProfile()
+                }
+
+                QQC2.Button {
+                    enabled: page.profileDirty && !page.actionRunning
+                    icon.name: "dialog-ok-apply"
+                    text: qsTr("Apply profile")
+                    onClicked: page.saveProfile()
+                }
+            }
+        }
+
+        Components.SectionBlock {
+            title: qsTr("CPU & GPU clocks")
+            description: qsTr("Tune SM8550 cluster underclock levels, per-cluster caps, and Adreno 740 clock range.")
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                font.bold: true
+                text: qsTr("CPU clock level")
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width >= Kirigami.Units.gridUnit * 28 ? 5 : 2
+                columnSpacing: Kirigami.Units.smallSpacing
+                rowSpacing: Kirigami.Units.smallSpacing
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingCpuUnderclock
+                    description: qsTr("3.19 GHz")
+                    optionValue: "none"
+                    text: qsTr("Stock / Boost")
+                    onClicked: page.pendingCpuUnderclock = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingCpuUnderclock
+                    description: qsTr("2.48 GHz")
+                    optionValue: "small"
+                    text: qsTr("Small UC")
+                    onClicked: page.pendingCpuUnderclock = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingCpuUnderclock
+                    description: qsTr("2.09 GHz")
+                    optionValue: "medium"
+                    text: qsTr("Medium UC")
+                    onClicked: page.pendingCpuUnderclock = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingCpuUnderclock
+                    description: qsTr("1.84 GHz")
+                    optionValue: "large"
+                    text: qsTr("Large UC")
+                    onClicked: page.pendingCpuUnderclock = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingCpuUnderclock
+                    description: qsTr("Per-cluster")
+                    optionValue: "custom"
+                    text: qsTr("Custom")
+                    onClicked: page.pendingCpuUnderclock = optionValue
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+                visible: page.pendingCpuUnderclock === "custom"
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        font.bold: true
+                        text: qsTr("Little cluster max (CPU 0–2)")
+                    }
+                    QQC2.Label {
+                        text: page.formatKhz(page.pendingCpuMaxPolicy0)
+                    }
+                }
+                QQC2.Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: Math.max(0, page.cpuAvailPolicy0.length - 1)
+                    stepSize: 1
+                    value: page.indexForValue(page.cpuAvailPolicy0, page.pendingCpuMaxPolicy0)
+                    onMoved: page.pendingCpuMaxPolicy0 = page.cpuAvailPolicy0[Math.round(value)]
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        font.bold: true
+                        text: qsTr("Big cluster max (CPU 3–6)")
+                    }
+                    QQC2.Label {
+                        text: page.formatKhz(page.pendingCpuMaxPolicy3)
+                    }
+                }
+                QQC2.Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: Math.max(0, page.cpuAvailPolicy3.length - 1)
+                    stepSize: 1
+                    value: page.indexForValue(page.cpuAvailPolicy3, page.pendingCpuMaxPolicy3)
+                    onMoved: page.pendingCpuMaxPolicy3 = page.cpuAvailPolicy3[Math.round(value)]
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        font.bold: true
+                        text: qsTr("Prime core max (CPU 7)")
+                    }
+                    QQC2.Label {
+                        text: page.formatKhz(page.pendingCpuMaxPolicy7) + (page.pendingCpuMaxPolicy7 >= 3100000 ? qsTr(" (Boost)") : "")
+                    }
+                }
+                QQC2.Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: Math.max(0, page.cpuAvailPolicy7.length - 1)
+                    stepSize: 1
+                    value: page.indexForValue(page.cpuAvailPolicy7, page.pendingCpuMaxPolicy7)
+                    onMoved: page.pendingCpuMaxPolicy7 = page.cpuAvailPolicy7[Math.round(value)]
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+
+                QQC2.Button {
+                    enabled: page.clocksDirty && !page.actionRunning
+                    text: qsTr("Revert")
+                    onClicked: page.revertClocks()
+                }
+
+                QQC2.Button {
+                    enabled: page.clocksDirty && !page.actionRunning
+                    icon.name: "dialog-ok-apply"
+                    text: qsTr("Save")
+                    onClicked: page.saveClocks()
+                }
+            }
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                font.bold: true
+                text: qsTr("GPU clock range (Adreno 740)")
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("GPU minimum clock")
+                }
+                QQC2.Label {
+                    font.bold: true
+                    text: page.pendingGpuMinMhz + " MHz"
+                }
+            }
+            QQC2.Slider {
+                Layout.fillWidth: true
+                from: 0
+                to: Math.max(0, page.gpuAvailMhz.length - 1)
+                stepSize: 1
+                value: page.indexForValue(page.gpuAvailMhz, page.pendingGpuMinMhz)
+                onMoved: {
+                    const nextMin = page.gpuAvailMhz[Math.round(value)];
+                    page.pendingGpuMinMhz = nextMin;
+                    if (nextMin > page.pendingGpuMaxMhz) {
+                        page.pendingGpuMaxMhz = nextMin;
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("GPU maximum clock")
+                }
+                QQC2.Label {
+                    font.bold: true
+                    text: page.pendingGpuMaxMhz + " MHz"
+                }
+            }
+            QQC2.Slider {
+                Layout.fillWidth: true
+                from: 0
+                to: Math.max(0, page.gpuAvailMhz.length - 1)
+                stepSize: 1
+                value: page.indexForValue(page.gpuAvailMhz, page.pendingGpuMaxMhz)
+                onMoved: {
+                    const nextMax = page.gpuAvailMhz[Math.round(value)];
+                    page.pendingGpuMaxMhz = nextMax;
+                    if (nextMax < page.pendingGpuMinMhz) {
+                        page.pendingGpuMinMhz = nextMax;
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+
+                QQC2.Button {
+                    enabled: page.gpuClocksDirty && !page.actionRunning
+                    text: qsTr("Revert")
+                    onClicked: page.revertGpuClocks()
+                }
+
+                QQC2.Button {
+                    enabled: page.gpuClocksDirty && !page.actionRunning
+                    icon.name: "dialog-ok-apply"
+                    text: qsTr("Save")
+                    onClicked: page.saveGpuClocks()
+                }
+            }
         }
 
         Components.SectionBlock {
@@ -299,7 +736,7 @@ KCM.SimpleKCM {
 
                 QQC2.Label {
                     Layout.fillWidth: true
-                    text: qsTr("CPU boost")
+                    text: qsTr("CPU boost (3.19 GHz prime OPP)")
                     wrapMode: Text.Wrap
                 }
 

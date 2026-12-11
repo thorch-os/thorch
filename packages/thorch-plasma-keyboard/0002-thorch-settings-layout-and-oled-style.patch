@@ -375,7 +375,7 @@ diff --git a/src/qmlplugin/BreezeConstants.qml b/src/qmlplugin/BreezeConstants.q
 index 5385d62..36c1efc 100644
 --- a/src/qmlplugin/BreezeConstants.qml
 +++ b/src/qmlplugin/BreezeConstants.qml
-@@ -12,39 +12,47 @@ QtObject {
+@@ -12,39 +12,50 @@ QtObject {
      property real scaleHint
  
      readonly property string fontFamily: Kirigami.Theme.defaultFont.family
@@ -393,14 +393,17 @@ index 5385d62..36c1efc 100644
 -    property color secondaryLightColor: Qt.lighter(secondaryColor, 1.3)
 -    property color secondaryDarkColor: Qt.darker(secondaryColor, 1.3)
 -    property color textOnSecondaryColor: Kirigami.Theme.textColor
-+    property color primaryColor: "#000000"
-+    property color primaryLightColor: "#171b1f"
-+    property color primaryDarkColor: "#263941"
-+    property color textOnPrimaryColor: "#f6fafc"
-+    property color secondaryColor: "#13252b"
-+    property color secondaryLightColor: "#064455"
-+    property color secondaryDarkColor: "#0b171b"
-+    property color textOnSecondaryColor: "#f6fafc"
++    readonly property bool isLightTheme: (Kirigami.Theme.backgroundColor.r * 0.299 + Kirigami.Theme.backgroundColor.g * 0.587 + Kirigami.Theme.backgroundColor.b * 0.114) > 0.55
++    readonly property bool isOledTheme: !isLightTheme && Math.max(Kirigami.Theme.backgroundColor.r, Kirigami.Theme.backgroundColor.g, Kirigami.Theme.backgroundColor.b) <= 0.03
++    readonly property color accentColor: Kirigami.Theme.highlightColor
++    property color primaryColor: isLightTheme ? "#E8EDF4" : (isOledTheme ? "#000000" : "#13161B")
++    property color primaryLightColor: isLightTheme ? "#FFFFFF" : (isOledTheme ? "#12161B" : "#1E242E")
++    property color primaryDarkColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.24 : 0.34)
++    property color textOnPrimaryColor: Kirigami.Theme.textColor
++    property color secondaryColor: isLightTheme ? "#DCE3EC" : (isOledTheme ? "#181E25" : "#252D38")
++    property color secondaryLightColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.22 : 0.30)
++    property color secondaryDarkColor: isLightTheme ? "#CFD8E3" : (isOledTheme ? "#0C1014" : "#181D24")
++    property color textOnSecondaryColor: Kirigami.Theme.textColor
  
      property color keyboardBackgroundColor: primaryColor
      property color normalKeyBackgroundColor: primaryLightColor
@@ -409,20 +412,20 @@ index 5385d62..36c1efc 100644
 -    property color capsLockKeyAccentColor: secondaryColor
 +    property color highlightedKeyBackgroundColor: secondaryLightColor
 +    property color modifierKeyBackgroundColor: secondaryColor
-+    property color actionKeyBackgroundColor: "#182831"
-+    property color capsLockKeyAccentColor: Kirigami.Theme.highlightColor
++    property color actionKeyBackgroundColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.16 : 0.22)
++    property color capsLockKeyAccentColor: accentColor
      property color modeKeyAccentColor: textOnPrimaryColor
      property color keyTextColor: textOnPrimaryColor
 -    property color keySmallTextColor: textOnPrimaryColor
 -    property color popupBackgroundColor: secondaryColor
-+    property color keySmallTextColor: "#a8b4ba"
-+    property color normalKeyBorderColor: "#39444a"
-+    property color modifierKeyBorderColor: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.38)
-+    property color actionKeyBorderColor: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.72)
-+    property color highlightedKeyBorderColor: Kirigami.Theme.highlightColor
-+    property color pressedKeyBorderColor: Kirigami.Theme.highlightColor
++    property color keySmallTextColor: Kirigami.Theme.disabledTextColor
++    property color normalKeyBorderColor: isLightTheme ? "#CFD8E3" : (isOledTheme ? "#262E37" : "#2E3745")
++    property color modifierKeyBorderColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.35 : 0.42)
++    property color actionKeyBorderColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.70 : 0.78)
++    property color highlightedKeyBorderColor: accentColor
++    property color pressedKeyBorderColor: accentColor
 +    readonly property real keyBorderWidth: Math.max(1, Math.round(scaleHint))
-+    property color popupBackgroundColor: "#11181c"
++    property color popupBackgroundColor: isLightTheme ? "#FFFFFF" : (isOledTheme ? "#111418" : "#1B2028")
      property color popupBorderColor: Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.textColor, secondaryColor, 0.9)
      property color popupTextColor: textOnSecondaryColor
      property color popupTextSelectedColor: textOnSecondaryColor
@@ -430,7 +433,7 @@ index 5385d62..36c1efc 100644
      property color popupHighlightColor: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.3)
      property color selectionListTextColor: textOnPrimaryColor
 -    property color selectionListSeparatorColor: primaryLightColor
-+    property color selectionListSeparatorColor: "#253036"
++    property color selectionListSeparatorColor: normalKeyBorderColor
      property color selectionListBackgroundColor: primaryColor
      property color navigationHighlightColor: Qt.rgba(navigationHighlightBorderColor.r, navigationHighlightBorderColor.g, navigationHighlightBorderColor.b, 0.3)
      property color navigationHighlightBorderColor: Kirigami.Theme.highlightColor
@@ -487,7 +490,7 @@ index 0078f80..15fe798 100644
              // Shadow
 -            shadow.color: Qt.rgba(0, 0, 0, 0.2)
 -            shadow.size: 3
-+            shadow.color: Qt.rgba(0, 0, 0, 0.5)
++            shadow.color: BreezeConstants.isLightTheme ? Qt.rgba(0.08, 0.10, 0.14, 0.14) : Qt.rgba(0, 0, 0, 0.45)
 +            shadow.size: 2
              shadow.yOffset: 1
 +
@@ -501,7 +504,7 @@ index 0078f80..15fe798 100644
 +                    rightMargin: root.radius
 +                }
 +                height: Math.max(1, Math.round(BreezeConstants.scaleHint))
-+                color: Qt.rgba(1, 1, 1, 0.08)
++                color: BreezeConstants.isLightTheme ? Qt.rgba(1, 1, 1, 0.65) : Qt.rgba(1, 1, 1, 0.06)
 +            }
 +        }
 +

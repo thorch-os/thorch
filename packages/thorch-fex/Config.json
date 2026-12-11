@@ -1,6 +1,6 @@
 {
   "Config": {
-    "RootFS": "",
+    "RootFS": "ArchLinux",
     "ThunkHostLibs": "/usr/lib/fex-emu/HostThunks",
     "ThunkGuestLibs": "/usr/share/fex-emu/GuestThunks",
     "TSOEnabled": "1",
@@ -14,20 +14,21 @@
     "DynamicL1Cache": "1",
     "DynamicL1CacheDecreaseCountHeuristic": "50",
     "DynamicL1CacheIncreaseCountHeuristic": "250",
-    "DisableL2Cache": "1",
+    "DisableL2Cache": "0",
     "DISABLE_VIXL_INDIRECT_RUNTIME_CALLS": "1",
     "HideHybrid": "1",
+    "HideHypervisorBit": "1",
     "SmallTSCScale": "1",
     "VolatileMetadata": "1",
-    "SMCChecks": "1",
+    "SMCChecks": "mtrack",
     "MonoHacks": "1"
   },
   "ThunksDB": {
-    "Vulkan": 1,
-    "GL": 1,
+    "Vulkan": 0,
+    "GL": 0,
     "EGL": 0,
-    "drm": 1,
-    "WaylandClient": 1,
-    "asound": 1
+    "drm": 0,
+    "WaylandClient": 0,
+    "asound": 0
   }
 }

@@ -1,0 +1,141 @@
+From: Thorch contributors <jaewun@users.noreply.github.com>
+Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-input-v3 focus transitions
+
+--- a/src/inputmethod.h
++++ b/src/inputmethod.h
+@@ -14,6 +14,7 @@
+ 
+ #include <QObject>
+ #include <QPointer>
++#include <QElapsedTimer>
+ #include <QTimer>
+ 
+ #include <utility>
+@@ -320,6 +321,9 @@
+      * of the input device that triggered the show request.
+      */
+     bool m_forceShowRequested = false;
++    bool m_pendingShowBeforeEnable = false;
++    bool m_wasShownBeforeDeactivate = false;
++    QElapsedTimer m_transitionTimer;
+ };
+ 
+ }
+--- a/src/inputmethod.cpp
++++ b/src/inputmethod.cpp
+@@ -57,6 +57,8 @@
+ namespace KWin
+ {
+ 
++static constexpr qint64 kFocusTransitionGraceMs = 600;
++
+ InputMethod::InputMethod()
+ {
+     m_internalContext = new InternalInputMethodContext(this);
+@@ -143,17 +145,26 @@
+     if (!isActive()) {
+         refreshActive();
+         if (!isActive()) {
+-            qCWarning(KWIN_VIRTUALKEYBOARD) << "Input method is trying to show itself but without a context. Aborting.";
++            m_pendingShowBeforeEnable = true;
++            m_transitionTimer.restart();
++            qCDebug(KWIN_VIRTUALKEYBOARD) << "Deferring input panel show until text-input becomes active.";
+             return;
+         }
+     }
+ 
+-    // If the panel has something to display, show it (e.g. if we hid it from kwin rather than the IM hiding itself)
+-    // Otherwise, ensure the input context is current and the IM will see to having itself shown if there's something to show.
+-    // If there's no context available, then nothing will be shown
+-    if (m_panel && !m_panel->wasUnmapped()) {
++    m_pendingShowBeforeEnable = false;
++    m_wasShownBeforeDeactivate = false;
++
++    // Ensure InputPanelV1Window records m_requestedToBeShown and m_allowed even
++    // when the panel surface was unmapped (e.g. after Hide or focus bounce), then
++    // adopt the context so plasma-keyboard re-maps if needed.
++    if (m_panel) {
++        const bool unmapped = m_panel->wasUnmapped();
+         m_panel->show();
+         updateInputPanelState();
++        if (unmapped) {
++            adoptInputMethodContext();
++        }
+     } else {
+         // making the input context current will trigger the IM
+         // to show the panel (if there is something to show)
+@@ -165,6 +176,8 @@
+ {
+     m_showRequested = false;
+     m_forceShowRequested = false;
++    m_pendingShowBeforeEnable = false;
++    m_wasShownBeforeDeactivate = false;
+     if (m_panel) {
+         m_panel->hide();
+         updateInputPanelState();
+@@ -260,9 +273,18 @@
+ {
+     const bool wasActive = waylandServer()->inputMethod()->context();
+     if (wasActive && !active) {
++        const bool withinGrace = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
++        const bool panelShowingOrPending = isVisible() || (!m_panel && m_showRequested);
++        const bool keepOpenAcrossFocusBounce = panelShowingOrPending || (withinGrace && m_wasShownBeforeDeactivate);
++        const bool hadPendingShow = withinGrace && m_pendingShowBeforeEnable;
+         m_forceShowRequested = false;
+         waylandServer()->inputMethod()->sendDeactivate();
+         hide();
++        m_wasShownBeforeDeactivate = keepOpenAcrossFocusBounce;
++        m_pendingShowBeforeEnable = hadPendingShow;
++        if (m_wasShownBeforeDeactivate || m_pendingShowBeforeEnable) {
++            m_transitionTimer.restart();
++        }
+     }
+ 
+     if (active) {
+@@ -323,6 +345,10 @@
+     if (m_trackedWindow == trackedWindow) {
+         return;
+     }
++    const bool withinGrace = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
++    const bool panelShowingOrPending = isVisible() || (!m_panel && m_showRequested);
++    const bool preserveOpenState = trackedWindow
++        && (panelShowingOrPending || (withinGrace && (m_pendingShowBeforeEnable || m_wasShownBeforeDeactivate)));
+     if (m_trackedWindow) {
+         m_trackedWindow->setVirtualKeyboardGeometry(Rect());
+         disconnect(m_trackedWindow, &Window::frameGeometryChanged, this, &InputMethod::updateInputPanelState);
+@@ -330,6 +356,10 @@
+     }
+     m_trackedWindow = trackedWindow;
+     m_showRequested = false;
++    if (preserveOpenState) {
++        m_wasShownBeforeDeactivate = true;
++        m_transitionTimer.restart();
++    }
+     if (m_trackedWindow) {
+         connect(m_trackedWindow, &Window::frameGeometryChanged, this, &InputMethod::updateInputPanelState, Qt::QueuedConnection);
+         connect(m_trackedWindow, &Window::frameGeometryChanged, this, &InputMethod::cursorRectangleChanged);
+@@ -434,9 +464,11 @@
+ {
+     auto t3 = waylandServer()->seat()->textInputV3();
+     refreshActive();
+-    if (t3->isEnabled() && t3->implicitShowPanelRequired()) {
++    const bool withinTransition = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
++    const bool reopenForTransition = withinTransition && (m_pendingShowBeforeEnable || m_wasShownBeforeDeactivate);
++    if (t3->isEnabled() && (t3->implicitShowPanelRequired() || reopenForTransition)) {
+         show();
+-    } else {
++    } else if (!t3->isEnabled()) {
+         // reset value of preedit when textinput is disabled
+         resetPendingPreedit();
+         m_pendingText = QString();
+@@ -1021,7 +1053,9 @@
+ {
+     refreshActive();
+     auto t3 = waylandServer()->seat()->textInputV3();
+-    if (t3->implicitShowPanelRequired()) {
++    const bool withinTransition = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
++    const bool reopenForTransition = withinTransition && (m_pendingShowBeforeEnable || m_wasShownBeforeDeactivate);
++    if (t3->implicitShowPanelRequired() || reopenForTransition) {
+         show();
+     }
+ }

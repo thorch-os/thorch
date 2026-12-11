@@ -63,6 +63,30 @@ QString updateAblCommand()
     const QString overrideCmd = qEnvironmentVariable("THORCH_FIRSTBOOT_UPDATE_ABL");
     return overrideCmd.isEmpty() ? QStringLiteral("/usr/bin/thorch-update-abl") : overrideCmd;
 }
+
+QColor parseRgbTriplet(const QString &raw)
+{
+    const QStringList parts = raw.split(QLatin1Char(','));
+    if (parts.size() < 3) {
+        return {};
+    }
+    bool okR = false;
+    bool okG = false;
+    bool okB = false;
+    const int r = parts[0].trimmed().toInt(&okR);
+    const int g = parts[1].trimmed().toInt(&okG);
+    const int b = parts[2].trimmed().toInt(&okB);
+    if (!okR || !okG || !okB || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+        return {};
+    }
+    return QColor(r, g, b);
+}
+
+QColor contrastingTextFor(const QColor &bg)
+{
+    const double lum = (0.299 * bg.red() + 0.587 * bg.green() + 0.114 * bg.blue()) / 255.0;
+    return lum > 0.62 ? QColor(QStringLiteral("#0F141C")) : QColor(QStringLiteral("#FFFFFF"));
+}
 } // namespace
 
 FirstBootBackend::FirstBootBackend(QObject *parent)
@@ -78,8 +102,187 @@ FirstBootBackend::FirstBootBackend(QObject *parent)
     }
     m_isSdBoot = detectSdBoot();
     m_timezones = loadTimezones();
+    setupThemeWatcher();
+    reloadThemeFromKdeglobals();
     refreshDisplay();
     refreshStatus();
+}
+
+void FirstBootBackend::setupThemeWatcher()
+{
+    QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    if (cfgDir.isEmpty()) {
+        cfgDir = QDir::homePath() + QStringLiteral("/.config");
+    }
+    m_kdeglobalsPath = cfgDir + QStringLiteral("/kdeglobals");
+
+    m_themeReloadTimer.setSingleShot(true);
+    m_themeReloadTimer.setInterval(60);
+    connect(&m_themeReloadTimer, &QTimer::timeout, this, &FirstBootBackend::reloadThemeFromKdeglobals);
+
+    if (QDir(cfgDir).exists()) {
+        m_themeWatcher.addPath(cfgDir);
+    }
+    if (QFile::exists(m_kdeglobalsPath)) {
+        m_themeWatcher.addPath(m_kdeglobalsPath);
+    }
+
+    connect(&m_themeWatcher, &QFileSystemWatcher::fileChanged, this, [this]() {
+        m_themeReloadTimer.start();
+    });
+    connect(&m_themeWatcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
+        m_themeReloadTimer.start();
+    });
+}
+
+void FirstBootBackend::reloadThemeFromKdeglobals()
+{
+    if (!m_kdeglobalsPath.isEmpty() && QFile::exists(m_kdeglobalsPath)
+        && !m_themeWatcher.files().contains(m_kdeglobalsPath)) {
+        m_themeWatcher.addPath(m_kdeglobalsPath);
+    }
+
+    QString colorScheme;
+    QColor winBg;
+    QColor accent;
+    QColor selectionBg;
+
+    QFile file(m_kdeglobalsPath);
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QString section;
+        while (!file.atEnd()) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QLatin1Char(';'))) {
+                continue;
+            }
+            if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+                section = line;
+                continue;
+            }
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0) {
+                continue;
+            }
+            const QString key = line.left(eq).trimmed();
+            const QString val = line.mid(eq + 1).trimmed();
+            if (section == QLatin1String("[General]")) {
+                if (key == QLatin1String("ColorScheme")) {
+                    colorScheme = val;
+                } else if (key == QLatin1String("AccentColor")) {
+                    accent = parseRgbTriplet(val);
+                }
+            } else if (section == QLatin1String("[Colors:Window]") && key == QLatin1String("BackgroundNormal")) {
+                winBg = parseRgbTriplet(val);
+            } else if (section == QLatin1String("[Colors:Selection]") && key == QLatin1String("BackgroundNormal")) {
+                selectionBg = parseRgbTriplet(val);
+            }
+        }
+    }
+
+    QString nextThemeId = QStringLiteral("slate-dark");
+    const QString lowerScheme = colorScheme.toLower();
+    if (lowerScheme == QLatin1String("thorchpaperlight") || lowerScheme.contains(QLatin1String("light"))) {
+        nextThemeId = QStringLiteral("paper-light");
+    } else if (lowerScheme == QLatin1String("thorcholed") || lowerScheme.contains(QLatin1String("oled"))) {
+        nextThemeId = QStringLiteral("oled-black");
+    } else if (lowerScheme == QLatin1String("thorchslatedark")) {
+        nextThemeId = QStringLiteral("slate-dark");
+    } else if (winBg.isValid()) {
+        const double lum = 0.299 * winBg.red() + 0.587 * winBg.green() + 0.114 * winBg.blue();
+        if (lum > 140.0) {
+            nextThemeId = QStringLiteral("paper-light");
+        } else if (qMax(winBg.red(), qMax(winBg.green(), winBg.blue())) <= 6) {
+            nextThemeId = QStringLiteral("oled-black");
+        }
+    }
+
+    const bool nextLight = (nextThemeId == QLatin1String("paper-light"));
+    QColor nextCanvas;
+    QColor nextCard;
+    QColor nextElevated;
+    QColor nextBorder;
+    QColor nextPrimary;
+    QColor nextMuted;
+    QColor defaultAccent;
+
+    if (nextThemeId == QLatin1String("paper-light")) {
+        nextCanvas = QColor(QStringLiteral("#F2F5F9"));
+        nextCard = QColor(QStringLiteral("#FFFFFF"));
+        nextElevated = QColor(QStringLiteral("#E8EDF4"));
+        nextBorder = QColor(QStringLiteral("#DCE3EC"));
+        nextPrimary = QColor(QStringLiteral("#141921"));
+        nextMuted = QColor(QStringLiteral("#5A6577"));
+        defaultAccent = QColor(QStringLiteral("#0284C7"));
+    } else if (nextThemeId == QLatin1String("oled-black")) {
+        nextCanvas = QColor(QStringLiteral("#000000"));
+        nextCard = QColor(QStringLiteral("#111418"));
+        nextElevated = QColor(QStringLiteral("#1A1F26"));
+        nextBorder = QColor(QStringLiteral("#242B33"));
+        nextPrimary = QColor(QStringLiteral("#F6FAFC"));
+        nextMuted = QColor(QStringLiteral("#899499"));
+        defaultAccent = QColor(QStringLiteral("#00D2FF"));
+    } else {
+        nextCanvas = QColor(QStringLiteral("#13161B"));
+        nextCard = QColor(QStringLiteral("#1B2028"));
+        nextElevated = QColor(QStringLiteral("#242B35"));
+        nextBorder = QColor(QStringLiteral("#2E3745"));
+        nextPrimary = QColor(QStringLiteral("#F2F5F9"));
+        nextMuted = QColor(QStringLiteral("#9AA4B2"));
+        defaultAccent = QColor(QStringLiteral("#3B82F6"));
+    }
+
+    const QColor nextAccent = accent.isValid() ? accent : (selectionBg.isValid() ? selectionBg : defaultAccent);
+    const QString nextHex = nextAccent.name(QColor::HexRgb).toUpper();
+    QColor nextSoft = nextAccent;
+    nextSoft.setAlpha(nextLight ? 36 : 48);
+    const QColor nextAccentText = contrastingTextFor(nextAccent);
+
+    if (m_themeId != nextThemeId
+        || m_isLightTheme != nextLight
+        || m_surfaceCanvas != nextCanvas
+        || m_surfaceCard != nextCard
+        || m_surfaceElevated != nextElevated
+        || m_borderHairline != nextBorder
+        || m_textPrimary != nextPrimary
+        || m_textMuted != nextMuted
+        || m_accentColor != nextAccent
+        || m_accentHex != nextHex
+        || m_accentSoftColor != nextSoft
+        || m_accentTextColor != nextAccentText) {
+        m_themeId = nextThemeId;
+        m_isLightTheme = nextLight;
+        m_surfaceCanvas = nextCanvas;
+        m_surfaceCard = nextCard;
+        m_surfaceElevated = nextElevated;
+        m_borderHairline = nextBorder;
+        m_textPrimary = nextPrimary;
+        m_textMuted = nextMuted;
+        m_accentColor = nextAccent;
+        m_accentHex = nextHex;
+        m_accentSoftColor = nextSoft;
+        m_accentTextColor = nextAccentText;
+        Q_EMIT themeChanged();
+    }
+}
+
+void FirstBootBackend::setTheme(const QString &themeId)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc]() {
+        proc->deleteLater();
+        reloadThemeFromKdeglobals();
+    });
+    proc->start(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-theme"), themeId});
+}
+
+void FirstBootBackend::setAccentColor(const QString &hexColor)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc]() {
+        proc->deleteLater();
+        reloadThemeFromKdeglobals();
+    });
+    proc->start(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-accent"), hexColor});
 }
 
 bool FirstBootBackend::isCompleted()

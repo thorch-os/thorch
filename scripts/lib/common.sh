@@ -186,7 +186,8 @@ run_plain_chroot_cmd() {
       if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
         chroot "${rootfs}" /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@" || status=$?
       else
-        chroot "${rootfs}" /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@" || status=$?
+        export QEMU_CPU="${QEMU_CPU:-cortex-a76}"
+        chroot "${rootfs}" /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 QEMU_CPU="${QEMU_CPU}" "$@" || status=$?
       fi
       exit "${status}"
     ' bash "${rootfs}" "$@"
@@ -208,9 +209,10 @@ run_aarch64_rootfs_cmd() {
           --quiet --pipe --machine="${machine}" --register=no --directory="${rootfs}" \
           /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@"
       else
+        export QEMU_CPU="${QEMU_CPU:-cortex-a76}"
         systemd-nspawn \
           --quiet --pipe --machine="${machine}" --register=no --directory="${rootfs}" \
-          /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 "$@"
+          /usr/bin/qemu-aarch64-static /usr/bin/env TERM=dumb SYSTEMD_COLORS=0 QEMU_CPU="${QEMU_CPU}" "$@"
       fi
       ;;
   esac

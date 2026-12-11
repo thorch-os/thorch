@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <QColor>
+#include <QFileSystemWatcher>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
@@ -15,6 +17,20 @@ class ToolsBackend : public QObject
     Q_OBJECT
     QML_ELEMENT
 
+    // Live theme & dynamic accent
+    Q_PROPERTY(QString themeId READ themeId NOTIFY themeChanged)
+    Q_PROPERTY(bool isLightTheme READ isLightTheme NOTIFY themeChanged)
+    Q_PROPERTY(QColor surfaceCanvas READ surfaceCanvas NOTIFY themeChanged)
+    Q_PROPERTY(QColor surfaceCard READ surfaceCard NOTIFY themeChanged)
+    Q_PROPERTY(QColor surfaceElevated READ surfaceElevated NOTIFY themeChanged)
+    Q_PROPERTY(QColor borderHairline READ borderHairline NOTIFY themeChanged)
+    Q_PROPERTY(QColor textPrimary READ textPrimary NOTIFY themeChanged)
+    Q_PROPERTY(QColor textMuted READ textMuted NOTIFY themeChanged)
+    Q_PROPERTY(QColor accentColor READ accentColor NOTIFY themeChanged)
+    Q_PROPERTY(QString accentHex READ accentHex NOTIFY themeChanged)
+    Q_PROPERTY(QColor accentSoftColor READ accentSoftColor NOTIFY themeChanged)
+    Q_PROPERTY(QColor accentTextColor READ accentTextColor NOTIFY themeChanged)
+
     // Overview & system status
     Q_PROPERTY(QString hostname READ hostname NOTIFY overviewChanged)
     Q_PROPERTY(QString kernelRelease READ kernelRelease NOTIFY overviewChanged)
@@ -26,8 +42,11 @@ class ToolsBackend : public QObject
     Q_PROPERTY(QString bootStatusText READ bootStatusText NOTIFY overviewChanged)
     Q_PROPERTY(bool sshEnabled READ sshEnabled NOTIFY overviewChanged)
     Q_PROPERTY(bool usbNetworkEnabled READ usbNetworkEnabled NOTIFY overviewChanged)
+    Q_PROPERTY(bool serviceToggleBusy READ serviceToggleBusy NOTIFY overviewChanged)
     Q_PROPERTY(bool bazaarAvailable READ bazaarAvailable NOTIFY overviewChanged)
     Q_PROPERTY(bool waydroidInstalled READ waydroidInstalled NOTIFY overviewChanged)
+    Q_PROPERTY(QString perfProfile READ perfProfile NOTIFY overviewChanged)
+    Q_PROPERTY(bool controllerMouseEnabled READ controllerMouseEnabled NOTIFY overviewChanged)
     Q_PROPERTY(QString actionStatus READ actionStatus NOTIFY actionStatusChanged)
 
     // Internal storage installer
@@ -84,9 +103,31 @@ class ToolsBackend : public QObject
     Q_PROPERTY(QString padMessage READ padMessage NOTIFY padChanged)
     Q_PROPERTY(QString padError READ padError NOTIFY padChanged)
 
+    // First-tap Steam / Heroic GUI bootstrap
+    Q_PROPERTY(bool bootstrapRunning READ bootstrapRunning NOTIFY bootstrapChanged)
+    Q_PROPERTY(bool bootstrapSucceeded READ bootstrapSucceeded NOTIFY bootstrapChanged)
+    Q_PROPERTY(QString bootstrapTitle READ bootstrapTitle NOTIFY bootstrapChanged)
+    Q_PROPERTY(QString bootstrapStepLabel READ bootstrapStepLabel NOTIFY bootstrapChanged)
+    Q_PROPERTY(double bootstrapProgress READ bootstrapProgress NOTIFY bootstrapChanged)
+    Q_PROPERTY(QString bootstrapLog READ bootstrapLog NOTIFY bootstrapChanged)
+    Q_PROPERTY(QString bootstrapError READ bootstrapError NOTIFY bootstrapChanged)
+
 public:
     explicit ToolsBackend(QObject *parent = nullptr);
     ~ToolsBackend() override;
+
+    QString themeId() const { return m_themeId; }
+    bool isLightTheme() const { return m_isLightTheme; }
+    QColor surfaceCanvas() const { return m_surfaceCanvas; }
+    QColor surfaceCard() const { return m_surfaceCard; }
+    QColor surfaceElevated() const { return m_surfaceElevated; }
+    QColor borderHairline() const { return m_borderHairline; }
+    QColor textPrimary() const { return m_textPrimary; }
+    QColor textMuted() const { return m_textMuted; }
+    QColor accentColor() const { return m_accentColor; }
+    QString accentHex() const { return m_accentHex; }
+    QColor accentSoftColor() const { return m_accentSoftColor; }
+    QColor accentTextColor() const { return m_accentTextColor; }
 
     QString hostname() const { return m_hostname; }
     QString kernelRelease() const { return m_kernelRelease; }
@@ -98,8 +139,11 @@ public:
     QString bootStatusText() const { return m_bootStatusText; }
     bool sshEnabled() const { return m_sshEnabled; }
     bool usbNetworkEnabled() const { return m_usbNetworkEnabled; }
+    bool serviceToggleBusy() const { return m_serviceToggleBusy; }
     bool bazaarAvailable() const { return m_bazaarAvailable; }
     bool waydroidInstalled() const { return m_waydroidInstalled; }
+    QString perfProfile() const { return m_perfProfile; }
+    bool controllerMouseEnabled() const { return m_controllerMouseEnabled; }
     QString actionStatus() const { return m_actionStatus; }
 
     bool storageProbing() const { return m_storageProbing; }
@@ -153,10 +197,24 @@ public:
     QString padMessage() const { return m_padMessage; }
     QString padError() const { return m_padError; }
 
+    bool bootstrapRunning() const { return m_bootstrapRunning; }
+    bool bootstrapSucceeded() const { return m_bootstrapSucceeded; }
+    QString bootstrapTitle() const { return m_bootstrapTitle; }
+    QString bootstrapStepLabel() const { return m_bootstrapStepLabel; }
+    double bootstrapProgress() const { return m_bootstrapProgress; }
+    QString bootstrapLog() const { return m_bootstrapLog; }
+    QString bootstrapError() const { return m_bootstrapError; }
+
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void refreshOverview();
 
+    Q_INVOKABLE void setTheme(const QString &themeId);
+    Q_INVOKABLE void setAccentColor(const QString &hexColor);
+    Q_INVOKABLE void syncStickLedToAccent();
+
     Q_INVOKABLE void openHardwareSettings();
+    Q_INVOKABLE void setPerfProfile(const QString &profile);
+    Q_INVOKABLE void toggleControllerMouse();
     Q_INVOKABLE void runDisplaySetup();
     Q_INVOKABLE void switchSession(const QString &mode);
     Q_INVOKABLE void launchFirstboot();
@@ -188,22 +246,57 @@ public:
     Q_INVOKABLE void toggleSsh();
     Q_INVOKABLE void toggleUsbNetwork();
 
+    Q_INVOKABLE void startBootstrap(const QString &target, bool exitOnSuccess = true);
+    Q_INVOKABLE void cancelBootstrap();
+
 Q_SIGNALS:
+    void themeChanged();
     void overviewChanged();
     void actionStatusChanged();
     void storageChanged();
     void installChanged();
     void ablChanged();
     void padChanged();
+    void bootstrapChanged();
+    void bootstrapExitRequested(int exitCode);
 
 private:
+    struct BootstrapStep {
+        QString label;
+        QString program;
+        QStringList args;
+        double startProgress;
+        double endProgress;
+    };
+
+    void setupThemeWatcher();
+    void reloadThemeFromKdeglobals();
     void setActionStatus(const QString &message);
     void appendInstallLog(const QString &chunk);
+    void appendBootstrapLog(const QString &chunk);
+    void runNextBootstrapStep();
     void runAblAction(const QStringList &args, const QString &busyLabel);
     void runGamepadOneShot(const QStringList &args, const QString &successMessage);
+    void runQuicksettingToggle(const QString &setting, const QString &label);
     void launchInTerminal(const QString &program);
     void parsePadOutput(const QString &chunk);
     void applyPadJson(const QJsonObject &obj);
+
+    QFileSystemWatcher m_themeWatcher;
+    QTimer m_themeReloadTimer;
+    QString m_kdeglobalsPath;
+    QString m_themeId = QStringLiteral("slate-dark");
+    bool m_isLightTheme = false;
+    QColor m_surfaceCanvas = QColor(QStringLiteral("#13161B"));
+    QColor m_surfaceCard = QColor(QStringLiteral("#1B2028"));
+    QColor m_surfaceElevated = QColor(QStringLiteral("#242B35"));
+    QColor m_borderHairline = QColor(QStringLiteral("#2E3745"));
+    QColor m_textPrimary = QColor(QStringLiteral("#F2F5F9"));
+    QColor m_textMuted = QColor(QStringLiteral("#9AA4B2"));
+    QColor m_accentColor = QColor(QStringLiteral("#3B82F6"));
+    QString m_accentHex = QStringLiteral("#3B82F6");
+    QColor m_accentSoftColor = QColor(59, 130, 246, 48);
+    QColor m_accentTextColor = QColor(QStringLiteral("#FFFFFF"));
 
     QString m_hostname;
     QString m_kernelRelease;
@@ -215,8 +308,11 @@ private:
     QString m_bootStatusText;
     bool m_sshEnabled = false;
     bool m_usbNetworkEnabled = false;
+    bool m_serviceToggleBusy = false;
     bool m_bazaarAvailable = false;
     bool m_waydroidInstalled = false;
+    QString m_perfProfile = QStringLiteral("balanced");
+    bool m_controllerMouseEnabled = true;
     QString m_actionStatus;
 
     bool m_storageProbing = false;
@@ -274,4 +370,16 @@ private:
     QString m_padOutBuffer;
     QPointer<QProcess> m_padProc;
     QTimer m_padHeartbeatTimer;
+
+    bool m_bootstrapRunning = false;
+    bool m_bootstrapSucceeded = false;
+    bool m_bootstrapExitOnSuccess = true;
+    QString m_bootstrapTitle;
+    QString m_bootstrapStepLabel;
+    double m_bootstrapProgress = 0.0;
+    QStringList m_bootstrapLines;
+    QString m_bootstrapLog;
+    QString m_bootstrapError;
+    QList<BootstrapStep> m_bootstrapQueue;
+    QPointer<QProcess> m_bootstrapProc;
 };

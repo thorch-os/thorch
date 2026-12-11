@@ -2,12 +2,12 @@
 
 pkgname=thorch-bsp
 pkgver=1
-pkgrel=43
+pkgrel=45
 pkgdesc='Thorch AYN Thor boot and board support package'
 arch=(aarch64)
 url='https://github.com/thorch-os/thorch'
 license=(GPL-2.0-only GPL-2.0-or-later BSD-3-Clause custom)
-depends=(bash coreutils diffutils dnsmasq dosfstools e2fsprogs file findutils grep gzip iproute2 iw kmod libarchive libpulse mtools networkmanager openssh pacman procps-ng python rfkill scx-scheds sudo systemd thorch-firmware-sm8550 thorch-openabl util-linux wireless-regdb zram-generator)
+depends=(bash coreutils diffutils dnsmasq dosfstools e2fsprogs file findutils grep gzip iproute2 iw kmod libarchive libpulse mtools networkmanager openssh pacman procps-ng python rfkill scx-scheds sudo systemd thorch-firmware-sm8550 thorch-openabl util-linux wireless-regdb wpa_supplicant zram-generator)
 makedepends=(rust)
 backup=(
   etc/sudoers.d/20-thorch-wheel
@@ -66,6 +66,7 @@ package() {
   chmod 755 "${pkgdir}/usr/bin/thorch-hardwarectl"
   chmod 755 "${pkgdir}/usr/bin/thorch-lavd-mode"
   install -Dm755 "${srcdir}/thorch-inputd" "${pkgdir}/usr/bin/thorch-inputd"
+  chmod 755 "${pkgdir}/usr/bin/thorch-mousectl"
   chmod 755 "${pkgdir}/usr/bin/thorch-rgb"
   chmod 755 "${pkgdir}/usr/bin/thorch-fancontrol"
   chmod 755 "${pkgdir}/usr/bin/thorch-quicksetting-toggle"

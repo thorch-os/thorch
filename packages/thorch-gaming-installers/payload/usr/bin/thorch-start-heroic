@@ -4,11 +4,25 @@ set -euo pipefail
 heroic_base="${HEROIC_BASE:-${HOME}/.local/share/heroic-arm64}"
 heroic_bin=""
 
-for candidate in "${heroic_base}"/Heroic*/heroic "${heroic_base}"/heroic; do
-  [[ -x "${candidate}" ]] || continue
-  heroic_bin="${candidate}"
-  break
-done
+find_heroic_bin() {
+  local candidate
+  heroic_bin=""
+  for candidate in "${heroic_base}"/Heroic*/heroic "${heroic_base}"/heroic; do
+    [[ -x "${candidate}" ]] || continue
+    heroic_bin="${candidate}"
+    break
+  done
+}
+
+find_heroic_bin
+
+if [[ -z "${heroic_bin}" ]] &&
+    [[ "${THORCH_HEROIC_NO_AUTO_BOOTSTRAP:-0}" != "1" ]] &&
+    [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] &&
+    [[ -x /usr/bin/thorch-tools ]]; then
+  /usr/bin/thorch-tools --bootstrap-heroic || exit $?
+  find_heroic_bin
+fi
 
 if [[ -z "${heroic_bin}" ]]; then
   echo "Heroic is not installed. Run thorch-install-heroic-arm64 first." >&2

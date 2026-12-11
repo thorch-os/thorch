@@ -15,7 +15,7 @@ wget_retry=(
 )
 mkdir -p "${steam_root}" "${steam_root}/package" "${HOME}/.steam"
 if [[ -z "${steam_branch}" ]]; then
-  steam_branch="publicbeta"
+  steam_branch="steamdeck_stable"
 fi
 echo "${steam_branch}" > "${steam_root}/package/beta"
 
@@ -92,13 +92,67 @@ validate_steam_arm64_runtime_links() {
   command -v ldd >/dev/null 2>&1 || return 0
 
   missing="$(
-    LD_LIBRARY_PATH="${steam_root}/lib/aarch64-linux-gnu" \
+    LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu" \
       ldd "${steamui}" 2>/dev/null | awk '/not found/ {print}'
   )"
   [[ -z "${missing}" ]] || {
     printf 'Steam ARM64 runtime still has unresolved libraries:\n%s\n' "${missing}" >&2
     return 1
   }
+}
+
+cleanup_windows_backslash_dirs() {
+  find "${steam_root}" -maxdepth 2 -name '*\\*' -exec rm -rf -- {} + 2>/dev/null || true
+}
+
+bootstrap_steam_arm64_client() {
+  local pass steam_bin steamui
+
+  steam_bin="${steam_root}/steamrtarm64/steam"
+  steamui="${steam_root}/steamrtarm64/steamui.so"
+
+  [[ "${THORCH_STEAM_SKIP_BOOTSTRAP:-0}" == "1" ]] && return 0
+  [[ -x "${steam_bin}" ]] || return 0
+
+  if [[ "${THORCH_STEAM_FORCE_BOOTSTRAP:-0}" != "1" && -f "${steamui}" ]] && command -v ldd >/dev/null 2>&1; then
+    if ! LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu" \
+        ldd "${steamui}" 2>/dev/null | grep -q 'not found'; then
+      return 0
+    fi
+  fi
+
+  for pass in 1 2; do
+    echo "Bootstrapping Steam ARM64 client codecs and runtime libraries (pass ${pass}/2)..."
+    if command -v xvfb-run >/dev/null 2>&1; then
+      LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu" \
+      PATH="${support_bin_dir}:${PATH}" \
+      STEAM_BASE_FOLDER="${steam_root}" \
+      LANG="${LANG:-C.UTF-8}" \
+      LC_ALL="${LC_ALL:-C.UTF-8}" \
+        timeout 180 xvfb-run -a "${steam_bin}" -exitsteam || true
+    elif [[ -n "${DISPLAY:-}" ]]; then
+      LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu" \
+      PATH="${support_bin_dir}:${PATH}" \
+      STEAM_BASE_FOLDER="${steam_root}" \
+      LANG="${LANG:-C.UTF-8}" \
+      LC_ALL="${LC_ALL:-C.UTF-8}" \
+        timeout 180 "${steam_bin}" -exitsteam || true
+    else
+      echo "Warning: neither xvfb-run nor DISPLAY is set; skipping headless Steam bootstrap." >&2
+      return 0
+    fi
+
+    cleanup_windows_backslash_dirs
+    chmod +x "${steam_bin}" 2>/dev/null || true
+    repair_steam_arm64_runtime_links
+
+    if [[ -f "${steamui}" ]] && command -v ldd >/dev/null 2>&1; then
+      if ! LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu" \
+          ldd "${steamui}" 2>/dev/null | grep -q 'not found'; then
+        break
+      fi
+    fi
+  done
 }
 
 link_first_existing() {
@@ -373,7 +427,7 @@ fi
 if [[ ! -d "${steam_root}/steam-runtime-steamrt-arm64" ]]; then
   runtime_archive="${steam_root}/steam-runtime-steamrt-arm64.tar.xz"
   runtime_partial="${runtime_archive}.part"
-  runtime_url="${THORCH_STEAM_RUNTIME_URL:-https://repo.steampowered.com/steamrt3c/images/latest-public-beta/steam-runtime-steamrt-arm64.tar.xz}"
+  runtime_url="${THORCH_STEAM_RUNTIME_URL:-https://repo.steampowered.com/steamrt3c/images/latest-public-stable/steam-runtime-steamrt-arm64.tar.xz}"
   runtime_resolved_url="${runtime_url}"
   case "${runtime_url}" in
     https://repo.steampowered.com/steamrt3c/images/latest-*/steam-runtime-steamrt-arm64.tar.xz)
@@ -403,7 +457,7 @@ fi
 
 repair_steam_arm64_runtime_links
 
-if [[ ! -d "${steam_root}/steamrtarm64" ]]; then
+if [[ ! -x "${steam_root}/steamrtarm64/steam" ]]; then
   manifest_url="${THORCH_STEAM_MANIFEST_URL:-https://client-update.fastly.steamstatic.com/steam_client_${steam_branch}_linuxarm64}"
   manifest="$(curl -fsSL "${manifest_url}" | strings)"
   target_file="$(printf '%s\n' "${manifest}" | grep -Eo 'bins_linuxarm64_linuxarm64\.zip\.[^"]+' | grep -v '\.vz\.' | head -n1)"
@@ -411,13 +465,14 @@ if [[ ! -d "${steam_root}/steamrtarm64" ]]; then
   wget -c "${wget_retry[@]}" -O "${steam_root}/linuxarm64.zip" "https://client-update.steamstatic.com/${target_file}"
   unzip -o "${steam_root}/linuxarm64.zip" -d "${steam_root}"
   rm -f "${steam_root}/linuxarm64.zip"
+  cleanup_windows_backslash_dirs
   chmod +x "${steam_root}/steamrtarm64/steam"
 fi
 
-repair_steam_arm64_runtime_links
-validate_steam_arm64_runtime_links
 ensure_steam_links
 install_steam_registry
+install_steamos_compat_stubs
+repair_steam_arm64_runtime_links
 mkdir -p "${steam_root}/steamrtarm64/bin"
 if [[ -x "${steam_root}/linuxarm64/steam-launch-wrapper" ]]; then
   replace_symlink ../linuxarm64/steam-launch-wrapper "${steam_root}/steamrtarm64/steam-launch-wrapper" || true
@@ -429,7 +484,9 @@ elif command -v thorch-repair-steam-arm64 >/dev/null 2>&1; then
 fi
 replace_symlink ../vgui2_s.so "${steam_root}/steamrtarm64/bin/vgui2_s.dll" || true
 replace_symlink ../filesystem_stdio.so "${steam_root}/steamrtarm64/bin/FileSystem_Steam.dll" || true
+bootstrap_steam_arm64_client
+repair_steam_arm64_runtime_links
+validate_steam_arm64_runtime_links
 install_steam_icon
-install_steamos_compat_stubs
 install_guest_freedreno
 echo "Steam ARM64 setup complete."

@@ -8,17 +8,17 @@ compat_dir="${steam_root}/compatibilitytools.d"
 # verified archive immediately after an atomic install.
 download_dir="${THORCH_PROTON_DOWNLOAD_DIR:-${steam_root}/.thorch-downloads}"
 
-cachyos_version="${THORCH_PROTON_CACHYOS_VERSION:-11.0-20260702-slr}"
+cachyos_version="${THORCH_PROTON_CACHYOS_VERSION:-11.0-20261015-slr}"
 cachyos_archive="${THORCH_PROTON_CACHYOS_ARCHIVE:-proton-cachyos-${cachyos_version}-arm64.tar.xz}"
 cachyos_dir="${THORCH_PROTON_CACHYOS_DIR:-proton-cachyos-${cachyos_version}-arm64}"
 cachyos_url="${THORCH_PROTON_CACHYOS_URL:-https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-${cachyos_version}/${cachyos_archive}}"
-cachyos_sha256="${THORCH_PROTON_CACHYOS_SHA256:-5285c18df262984c2b89218c477216fecc9bbb3fc898aeed39a9bd1f9ff8fb1c}"
+cachyos_sha256="${THORCH_PROTON_CACHYOS_SHA256:-c2849f62026a494bf6a43a36b35a63b3b796d480d141eea125d117b40f0f4107}"
 
-ge_version="${THORCH_PROTON_GE_VERSION:-GE-Proton11-1}"
+ge_version="${THORCH_PROTON_GE_VERSION:-GE-Proton11-17}"
 ge_archive="${THORCH_PROTON_GE_ARCHIVE:-${ge_version}-aarch64.tar.gz}"
 ge_dir="${THORCH_PROTON_GE_DIR:-${ge_version}-aarch64}"
 ge_url="${THORCH_PROTON_GE_URL:-https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${ge_version}/${ge_archive}}"
-ge_sha256="${THORCH_PROTON_GE_SHA256:-ce31b73ed00871f42570a8e721336c2ad3d12a245db8b65281d325ef0c3cf96d}"
+ge_sha256="${THORCH_PROTON_GE_SHA256:-7e1db4ebbea58f0240652703c58ec32d9c6dc57f9650a2670906295f3d917bcc}"
 
 staging_dirs=()
 cleanup() {

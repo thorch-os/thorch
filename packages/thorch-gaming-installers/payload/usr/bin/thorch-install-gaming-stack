@@ -13,7 +13,7 @@ install_root_packages() {
   local pkg
   local install_ok=0
 
-  for pkg in thorch-gamescope thorch-mangohud thorch-gamepadcalibration lsb-release vulkan-tools xorg-xwininfo; do
+  for pkg in thorch-gamescope thorch-mangohud thorch-gamepadcalibration lsb-release sdl3_image vulkan-tools xorg-server-xvfb xorg-xwininfo; do
     if pacman -Si "${pkg}" >/dev/null 2>&1 && ! pacman -Q "${pkg}" >/dev/null 2>&1; then
       packages+=("${pkg}")
     fi

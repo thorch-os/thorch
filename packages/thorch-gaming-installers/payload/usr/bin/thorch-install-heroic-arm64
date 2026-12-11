@@ -2,7 +2,17 @@
 set -euo pipefail
 
 heroic_base="${HEROIC_BASE:-${HOME}/.local/share/heroic-arm64}"
-heroic_tar_url="${HEROIC_TAR_URL:-https://codeberg.org/trescenzi/rocknix-ports/raw/branch/main/heroic/Heroic-2.21.0-linux-arm64.tar.xz}"
+heroic_default_url="https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-linux-arm64.tar.xz"
+heroic_tar_url="${HEROIC_TAR_URL:-${heroic_default_url}}"
+if [[ -z "${HEROIC_TAR_SHA256+x}" ]]; then
+  if [[ "${heroic_tar_url}" == "${heroic_default_url}" ]]; then
+    heroic_tar_sha256="f1129cb27f21337a2fc8dd24a0e849b133e5f6e2766aedcd9180f56a8675179c"
+  else
+    heroic_tar_sha256=""
+  fi
+else
+  heroic_tar_sha256="${HEROIC_TAR_SHA256}"
+fi
 heroic_bin=""
 
 resolve_heroic_bin() {
@@ -22,12 +32,18 @@ if ! resolve_heroic_bin; then
     echo "Heroic install is already running. Try again in a few seconds." >&2
     exit 1
   fi
-  trap 'rmdir "${lock_dir}" 2>/dev/null || true' EXIT
-
   tmp_archive="$(mktemp --suffix=.tar.xz)"
   trap 'rm -f "${tmp_archive}"; rmdir "${lock_dir}" 2>/dev/null || true' EXIT
+
   mkdir -p "${heroic_base}"
   wget -c -t 5 -O "${tmp_archive}" "${heroic_tar_url}"
+  if [[ -n "${heroic_tar_sha256}" ]]; then
+    if ! printf '%s  %s\n' "${heroic_tar_sha256}" "${tmp_archive}" | sha256sum -c - >/dev/null; then
+      echo "Heroic download checksum verification failed." >&2
+      exit 1
+    fi
+  fi
+
   rm -rf "${heroic_base}/Heroic-Games-Launcher"
   tar -xJf "${tmp_archive}" -C "${heroic_base}"
   resolve_heroic_bin || {

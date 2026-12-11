@@ -3,8 +3,14 @@ set -euo pipefail
 
 sysfs_root="${THORCH_HW_DEFAULTS_SYSFS_ROOT:-/sys}"
 cpu_boost_setting="${THORCH_CPU_BOOST:-1}"
+cpu_underclock_setting="${THORCH_CPU_UNDERCLOCK:-none}"
+cpu_max_policy0_setting="${THORCH_CPU_MAX_POLICY0:-0}"
+cpu_max_policy3_setting="${THORCH_CPU_MAX_POLICY3:-0}"
+cpu_max_policy7_setting="${THORCH_CPU_MAX_POLICY7:-0}"
 cpu_governor_setting="${THORCH_CPU_GOVERNOR:-performance}"
 gpu_governor_setting="${THORCH_GPU_GOVERNOR:-simple_ondemand}"
+gpu_min_mhz_setting="${THORCH_GPU_MIN_MHZ:-0}"
+gpu_max_mhz_setting="${THORCH_GPU_MAX_MHZ:-0}"
 gpu_devfreq_path="${THORCH_GPU_DEVFREQ_PATH:-}"
 disable_cpu0_idle_state1_setting="${THORCH_DISABLE_CPU0_IDLE_STATE1:-1}"
 
@@ -17,6 +23,10 @@ boolean_to_sysfs() {
       printf '0'
       ;;
   esac
+}
+
+is_uint() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]]
 }
 
 file_has_text() {
@@ -102,10 +112,14 @@ gpu_devfreq_paths() {
 }
 
 policy_max_frequency() {
-  local policy="$1"
-  local file token max=0
+  local policy="$1" include_boost="${2:-1}"
+  local file token max=0 files=(scaling_available_frequencies cpuinfo_max_freq)
 
-  for file in cpuinfo_max_freq scaling_boost_frequencies scaling_available_frequencies; do
+  if [[ "${include_boost}" == "1" ]]; then
+    files=(cpuinfo_max_freq scaling_boost_frequencies scaling_available_frequencies)
+  fi
+
+  for file in "${files[@]}"; do
     [[ -r "${policy}/${file}" ]] || continue
     while IFS= read -r token; do
       [[ "${token}" =~ ^[0-9]+$ ]] || continue
@@ -114,6 +128,95 @@ policy_max_frequency() {
   done
 
   (( max > 0 )) && printf '%s\n' "${max}"
+}
+
+snap_policy_frequency() {
+  local policy="$1" target="$2" boost_enabled="$3"
+  local file token best="" best_diff="" min_freq="" max_freq=0
+  local -a files=(scaling_available_frequencies)
+
+  if [[ "${boost_enabled}" == "1" ]]; then
+    files+=(scaling_boost_frequencies)
+  fi
+
+  for file in "${files[@]}"; do
+    [[ -r "${policy}/${file}" ]] || continue
+    while IFS= read -r token; do
+      is_uint "${token}" || continue
+      if [[ -z "${min_freq}" ]] || (( token < min_freq )); then
+        min_freq="${token}"
+      fi
+      (( token > max_freq )) && max_freq="${token}"
+      local diff=$(( token > target ? token - target : target - token ))
+      if [[ -z "${best_diff}" ]] || (( diff < best_diff )) || (( diff == best_diff && token > best )); then
+        best="${token}"
+        best_diff="${diff}"
+      fi
+    done < <(tr '[:space:]' '\n' < "${policy}/${file}")
+  done
+
+  if [[ -n "${best}" ]]; then
+    printf '%s\n' "${best}"
+    return 0
+  fi
+
+  # Fallback when fake-sysfs only provides cpuinfo_max_freq.
+  max_freq="$(policy_max_frequency "${policy}" "${boost_enabled}")"
+  if [[ -n "${max_freq}" ]]; then
+    if (( target > 0 && target < max_freq )); then
+      printf '%s\n' "${target}"
+    else
+      printf '%s\n' "${max_freq}"
+    fi
+  fi
+}
+
+preset_khz_for_policy() {
+  local policy_name="$1" boost_enabled="$2"
+  case "${cpu_underclock_setting}" in
+    small)
+      case "${policy_name}" in
+        policy0) printf '2016000\n' ;;
+        policy3|policy4) printf '2323200\n' ;;
+        policy7) printf '2476800\n' ;;
+        *) printf '0\n' ;;
+      esac
+      ;;
+    medium)
+      case "${policy_name}" in
+        policy0) printf '1555200\n' ;;
+        policy3|policy4) printf '2054400\n' ;;
+        policy7) printf '2092800\n' ;;
+        *) printf '0\n' ;;
+      esac
+      ;;
+    large)
+      case "${policy_name}" in
+        policy0) printf '1459200\n' ;;
+        policy3|policy4) printf '1785600\n' ;;
+        policy7) printf '1843200\n' ;;
+        *) printf '0\n' ;;
+      esac
+      ;;
+    custom)
+      case "${policy_name}" in
+        policy0) is_uint "${cpu_max_policy0_setting}" && printf '%s\n' "${cpu_max_policy0_setting}" || printf '0\n' ;;
+        policy3|policy4) is_uint "${cpu_max_policy3_setting}" && printf '%s\n' "${cpu_max_policy3_setting}" || printf '0\n' ;;
+        policy7) is_uint "${cpu_max_policy7_setting}" && printf '%s\n' "${cpu_max_policy7_setting}" || printf '0\n' ;;
+        *) printf '0\n' ;;
+      esac
+      ;;
+    none|*)
+      if [[ "${THORCH_CPU_APPLY_NONBOOST_MAX:-0}" == "1" && "${boost_enabled}" == "0" ]]; then
+        case "${policy_name}" in
+          policy7) printf '2956800\n' ;;
+          *) printf '0\n' ;;
+        esac
+      else
+        printf '0\n'
+      fi
+      ;;
+  esac
 }
 
 apply_cpu_boost() {
@@ -126,18 +229,95 @@ apply_cpu_boost() {
 }
 
 apply_cpu_max_freq() {
-  local policy max_freq max_path
+  local boost_enabled policy policy_name requested max_freq max_path
 
-  [[ "$(boolean_to_sysfs "${cpu_boost_setting}")" == "1" ]] || return 0
+  boost_enabled="$(boolean_to_sysfs "${cpu_boost_setting}")"
 
   while IFS= read -r policy; do
     [[ -n "${policy}" ]] || continue
     max_path="${policy}/scaling_max_freq"
     [[ -w "${max_path}" ]] || continue
-    max_freq="$(policy_max_frequency "${policy}")"
+    policy_name="$(basename "${policy}")"
+    requested="$(preset_khz_for_policy "${policy_name}" "${boost_enabled}")"
+
+    if (( requested > 0 )); then
+      max_freq="$(snap_policy_frequency "${policy}" "${requested}" "${boost_enabled}")"
+    elif [[ "${boost_enabled}" == "1" ]]; then
+      max_freq="$(policy_max_frequency "${policy}" 1)"
+    elif [[ "${THORCH_CPU_UNDERCLOCK+x}" != "" && "${cpu_underclock_setting}" == "custom" ]]; then
+      max_freq="$(policy_max_frequency "${policy}" 0)"
+    else
+      continue
+    fi
+
     [[ -n "${max_freq}" ]] || continue
     write_sysfs "${max_path}" "${max_freq}" || true
   done < <(cpu_policy_paths)
+}
+
+snap_gpu_freq_hz() {
+  local gpu="$1" target_mhz="$2" fallback="$3"
+  local target_hz=$(( target_mhz * 1000000 ))
+  local token best="" best_diff="" min_hz="" max_hz=""
+
+  [[ -r "${gpu}/available_frequencies" ]] || return 1
+  while IFS= read -r token; do
+    is_uint "${token}" || continue
+    if [[ -z "${min_hz}" ]] || (( token < min_hz )); then
+      min_hz="${token}"
+    fi
+    if [[ -z "${max_hz}" ]] || (( token > max_hz )); then
+      max_hz="${token}"
+    fi
+    if (( target_mhz > 0 )); then
+      local diff=$(( token > target_hz ? token - target_hz : target_hz - token ))
+      if [[ -z "${best_diff}" ]] || (( diff < best_diff )) || (( diff == best_diff && token > best )); then
+        best="${token}"
+        best_diff="${diff}"
+      fi
+    fi
+  done < <(tr '[:space:]' '\n' < "${gpu}/available_frequencies")
+
+  if (( target_mhz == 0 )); then
+    if [[ "${fallback}" == "min" ]]; then
+      printf '%s\n' "${min_hz}"
+    else
+      printf '%s\n' "${max_hz}"
+    fi
+    return 0
+  fi
+
+  [[ -n "${best}" ]] && printf '%s\n' "${best}"
+}
+
+apply_gpu_freq_range() {
+  local gpu req_min req_max avail_min min_hz max_hz
+
+  req_min="${gpu_min_mhz_setting}"
+  req_max="${gpu_max_mhz_setting}"
+  is_uint "${req_min}" || req_min=0
+  is_uint "${req_max}" || req_max=0
+
+  # Preserve callers that only override governors without GPU clock sysfs.
+  if [[ -z "${THORCH_GPU_MIN_MHZ+x}" && -z "${THORCH_GPU_MAX_MHZ+x}" ]]; then
+    return 0
+  fi
+
+  while IFS= read -r gpu; do
+    [[ -n "${gpu}" ]] || continue
+    [[ -r "${gpu}/available_frequencies" && -w "${gpu}/min_freq" && -w "${gpu}/max_freq" ]] || continue
+    avail_min="$(snap_gpu_freq_hz "${gpu}" 0 min || true)"
+    min_hz="$(snap_gpu_freq_hz "${gpu}" "${req_min}" min || true)"
+    max_hz="$(snap_gpu_freq_hz "${gpu}" "${req_max}" max || true)"
+    [[ -n "${avail_min}" && -n "${min_hz}" && -n "${max_hz}" ]] || continue
+    if (( min_hz > max_hz )); then
+      min_hz="${max_hz}"
+    fi
+    # Lower min_freq before changing max_freq so kernel devfreq never rejects EINVAL.
+    write_sysfs "${gpu}/min_freq" "${avail_min}" || true
+    write_sysfs "${gpu}/max_freq" "${max_hz}" || true
+    write_sysfs "${gpu}/min_freq" "${min_hz}" || true
+  done < <(gpu_devfreq_paths)
 }
 
 apply_cpu_governor() {
@@ -198,10 +378,16 @@ status_governors() {
   while IFS= read -r policy; do
     [[ -n "${policy}" && -r "${policy}/scaling_governor" ]] || continue
     printf '%s/scaling_governor=%s\n' "${policy}" "$(cat "${policy}/scaling_governor")"
+    if [[ -r "${policy}/scaling_max_freq" ]]; then
+      printf '%s/scaling_max_freq=%s\n' "${policy}" "$(cat "${policy}/scaling_max_freq")"
+    fi
   done < <(cpu_policy_paths)
   while IFS= read -r gpu; do
     [[ -n "${gpu}" && -r "${gpu}/governor" ]] || continue
     printf '%s/governor=%s\n' "${gpu}" "$(cat "${gpu}/governor")"
+    if [[ -r "${gpu}/min_freq" && -r "${gpu}/max_freq" ]]; then
+      printf '%s/freq_range=%s..%s\n' "${gpu}" "$(cat "${gpu}/min_freq")" "$(cat "${gpu}/max_freq")"
+    fi
   done < <(gpu_devfreq_paths)
 }
 
@@ -220,6 +406,7 @@ case "${1:-apply}" in
     apply_cpu_max_freq
     apply_cpu_governor
     apply_gpu_governor
+    apply_gpu_freq_range
     ;;
   status)
     status_defaults

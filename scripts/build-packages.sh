@@ -856,7 +856,7 @@ for pkg in "${packages[@]}"; do
   install -d "${work_dir}/${pkg}" "${pkgdest}"
   rsync -a "${root}/packages/${pkg}/" "${work_dir}/${pkg}/"
   run_chroot "chown -R builder:builder /thorch-work/${pkg} /thorch-pkgdest"
-  package_env="env MAKEFLAGS=-j${THORCH_PACKAGE_JOBS} CMAKE_BUILD_PARALLEL_LEVEL=${THORCH_PACKAGE_JOBS} FEX_NINJA_JOBS=${FEX_NINJA_JOBS:-4} PKGDEST=/thorch-pkgdest THORCH_KERNEL_OUT_DIR=/thorch-input/${THORCH_KERNEL_OUT_DIR} THORCH_ROCKNIX_DIR=/thorch-input/${THORCH_ROCKNIX_DIR}"
+  package_env="env QEMU_CPU=${QEMU_CPU:-cortex-a76} MAKEFLAGS=-j${THORCH_PACKAGE_JOBS} CMAKE_BUILD_PARALLEL_LEVEL=${THORCH_PACKAGE_JOBS} FEX_NINJA_JOBS=${FEX_NINJA_JOBS:-4} PKGDEST=/thorch-pkgdest THORCH_KERNEL_OUT_DIR=/thorch-input/${THORCH_KERNEL_OUT_DIR} THORCH_ROCKNIX_DIR=/thorch-input/${THORCH_ROCKNIX_DIR}"
   if [[ "${distcc_active}" -eq 1 ]]; then
     run_chroot "install -d -o builder -g builder /tmp/distcc-builder"
     package_env+=" DISTCC_DIR=/tmp/distcc-builder DISTCC_HOSTS=${distcc_hosts_spec}"

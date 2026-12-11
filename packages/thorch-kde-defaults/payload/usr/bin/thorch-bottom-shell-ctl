@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cmd="${1:-toggle}"
+case "${cmd}" in
+  open|close|toggle) ;;
+  *)
+    printf 'Usage: %s [open|close|toggle]\n' "$0" >&2
+    exit 2
+    ;;
+esac
+
+if ! command -v dbus-send >/dev/null 2>&1; then
+  echo "dbus-send not found" >&2
+  exit 1
+fi
+
+if ! dbus-send --session --dest=org.thorch.BottomShell \
+    --type=method_call --print-reply /BottomShell \
+    "org.thorch.BottomShell.${cmd}" >/dev/null 2>&1; then
+  if [[ "${cmd}" != "close" && -x /usr/lib/thorch-bottom-shell ]]; then
+    nohup /usr/lib/thorch-bottom-shell >/dev/null 2>&1 &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      sleep 0.15
+      if dbus-send --session --dest=org.thorch.BottomShell \
+          --type=method_call --print-reply /BottomShell \
+          "org.thorch.BottomShell.${cmd}" >/dev/null 2>&1; then
+        exit 0
+      fi
+    done
+  fi
+  exit 1
+fi

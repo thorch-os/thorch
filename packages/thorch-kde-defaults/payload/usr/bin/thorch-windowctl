@@ -2,13 +2,13 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: thorch-windowctl move-active-top|move-active-bottom|swap-active" >&2
+  echo "usage: thorch-windowctl move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window" >&2
   exit 2
 }
 
 command_name="${1:-}"
 case "${command_name}" in
-  move-active-top|move-active-bottom|swap-active) ;;
+  move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window) ;;
   *) usage ;;
 esac
 
@@ -85,27 +85,68 @@ function isThorchUtilitySurface(window) {
 
     return identity.indexOf("thorch companion") !== -1 ||
         identity.indexOf("org.thorch.companionpanel") !== -1 ||
-        identity.indexOf("thorch action drawer") !== -1;
+        identity.indexOf("thorch action drawer") !== -1 ||
+        identity.indexOf("thorch bottom shell") !== -1 ||
+        identity.indexOf("thorch status bar") !== -1 ||
+        identity.indexOf("thorch control center") !== -1 ||
+        identity.indexOf("org.thorch.bottomshell") !== -1 ||
+        identity.indexOf("plasma-keyboard") !== -1 ||
+        identity.indexOf("org.kde.plasmashell") !== -1;
 }
 
 function isMovableWindow(window) {
     return window &&
+        !window.deleted &&
+        !window.minimized &&
         (window.normalWindow || window.dialog) &&
         !isThorchUtilitySurface(window);
+}
+
+function movableWindowsTopDown() {
+    const windows = workspace.stackingOrder || workspace.windowList();
+    const result = [];
+    for (let index = windows.length - 1; index >= 0; --index) {
+        if (isMovableWindow(windows[index])) {
+            result.push(windows[index]);
+        }
+    }
+    return result;
 }
 
 function activeMovableWindow() {
     if (isMovableWindow(workspace.activeWindow)) {
         return workspace.activeWindow;
     }
+    const ordered = movableWindowsTopDown();
+    return ordered.length > 0 ? ordered[0] : null;
+}
 
-    const windows = workspace.stackingOrder || workspace.windowList();
-    for (let index = windows.length - 1; index >= 0; --index) {
-        if (isMovableWindow(windows[index])) {
-            return windows[index];
+function topMovableOnOutput(name) {
+    const ordered = movableWindowsTopDown();
+    for (const candidate of ordered) {
+        if (outputName(candidate.output) === name) {
+            return candidate;
         }
     }
     return null;
+}
+
+function moveWindowToScreenPreserveFullscreen(window, destination) {
+    if (!window || !destination || window.output === destination) {
+        return;
+    }
+    const wasFullScreen = !!window.fullScreen;
+    try {
+        window.fullScreen = false;
+        workspace.sendClientToScreen(window, destination);
+        window.fullScreen = wasFullScreen;
+    } catch (error) {
+        console.warn("thorch-windowctl: could not move window: " + error);
+        try {
+            window.fullScreen = wasFullScreen;
+        } catch (restoreError) {
+        }
+    }
 }
 
 function destinationFor(window) {
@@ -128,25 +169,98 @@ function destinationFor(window) {
     return null;
 }
 
-const window = activeMovableWindow();
-if (!window) {
-    console.warn("thorch-windowctl: no active movable window found");
-} else {
-    const destination = destinationFor(window);
-    if (!destination) {
-        console.warn("thorch-windowctl: destination output is unavailable");
-    } else if (window.output !== destination) {
-        const wasFullScreen = !!window.fullScreen;
-        try {
+function snapHalf(window, side) {
+    const area = workspace.clientArea(KWin.MaximizeArea, window);
+    if (!area || area.width <= 0 || area.height <= 0) {
+        return;
+    }
+    try {
+        if (window.fullScreen) {
             window.fullScreen = false;
-            workspace.sendClientToScreen(window, destination);
-            window.fullScreen = wasFullScreen;
-        } catch (error) {
-            console.warn("thorch-windowctl: could not move the active window: " + error);
-            try {
-                window.fullScreen = wasFullScreen;
-            } catch (restoreError) {
+        }
+        if (typeof window.setMaximize === "function") {
+            window.setMaximize(false, false);
+        }
+        const halfW = Math.floor(area.width / 2);
+        const targetX = side === "left" ? area.x : area.x + halfW;
+        const targetW = side === "left" ? halfW : (area.width - halfW);
+        window.frameGeometry = {
+            x: targetX,
+            y: area.y,
+            width: targetW,
+            height: area.height
+        };
+        workspace.activeWindow = window;
+    } catch (error) {
+        console.warn("thorch-windowctl: could not snap window: " + error);
+    }
+}
+
+function toggleMaximizeWindow(window) {
+    try {
+        if (window.fullScreen) {
+            window.fullScreen = false;
+        }
+        const area = workspace.clientArea(KWin.MaximizeArea, window);
+        const geo = window.frameGeometry;
+        const alreadyMax = area && geo &&
+            Math.abs(geo.width - area.width) <= 6 &&
+            Math.abs(geo.height - area.height) <= 6;
+        if (typeof window.setMaximize === "function") {
+            window.setMaximize(!alreadyMax, !alreadyMax);
+        } else {
+            workspace.activeWindow = window;
+            if (typeof workspace.slotWindowMaximize === "function") {
+                workspace.slotWindowMaximize();
             }
+        }
+    } catch (error) {
+        console.warn("thorch-windowctl: could not toggle maximize: " + error);
+    }
+}
+
+if (commandName === "swap-screens") {
+    const topScreen = namedOutput(topOutputName);
+    const bottomScreen = namedOutput(bottomOutputName);
+    const topWin = topMovableOnOutput(topOutputName);
+    const bottomWin = topMovableOnOutput(bottomOutputName);
+    if (topWin && bottomWin && topWin !== bottomWin && topScreen && bottomScreen) {
+        moveWindowToScreenPreserveFullscreen(topWin, bottomScreen);
+        moveWindowToScreenPreserveFullscreen(bottomWin, topScreen);
+    } else {
+        const active = activeMovableWindow();
+        if (active) {
+            const dest = outputName(active.output) === topOutputName ? bottomScreen : topScreen;
+            moveWindowToScreenPreserveFullscreen(active, dest);
+        }
+    }
+} else if (commandName === "cycle-window") {
+    const ordered = movableWindowsTopDown();
+    if (ordered.length > 1) {
+        workspace.activeWindow = ordered[ordered.length - 1];
+    } else if (ordered.length === 1) {
+        workspace.activeWindow = ordered[0];
+    }
+} else {
+    const window = activeMovableWindow();
+    if (!window) {
+        console.warn("thorch-windowctl: no active movable window found");
+    } else if (commandName === "snap-left") {
+        snapHalf(window, "left");
+    } else if (commandName === "snap-right") {
+        snapHalf(window, "right");
+    } else if (commandName === "toggle-maximize") {
+        toggleMaximizeWindow(window);
+    } else if (commandName === "toggle-fullscreen") {
+        window.fullScreen = !window.fullScreen;
+    } else if (commandName === "close-active") {
+        window.closeWindow();
+    } else {
+        const destination = destinationFor(window);
+        if (!destination) {
+            console.warn("thorch-windowctl: destination output is unavailable");
+        } else {
+            moveWindowToScreenPreserveFullscreen(window, destination);
         }
     }
 }
@@ -177,12 +291,14 @@ loaded="$(timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadS
 }
 timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null
 
-# Script file loading is asynchronous in KWin. Keep this one-shot instance
-# alive after start(); the next action unloads the same fixed ID before loading
-# its replacement, so at most one idle action script exists.
-
 case "${command_name}" in
   move-active-top) echo "Moving the active window to ${top_output}." ;;
   move-active-bottom) echo "Moving the active window to ${bottom_output}." ;;
-  swap-active) echo "Moving the active window to the other display." ;;
+  swap-active|swap-screens) echo "Swapping windows between displays." ;;
+  snap-left) echo "Snapping the active window left." ;;
+  snap-right) echo "Snapping the active window right." ;;
+  toggle-maximize) echo "Toggling maximize on the active window." ;;
+  toggle-fullscreen) echo "Toggling fullscreen on the active window." ;;
+  close-active) echo "Closing the active window." ;;
+  cycle-window) echo "Cycling active window." ;;
 esac

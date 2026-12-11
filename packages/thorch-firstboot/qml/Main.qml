@@ -14,25 +14,20 @@ ApplicationWindow {
     required property FirstBootBackend backend
 
     visible: true
-    width: 760
-    height: 450
-    minimumWidth: 520
-    minimumHeight: 360
+    width: 600
+    height: 430
+    minimumWidth: 480
+    minimumHeight: 350
     title: qsTr("Thorch Setup")
-    color: "#000000"
+    color: win.backend.surfaceCanvas
 
     property int step: 0
     property string selectedSsid: ""
     property string selectedTimezone: backend.currentTimezone
     property bool wifiScannedOnce: false
 
-    readonly property color bgCard: "#12141a"
-    readonly property color borderCard: "#232734"
-    readonly property color accent: "#3daee9"
-    readonly property color fgMain: "#f2f4f8"
-    readonly property color fgMuted: "#9aa3b2"
-    readonly property color danger: "#f46464"
-    readonly property color okColor: "#4cd98c"
+    readonly property color dangerColor: "#EF4444"
+    readonly property color okColor: "#10B981"
 
     Component.onCompleted: {
         if (selectedTimezone.length === 0) {
@@ -50,29 +45,123 @@ ApplicationWindow {
         return "";
     }
 
+    component ThorchButton: Button {
+        id: btn
+        property bool primary: false
+        implicitHeight: 36
+        leftPadding: 14
+        rightPadding: 14
+        topPadding: 6
+        bottomPadding: 6
+
+        background: Rectangle {
+            radius: 10
+            color: {
+                if (!btn.enabled) {
+                    return win.backend.surfaceElevated;
+                }
+                if (btn.primary) {
+                    return btn.down ? Qt.darker(win.backend.accentColor, 1.15) : win.backend.accentColor;
+                }
+                return btn.down ? win.backend.borderHairline : win.backend.surfaceElevated;
+            }
+            border.color: btn.primary ? win.backend.accentColor : win.backend.borderHairline
+            border.width: 1
+            opacity: btn.enabled ? 1.0 : 0.45
+        }
+
+        contentItem: Text {
+            text: btn.text
+            color: btn.primary ? win.backend.accentTextColor : win.backend.textPrimary
+            font.pixelSize: 12
+            font.weight: btn.primary ? Font.Bold : Font.DemiBold
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            opacity: btn.enabled ? 1.0 : 0.65
+        }
+    }
+
+    component ThorchTextField: TextField {
+        id: tf
+        implicitHeight: 36
+        leftPadding: 12
+        rightPadding: 12
+        color: win.backend.textPrimary
+        placeholderTextColor: win.backend.textMuted
+        selectionColor: win.backend.accentColor
+        selectedTextColor: win.backend.accentTextColor
+        font.pixelSize: 12
+
+        background: Rectangle {
+            radius: 10
+            color: win.backend.surfaceElevated
+            border.color: tf.activeFocus ? win.backend.accentColor : win.backend.borderHairline
+            border.width: tf.activeFocus ? 1.5 : 1
+        }
+    }
+
+    component ThorchSlider: Slider {
+        id: sl
+        implicitHeight: 30
+
+        background: Rectangle {
+            x: sl.leftPadding
+            y: sl.topPadding + sl.availableHeight / 2 - height / 2
+            width: sl.availableWidth
+            height: 6
+            radius: 3
+            color: win.backend.surfaceElevated
+
+            Rectangle {
+                width: sl.visualPosition * parent.width
+                height: parent.height
+                radius: 3
+                color: win.backend.accentColor
+            }
+        }
+
+        handle: Rectangle {
+            x: sl.leftPadding + sl.visualPosition * (sl.availableWidth - width)
+            y: sl.topPadding + sl.availableHeight / 2 - height / 2
+            implicitWidth: 20
+            implicitHeight: 20
+            radius: 10
+            color: sl.pressed ? Qt.darker(win.backend.accentColor, 1.1) : win.backend.accentColor
+            border.color: win.backend.surfaceCard
+            border.width: 2
+        }
+    }
+
     header: Rectangle {
-        height: 46
-        color: "#090b0f"
-        border.color: win.borderCard
-        border.width: 1
+        height: 44
+        color: win.backend.surfaceCard
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: win.backend.borderHairline
+        }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            spacing: 12
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 10
 
             Label {
                 text: qsTr("Thorch Linux")
-                color: win.fgMain
-                font.pixelSize: 17
+                color: win.backend.textPrimary
+                font.pixelSize: 16
                 font.bold: true
             }
 
             Label {
                 text: qsTr("Step %1 of 4").arg(win.step + 1)
-                color: win.accent
-                font.pixelSize: 13
+                color: win.backend.accentColor
+                font.pixelSize: 12
                 font.bold: true
             }
 
@@ -86,10 +175,10 @@ ApplicationWindow {
                     model: 4
                     Rectangle {
                         required property int index
-                        width: index === win.step ? 22 : 10
+                        width: index === win.step ? 22 : 8
                         height: 6
                         radius: 3
-                        color: index <= win.step ? win.accent : "#2c3242"
+                        color: index <= win.step ? win.backend.accentColor : win.backend.borderHairline
                     }
                 }
             }
@@ -102,42 +191,158 @@ ApplicationWindow {
         anchors.margins: 12
         currentIndex: win.step
 
-        // Step 0: Welcome & Display
+        // Step 0: Look, Accent & Display Brightness
         ColumnLayout {
-            spacing: 10
+            spacing: 8
 
             Label {
                 text: qsTr("Welcome to AYN Thor")
-                color: win.fgMain
-                font.pixelSize: 20
+                color: win.backend.textPrimary
+                font.pixelSize: 18
                 font.bold: true
             }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Verify both displays and set comfortable brightness levels before continuing.")
-                color: win.fgMuted
-                wrapMode: Text.Wrap
-            }
 
+            // Compact Theme & Accent Card
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: dispCol.implicitHeight + 24
-                color: win.bgCard
-                border.color: win.borderCard
+                implicitHeight: themeCol.implicitHeight + 18
+                color: win.backend.surfaceCard
+                border.color: win.backend.borderHairline
                 border.width: 1
-                radius: 10
+                radius: 12
+
+                ColumnLayout {
+                    id: themeCol
+                    anchors.fill: parent
+                    anchors.margins: 9
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Label {
+                            text: qsTr("Theme")
+                            color: win.backend.textPrimary
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 32
+                            radius: 9
+                            color: win.backend.surfaceElevated
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                spacing: 3
+
+                                Repeater {
+                                    model: [
+                                        {
+                                            id: "slate-dark",
+                                            label: qsTr("Slate Dark")
+                                        },
+                                        {
+                                            id: "paper-light",
+                                            label: qsTr("Paper Light")
+                                        },
+                                        {
+                                            id: "oled-black",
+                                            label: qsTr("OLED Black")
+                                        }
+                                    ]
+                                    Rectangle {
+                                        required property var modelData
+                                        readonly property bool selected: win.backend.themeId === modelData.id
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        radius: 6
+                                        color: selected ? win.backend.accentColor : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: selected ? win.backend.accentTextColor : win.backend.textPrimary
+                                            font.pixelSize: 11
+                                            font.bold: selected
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: win.backend.setTheme(modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Label {
+                            text: qsTr("Accent")
+                            color: win.backend.textPrimary
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Row {
+                            spacing: 8
+                            Repeater {
+                                model: ["#3B82F6", "#00A8E8", "#10B981", "#F45D48", "#8B5CF6", "#F59E0B"]
+                                Rectangle {
+                                    required property string modelData
+                                    readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.toUpperCase()
+                                    width: 24
+                                    height: 24
+                                    radius: 12
+                                    color: modelData
+                                    border.color: chosen ? win.backend.textPrimary : "transparent"
+                                    border.width: chosen ? 2.5 : 0
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: win.backend.setAccentColor(modelData)
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+            }
+
+            // Compact Brightness Card
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: dispCol.implicitHeight + 18
+                color: win.backend.surfaceCard
+                border.color: win.backend.borderHairline
+                border.width: 1
+                radius: 12
 
                 ColumnLayout {
                     id: dispCol
                     anchors.fill: parent
-                    anchors.margins: 12
-                    spacing: 8
+                    anchors.margins: 9
+                    spacing: 4
 
                     RowLayout {
                         Layout.fillWidth: true
                         Label {
                             text: qsTr("Top display (DSI-2)")
-                            color: win.fgMain
+                            color: win.backend.textPrimary
+                            font.pixelSize: 12
                             font.bold: true
                         }
                         Item {
@@ -145,13 +350,14 @@ ApplicationWindow {
                         }
                         Label {
                             text: win.backend.topMaxBrightness > 0 ? Math.round(win.backend.topBrightness * 100 / win.backend.topMaxBrightness) + "%" : qsTr("Unavailable")
-                            color: win.accent
+                            color: win.backend.accentColor
+                            font.pixelSize: 12
+                            font.bold: true
                         }
                     }
 
-                    Slider {
+                    ThorchSlider {
                         Layout.fillWidth: true
-                        implicitHeight: 34
                         enabled: win.backend.topMaxBrightness > 0
                         from: 1
                         to: Math.max(1, win.backend.topMaxBrightness)
@@ -164,7 +370,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Label {
                             text: qsTr("Bottom display (DSI-1)")
-                            color: win.fgMain
+                            color: win.backend.textPrimary
+                            font.pixelSize: 12
                             font.bold: true
                         }
                         Item {
@@ -172,13 +379,14 @@ ApplicationWindow {
                         }
                         Label {
                             text: win.backend.bottomMaxBrightness > 0 ? Math.round(win.backend.bottomBrightness * 100 / win.backend.bottomMaxBrightness) + "%" : qsTr("Unavailable")
-                            color: win.accent
+                            color: win.backend.accentColor
+                            font.pixelSize: 12
+                            font.bold: true
                         }
                     }
 
-                    Slider {
+                    ThorchSlider {
                         Layout.fillWidth: true
-                        implicitHeight: 34
                         enabled: win.backend.bottomMaxBrightness > 0
                         from: 1
                         to: Math.max(1, win.backend.bottomMaxBrightness)
@@ -194,7 +402,7 @@ ApplicationWindow {
             }
         }
 
-        // Step 1: Wi-Fi
+        // Step 1: Wi-Fi (guaranteed compact fit with password row visible)
         ColumnLayout {
             spacing: 8
 
@@ -202,36 +410,33 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Label {
                     text: qsTr("Wi-Fi")
-                    color: win.fgMain
-                    font.pixelSize: 20
+                    color: win.backend.textPrimary
+                    font.pixelSize: 18
                     font.bold: true
                 }
-                Item {
+                Label {
                     Layout.fillWidth: true
+                    text: win.backend.wifiStatus.length > 0 ? win.backend.wifiStatus : qsTr("Select a network or continue offline.")
+                    color: win.backend.wifiConnected ? win.okColor : win.backend.textMuted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
                 }
-                Button {
+                ThorchButton {
                     text: win.backend.wifiBusy ? qsTr("Scanning...") : qsTr("Rescan")
                     enabled: !win.backend.wifiBusy
-                    implicitHeight: 34
+                    implicitHeight: 32
                     onClicked: win.backend.scanWifi()
                 }
-            }
-
-            Label {
-                Layout.fillWidth: true
-                text: win.backend.wifiStatus.length > 0 ? win.backend.wifiStatus : qsTr("Select a Wi-Fi network or continue offline.")
-                color: win.backend.wifiConnected ? win.okColor : win.fgMuted
-                elide: Text.ElideRight
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: 96
-                color: win.bgCard
-                border.color: win.borderCard
+                Layout.minimumHeight: 80
+                color: win.backend.surfaceCard
+                border.color: win.backend.borderHairline
                 border.width: 1
-                radius: 10
+                radius: 12
 
                 ListView {
                     anchors.fill: parent
@@ -245,7 +450,7 @@ ApplicationWindow {
                         id: wifiDelegate
                         required property var modelData
                         width: ListView.view.width
-                        height: 36
+                        height: 34
                         highlighted: wifiDelegate.modelData.ssid === win.selectedSsid
                         onClicked: {
                             win.selectedSsid = wifiDelegate.modelData.ssid;
@@ -253,28 +458,32 @@ ApplicationWindow {
                         }
 
                         background: Rectangle {
-                            radius: 6
-                            color: wifiDelegate.highlighted ? "#1c2c3c" : (wifiDelegate.hovered ? "#171b24" : "transparent")
+                            radius: 8
+                            color: wifiDelegate.highlighted ? win.backend.accentSoftColor : (wifiDelegate.hovered ? win.backend.surfaceElevated : "transparent")
+                            border.color: wifiDelegate.highlighted ? win.backend.accentColor : "transparent"
+                            border.width: wifiDelegate.highlighted ? 1 : 0
                         }
 
                         contentItem: RowLayout {
                             spacing: 10
                             Label {
                                 text: wifiDelegate.modelData.ssid
-                                color: win.fgMain
-                                font.bold: wifiDelegate.modelData.active
+                                color: win.backend.textPrimary
+                                font.pixelSize: 12
+                                font.bold: wifiDelegate.modelData.active || wifiDelegate.highlighted
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
                             Label {
                                 text: wifiDelegate.modelData.active ? qsTr("Connected") : (wifiDelegate.modelData.security.length > 0 ? wifiDelegate.modelData.security : qsTr("Open"))
-                                color: wifiDelegate.modelData.active ? win.okColor : win.fgMuted
-                                font.pixelSize: 12
+                                color: wifiDelegate.modelData.active ? win.okColor : win.backend.textMuted
+                                font.pixelSize: 11
                             }
                             Label {
                                 text: wifiDelegate.modelData.signal + "%"
-                                color: win.accent
-                                font.pixelSize: 12
+                                color: win.backend.accentColor
+                                font.pixelSize: 11
+                                font.bold: true
                             }
                         }
                     }
@@ -286,13 +495,11 @@ ApplicationWindow {
                 spacing: 8
                 visible: win.selectedSsid.length > 0
 
-                TextField {
+                ThorchTextField {
                     id: wifiPass
                     Layout.fillWidth: true
-                    implicitHeight: 38
                     placeholderText: qsTr("Password for %1").arg(win.selectedSsid)
                     echoMode: TextInput.Password
-                    color: win.fgMain
                     onAccepted: {
                         if (!win.backend.wifiBusy && win.selectedSsid.length > 0) {
                             win.backend.connectWifi(win.selectedSsid, wifiPass.text);
@@ -300,10 +507,10 @@ ApplicationWindow {
                     }
                 }
 
-                Button {
+                ThorchButton {
+                    primary: true
                     text: qsTr("Connect")
                     enabled: !win.backend.wifiBusy && win.selectedSsid.length > 0
-                    implicitHeight: 38
                     onClicked: win.backend.connectWifi(win.selectedSsid, wifiPass.text)
                 }
             }
@@ -315,18 +522,18 @@ ApplicationWindow {
 
             Label {
                 text: qsTr("Account & Timezone")
-                color: win.fgMain
-                font.pixelSize: 20
+                color: win.backend.textPrimary
+                font.pixelSize: 18
                 font.bold: true
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: win.bgCard
-                border.color: win.borderCard
+                color: win.backend.surfaceCard
+                border.color: win.backend.borderHairline
                 border.width: 1
-                radius: 10
+                radius: 12
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -335,66 +542,66 @@ ApplicationWindow {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 10
+                        spacing: 8
                         Label {
-                            text: qsTr("Device hostname")
-                            color: win.fgMain
-                            Layout.preferredWidth: 130
+                            text: qsTr("Hostname")
+                            color: win.backend.textPrimary
+                            font.pixelSize: 12
+                            font.bold: true
+                            Layout.preferredWidth: 100
                         }
-                        TextField {
+                        ThorchTextField {
                             id: hostField
                             Layout.fillWidth: true
                             implicitHeight: 34
                             text: win.backend.hostname
-                            color: win.fgMain
                         }
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 10
+                        spacing: 8
                         Label {
                             text: qsTr("Password (%1)").arg(win.backend.currentUser)
-                            color: win.fgMain
-                            Layout.preferredWidth: 130
+                            color: win.backend.textPrimary
+                            font.pixelSize: 12
+                            font.bold: true
+                            Layout.preferredWidth: 100
                         }
-                        TextField {
+                        ThorchTextField {
                             id: passwordNew
                             Layout.fillWidth: true
                             implicitHeight: 34
-                            placeholderText: win.backend.passwordRequired ? qsTr("Required password") : qsTr("Optional new password")
+                            placeholderText: win.backend.passwordRequired ? qsTr("Required") : qsTr("Optional")
                             echoMode: TextInput.Password
-                            color: win.fgMain
                         }
-                        TextField {
+                        ThorchTextField {
                             id: passwordConfirm
                             Layout.fillWidth: true
                             implicitHeight: 34
-                            placeholderText: qsTr("Confirm password")
+                            placeholderText: qsTr("Confirm")
                             echoMode: TextInput.Password
-                            color: win.fgMain
                         }
                     }
 
                     Label {
                         visible: win.passwordError().length > 0
                         text: win.passwordError()
-                        color: win.danger
-                        font.pixelSize: 12
+                        color: win.dangerColor
+                        font.pixelSize: 11
                     }
 
-                    TextField {
+                    ThorchTextField {
                         id: tzFilter
                         Layout.fillWidth: true
                         implicitHeight: 34
                         placeholderText: qsTr("Search timezone (selected: %1)").arg(win.selectedTimezone)
-                        color: win.fgMain
                     }
 
                     ListView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.minimumHeight: 72
+                        Layout.minimumHeight: 64
                         clip: true
                         ScrollBar.vertical: ScrollBar {
                             policy: ScrollBar.AsNeeded
@@ -409,12 +616,14 @@ ApplicationWindow {
                             onClicked: win.selectedTimezone = tzDelegate.modelData
 
                             background: Rectangle {
-                                radius: 4
-                                color: tzDelegate.highlighted ? "#1c2c3c" : "transparent"
+                                radius: 6
+                                color: tzDelegate.highlighted ? win.backend.accentSoftColor : "transparent"
                             }
                             contentItem: Label {
                                 text: tzDelegate.modelData
-                                color: tzDelegate.highlighted ? win.accent : win.fgMain
+                                color: tzDelegate.highlighted ? win.backend.accentColor : win.backend.textPrimary
+                                font.pixelSize: 12
+                                font.bold: tzDelegate.highlighted
                                 verticalAlignment: Text.AlignVCenter
                             }
                         }
@@ -429,41 +638,44 @@ ApplicationWindow {
 
             Label {
                 text: qsTr("Ready to Use Thorch")
-                color: win.fgMain
-                font.pixelSize: 20
+                color: win.backend.textPrimary
+                font.pixelSize: 18
                 font.bold: true
             }
 
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: summaryCol.implicitHeight + 24
-                color: win.bgCard
-                border.color: win.borderCard
+                implicitHeight: summaryCol.implicitHeight + 20
+                color: win.backend.surfaceCard
+                border.color: win.backend.borderHairline
                 border.width: 1
-                radius: 10
+                radius: 12
 
                 ColumnLayout {
                     id: summaryCol
                     anchors.fill: parent
-                    anchors.margins: 12
+                    anchors.margins: 10
                     spacing: 6
 
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Boot verification: %1").arg(win.backend.bootStatusText)
-                        color: win.backend.bootStatusOk ? win.okColor : win.fgMuted
+                        color: win.backend.bootStatusOk ? win.okColor : win.backend.textMuted
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Bootloader: %1").arg(win.backend.openAblSummary)
-                        color: win.fgMain
+                        color: win.backend.textPrimary
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Timezone: %1 | Hostname: %2").arg(win.selectedTimezone).arg(hostField.text)
-                        color: win.fgMuted
+                        color: win.backend.textMuted
+                        font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
                 }
@@ -473,10 +685,10 @@ ApplicationWindow {
                 visible: win.backend.isSdBoot && win.backend.toolsAvailable
                 Layout.fillWidth: true
                 implicitHeight: sdCol.implicitHeight + 20
-                color: "#0e1924"
-                border.color: win.accent
+                color: win.backend.accentSoftColor
+                border.color: win.backend.accentColor
                 border.width: 1
-                radius: 10
+                radius: 12
 
                 ColumnLayout {
                     id: sdCol
@@ -486,15 +698,16 @@ ApplicationWindow {
 
                     Label {
                         text: qsTr("Booted from microSD")
-                        color: win.accent
+                        color: win.backend.accentColor
+                        font.pixelSize: 12
                         font.bold: true
                     }
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Choose \"Finish & Install to Internal Storage\" below to copy Thorch (and your new settings) to internal UFS storage via Thorch Tools, or open Thorch Tools anytime from the app menu.")
-                        color: win.fgMain
+                        color: win.backend.textPrimary
                         wrapMode: Text.Wrap
-                        font.pixelSize: 12
+                        font.pixelSize: 11
                     }
                 }
             }
@@ -503,7 +716,8 @@ ApplicationWindow {
                 visible: win.backend.applyError.length > 0
                 Layout.fillWidth: true
                 text: win.backend.applyError
-                color: win.danger
+                color: win.dangerColor
+                font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
 
@@ -514,20 +728,25 @@ ApplicationWindow {
     }
 
     footer: Rectangle {
-        height: 54
-        color: "#090b0f"
-        border.color: win.borderCard
-        border.width: 1
+        height: 52
+        color: win.backend.surfaceCard
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 1
+            color: win.backend.borderHairline
+        }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            spacing: 10
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 8
 
-            Button {
+            ThorchButton {
                 text: qsTr("Skip")
-                implicitHeight: 36
                 visible: !win.backend.passwordRequired
                 enabled: !win.backend.applying
                 onClicked: win.backend.skipSetup()
@@ -537,25 +756,23 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
 
-            Button {
+            ThorchButton {
                 text: qsTr("Back")
-                implicitHeight: 36
                 visible: win.step > 0
                 enabled: !win.backend.applying
                 onClicked: win.step -= 1
             }
 
-            Button {
+            ThorchButton {
                 text: qsTr("Finish & Install to Internal Storage")
-                implicitHeight: 36
                 visible: win.step === 3 && win.backend.isSdBoot && win.backend.toolsAvailable
                 enabled: !win.backend.applying
                 onClicked: win.backend.finishSetup(win.selectedTimezone, hostField.text, passwordNew.text, true)
             }
 
-            Button {
+            ThorchButton {
+                primary: true
                 text: win.step < 3 ? (win.step === 1 && !win.backend.wifiConnected ? qsTr("Continue without Wi-Fi") : qsTr("Next")) : (win.backend.applying ? qsTr("Saving...") : qsTr("Finish"))
-                implicitHeight: 36
                 enabled: !win.backend.applying && !(win.step === 2 && win.passwordError().length > 0)
                 onClicked: {
                     if (win.step < 3) {

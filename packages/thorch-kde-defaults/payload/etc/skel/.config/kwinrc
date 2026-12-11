@@ -1,8 +1,11 @@
 [Effect-overview]
 TouchBorderActivate=6
 
+[Input]
+TabletMode=on
+
 [Plugins]
-gamecontrollerEnabled=true
+gamecontrollerEnabled=false
 
 [TouchEdges]
 Right=KRunner
@@ -11,3 +14,6 @@ Right=KRunner
 InputMethod=/usr/share/applications/thorch-plasma-keyboard.desktop
 VirtualKeyboardEnabled=true
 VirtualKeyboardMode=2
+
+[Windows]
+Placement=Maximizing

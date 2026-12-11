@@ -1,5 +1,5 @@
 [Unit]
-Description=Create Thorch RNDIS USB debug gadget
+Description=Create Thorch CDC-NCM USB network gadget
 Wants=sys-kernel-config.mount
 After=sys-kernel-config.mount systemd-udevd.service
 Before=NetworkManager.service thorch-usb-network.service sshd.service

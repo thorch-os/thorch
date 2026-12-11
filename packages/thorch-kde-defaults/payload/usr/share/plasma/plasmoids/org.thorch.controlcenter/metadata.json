@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Thorch Contributors"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "AYN Thor OLED control center, quick toggles, live telemetry, and app dock for the bottom screen",
+        "Icon": "preferences-system",
+        "Id": "org.thorch.controlcenter",
+        "License": "GPL-2.0-or-later",
+        "Name": "Thorch Control Center",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

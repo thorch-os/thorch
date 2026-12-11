@@ -40,6 +40,17 @@ int initialPageIndex(const QStringList &args)
     }
     return 0;
 }
+
+QString bootstrapTargetFromArgs(const QStringList &args)
+{
+    if (args.contains(QStringLiteral("--bootstrap-steam"))) {
+        return QStringLiteral("steam");
+    }
+    if (args.contains(QStringLiteral("--bootstrap-heroic"))) {
+        return QStringLiteral("heroic");
+    }
+    return {};
+}
 } // namespace
 
 int main(int argc, char *argv[])
@@ -56,11 +67,18 @@ int main(int argc, char *argv[])
         QQuickStyle::setStyle(QStringLiteral("Basic"));
     }
 
+    const QStringList args = app.arguments();
+    const QString bootstrapTarget = bootstrapTargetFromArgs(args);
+
     ToolsBackend backend;
     QQmlApplicationEngine engine;
     engine.setInitialProperties({
         {QStringLiteral("backend"), QVariant::fromValue(&backend)},
-        {QStringLiteral("initialTab"), initialPageIndex(app.arguments())},
+        {QStringLiteral("initialTab"), initialPageIndex(args)},
+        {QStringLiteral("bootstrapTarget"), bootstrapTarget},
+    });
+    QObject::connect(&backend, &ToolsBackend::bootstrapExitRequested, &app, [](int code) {
+        QCoreApplication::exit(code);
     });
     QObject::connect(&engine,
                      &QQmlApplicationEngine::objectCreationFailed,
@@ -69,5 +87,9 @@ int main(int argc, char *argv[])
                      Qt::QueuedConnection);
     engine.loadFromModule(QStringLiteral("org.thorch.tools"), QStringLiteral("Main"));
 
-    return app.exec();
+    const int rc = app.exec();
+    if (!bootstrapTarget.isEmpty() && !backend.bootstrapSucceeded()) {
+        return rc == 0 ? 1 : rc;
+    }
+    return rc;
 }

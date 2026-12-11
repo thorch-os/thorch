@@ -3,12 +3,14 @@
 
 #include "toolsbackend.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QSysInfo>
 
 namespace
@@ -31,6 +33,35 @@ QString cmdInstallInternal()
 QString cmdGamepadCalibration()
 {
     return QStringLiteral("/usr/bin/thorch-gamepad-calibration");
+}
+
+QString cmdThemeCtl()
+{
+    return QStringLiteral("/usr/bin/thorch-themectl");
+}
+
+QColor parseRgbTriplet(const QString &raw)
+{
+    const QStringList parts = raw.split(QLatin1Char(','));
+    if (parts.size() < 3) {
+        return {};
+    }
+    bool okR = false;
+    bool okG = false;
+    bool okB = false;
+    const int r = parts[0].trimmed().toInt(&okR);
+    const int g = parts[1].trimmed().toInt(&okG);
+    const int b = parts[2].trimmed().toInt(&okB);
+    if (!okR || !okG || !okB || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+        return {};
+    }
+    return QColor(r, g, b);
+}
+
+QColor contrastingTextFor(const QColor &bg)
+{
+    const double lum = (0.299 * bg.red() + 0.587 * bg.green() + 0.114 * bg.blue()) / 255.0;
+    return lum > 0.62 ? QColor(QStringLiteral("#0F141C")) : QColor(QStringLiteral("#FFFFFF"));
 }
 
 bool serviceActive(const QString &unit)
@@ -71,8 +102,8 @@ double progressForInstallPhase(const QString &phase)
 
 QString labelForInstallPhase(const QString &phase)
 {
-    if (phase == QLatin1String("create-target") || phase == QLatin1String("resize-userdata") ||
-        phase == QLatin1String("create-boot") || phase == QLatin1String("create-root")) {
+    if (phase == QLatin1String("create-target") || phase == QLatin1String("resize-userdata")
+        || phase == QLatin1String("create-boot") || phase == QLatin1String("create-root")) {
         return QObject::tr("Preparing internal partitions...");
     }
     if (phase == QLatin1String("format")) {
@@ -106,6 +137,8 @@ ToolsBackend::ToolsBackend(QObject *parent)
             m_padProc->write("\n");
         }
     });
+    setupThemeWatcher();
+    reloadThemeFromKdeglobals();
     refreshAll();
 }
 
@@ -120,6 +153,226 @@ ToolsBackend::~ToolsBackend()
             m_padProc->waitForFinished(800);
         }
     }
+    if (m_bootstrapProc && m_bootstrapProc->state() == QProcess::Running) {
+        m_bootstrapProc->terminate();
+        if (!m_bootstrapProc->waitForFinished(1200)) {
+            m_bootstrapProc->kill();
+        }
+    }
+}
+
+void ToolsBackend::setupThemeWatcher()
+{
+    QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    if (cfgDir.isEmpty()) {
+        cfgDir = QDir::homePath() + QStringLiteral("/.config");
+    }
+    m_kdeglobalsPath = cfgDir + QStringLiteral("/kdeglobals");
+
+    m_themeReloadTimer.setSingleShot(true);
+    m_themeReloadTimer.setInterval(60);
+    connect(&m_themeReloadTimer, &QTimer::timeout, this, &ToolsBackend::reloadThemeFromKdeglobals);
+
+    if (QDir(cfgDir).exists()) {
+        m_themeWatcher.addPath(cfgDir);
+    }
+    if (QFile::exists(m_kdeglobalsPath)) {
+        m_themeWatcher.addPath(m_kdeglobalsPath);
+    }
+
+    connect(&m_themeWatcher, &QFileSystemWatcher::fileChanged, this, [this]() {
+        m_themeReloadTimer.start();
+    });
+    connect(&m_themeWatcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
+        m_themeReloadTimer.start();
+    });
+}
+
+void ToolsBackend::reloadThemeFromKdeglobals()
+{
+    if (!m_kdeglobalsPath.isEmpty() && QFile::exists(m_kdeglobalsPath)
+        && !m_themeWatcher.files().contains(m_kdeglobalsPath)) {
+        m_themeWatcher.addPath(m_kdeglobalsPath);
+    }
+
+    QString colorScheme;
+    QColor winBg;
+    QColor accent;
+    QColor selectionBg;
+
+    QFile file(m_kdeglobalsPath);
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QString section;
+        while (!file.atEnd()) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QLatin1Char(';'))) {
+                continue;
+            }
+            if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+                section = line;
+                continue;
+            }
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0) {
+                continue;
+            }
+            const QString key = line.left(eq).trimmed();
+            const QString val = line.mid(eq + 1).trimmed();
+            if (section == QLatin1String("[General]")) {
+                if (key == QLatin1String("ColorScheme")) {
+                    colorScheme = val;
+                } else if (key == QLatin1String("AccentColor")) {
+                    accent = parseRgbTriplet(val);
+                }
+            } else if (section == QLatin1String("[Colors:Window]") && key == QLatin1String("BackgroundNormal")) {
+                winBg = parseRgbTriplet(val);
+            } else if (section == QLatin1String("[Colors:Selection]") && key == QLatin1String("BackgroundNormal")) {
+                selectionBg = parseRgbTriplet(val);
+            }
+        }
+    }
+
+    QString nextThemeId = QStringLiteral("slate-dark");
+    const QString lowerScheme = colorScheme.toLower();
+    if (lowerScheme == QLatin1String("thorchpaperlight") || lowerScheme.contains(QLatin1String("light"))) {
+        nextThemeId = QStringLiteral("paper-light");
+    } else if (lowerScheme == QLatin1String("thorcholed") || lowerScheme.contains(QLatin1String("oled"))) {
+        nextThemeId = QStringLiteral("oled-black");
+    } else if (lowerScheme == QLatin1String("thorchslatedark")) {
+        nextThemeId = QStringLiteral("slate-dark");
+    } else if (winBg.isValid()) {
+        const double lum = 0.299 * winBg.red() + 0.587 * winBg.green() + 0.114 * winBg.blue();
+        if (lum > 140.0) {
+            nextThemeId = QStringLiteral("paper-light");
+        } else if (qMax(winBg.red(), qMax(winBg.green(), winBg.blue())) <= 6) {
+            nextThemeId = QStringLiteral("oled-black");
+        }
+    }
+
+    const bool nextLight = (nextThemeId == QLatin1String("paper-light"));
+    QColor nextCanvas;
+    QColor nextCard;
+    QColor nextElevated;
+    QColor nextBorder;
+    QColor nextPrimary;
+    QColor nextMuted;
+    QColor defaultAccent;
+
+    if (nextThemeId == QLatin1String("paper-light")) {
+        nextCanvas = QColor(QStringLiteral("#F2F5F9"));
+        nextCard = QColor(QStringLiteral("#FFFFFF"));
+        nextElevated = QColor(QStringLiteral("#E8EDF4"));
+        nextBorder = QColor(QStringLiteral("#DCE3EC"));
+        nextPrimary = QColor(QStringLiteral("#141921"));
+        nextMuted = QColor(QStringLiteral("#5A6577"));
+        defaultAccent = QColor(QStringLiteral("#0284C7"));
+    } else if (nextThemeId == QLatin1String("oled-black")) {
+        nextCanvas = QColor(QStringLiteral("#000000"));
+        nextCard = QColor(QStringLiteral("#111418"));
+        nextElevated = QColor(QStringLiteral("#1A1F26"));
+        nextBorder = QColor(QStringLiteral("#242B33"));
+        nextPrimary = QColor(QStringLiteral("#F6FAFC"));
+        nextMuted = QColor(QStringLiteral("#899499"));
+        defaultAccent = QColor(QStringLiteral("#00D2FF"));
+    } else {
+        nextCanvas = QColor(QStringLiteral("#13161B"));
+        nextCard = QColor(QStringLiteral("#1B2028"));
+        nextElevated = QColor(QStringLiteral("#242B35"));
+        nextBorder = QColor(QStringLiteral("#2E3745"));
+        nextPrimary = QColor(QStringLiteral("#F2F5F9"));
+        nextMuted = QColor(QStringLiteral("#9AA4B2"));
+        defaultAccent = QColor(QStringLiteral("#3B82F6"));
+    }
+
+    const QColor nextAccent = accent.isValid() ? accent : (selectionBg.isValid() ? selectionBg : defaultAccent);
+    const QString nextHex = nextAccent.name(QColor::HexRgb).toUpper();
+    QColor nextSoft = nextAccent;
+    nextSoft.setAlpha(nextLight ? 36 : 48);
+    const QColor nextAccentText = contrastingTextFor(nextAccent);
+
+    if (m_themeId != nextThemeId
+        || m_isLightTheme != nextLight
+        || m_surfaceCanvas != nextCanvas
+        || m_surfaceCard != nextCard
+        || m_surfaceElevated != nextElevated
+        || m_borderHairline != nextBorder
+        || m_textPrimary != nextPrimary
+        || m_textMuted != nextMuted
+        || m_accentColor != nextAccent
+        || m_accentHex != nextHex
+        || m_accentSoftColor != nextSoft
+        || m_accentTextColor != nextAccentText) {
+        m_themeId = nextThemeId;
+        m_isLightTheme = nextLight;
+        m_surfaceCanvas = nextCanvas;
+        m_surfaceCard = nextCard;
+        m_surfaceElevated = nextElevated;
+        m_borderHairline = nextBorder;
+        m_textPrimary = nextPrimary;
+        m_textMuted = nextMuted;
+        m_accentColor = nextAccent;
+        m_accentHex = nextHex;
+        m_accentSoftColor = nextSoft;
+        m_accentTextColor = nextAccentText;
+        Q_EMIT themeChanged();
+    }
+}
+
+void ToolsBackend::setTheme(const QString &themeId)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, themeId](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        reloadThemeFromKdeglobals();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            setActionStatus(tr("Theme switched to %1").arg(themeId));
+        } else {
+            setActionStatus(err.isEmpty() ? tr("Failed to switch theme") : err);
+        }
+    });
+    proc->start(cmdThemeCtl(), {QStringLiteral("set-theme"), themeId});
+}
+
+void ToolsBackend::setAccentColor(const QString &hexColor)
+{
+    QString normalized = hexColor.trimmed();
+    if (!normalized.startsWith(QLatin1Char('#'))) {
+        normalized.prepend(QLatin1Char('#'));
+    }
+    const QColor parsed(normalized);
+    if (!parsed.isValid()) {
+        setActionStatus(tr("Enter a valid hex color like #3B82F6"));
+        return;
+    }
+    const QString cleanHex = parsed.name(QColor::HexRgb).toUpper();
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, cleanHex](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        reloadThemeFromKdeglobals();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            setActionStatus(tr("Accent color updated to %1").arg(cleanHex));
+        } else {
+            setActionStatus(err.isEmpty() ? tr("Failed to update accent color") : err);
+        }
+    });
+    proc->start(cmdThemeCtl(), {QStringLiteral("set-accent"), cleanHex});
+}
+
+void ToolsBackend::syncStickLedToAccent()
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            setActionStatus(tr("Stick LEDs synced to %1").arg(m_accentHex));
+        } else {
+            setActionStatus(err.isEmpty() ? tr("Failed to sync Stick LEDs") : err);
+        }
+    });
+    proc->start(cmdThemeCtl(), {QStringLiteral("sync-rgb")});
 }
 
 void ToolsBackend::setActionStatus(const QString &message)
@@ -130,6 +383,7 @@ void ToolsBackend::setActionStatus(const QString &message)
 
 void ToolsBackend::refreshAll()
 {
+    reloadThemeFromKdeglobals();
     refreshOverview();
     probeStorage();
     refreshAbl();
@@ -205,7 +459,55 @@ void ToolsBackend::refreshOverview()
     m_usbNetworkEnabled = serviceActive(QStringLiteral("thorch-usb-gadget.service"));
     m_bazaarAvailable = QFileInfo(QStringLiteral("/usr/bin/bazaar")).isExecutable();
     m_waydroidInstalled = QFileInfo(QStringLiteral("/usr/bin/waydroid")).isExecutable();
+
+    QProcess hwProc;
+    hwProc.start(QStringLiteral("/usr/bin/thorch-hardwarectl"), {QStringLiteral("status-json")});
+    if (hwProc.waitForFinished(1500) && hwProc.exitStatus() == QProcess::NormalExit && hwProc.exitCode() == 0) {
+        const QJsonDocument hwDoc = QJsonDocument::fromJson(hwProc.readAllStandardOutput());
+        if (hwDoc.isObject()) {
+            m_perfProfile = hwDoc.object().value(QStringLiteral("perf_profile")).toString(QStringLiteral("balanced"));
+        }
+    }
+
+    QFile mouseState(QStringLiteral("/run/thorch/controller-mouse.state"));
+    if (mouseState.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        m_controllerMouseEnabled = QString::fromUtf8(mouseState.readAll()).trimmed() != QLatin1String("off");
+    } else {
+        m_controllerMouseEnabled = true;
+    }
+
     Q_EMIT overviewChanged();
+}
+
+void ToolsBackend::setPerfProfile(const QString &profile)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, profile](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            setActionStatus(tr("Performance profile set to %1").arg(profile));
+            refreshOverview();
+        } else {
+            setActionStatus(err.isEmpty() ? tr("Failed to change performance profile") : err);
+        }
+    });
+    proc->start(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-hardwarectl"), QStringLiteral("set"), QStringLiteral("profile"), profile});
+}
+
+void ToolsBackend::toggleControllerMouse()
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        proc->deleteLater();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            refreshOverview();
+            setActionStatus(tr("Controller desktop mouse %1").arg(m_controllerMouseEnabled ? tr("enabled") : tr("paused")));
+        } else {
+            setActionStatus(tr("Failed to toggle controller mouse"));
+        }
+    });
+    proc->start(QStringLiteral("/usr/bin/thorch-mousectl"), {QStringLiteral("toggle")});
 }
 
 void ToolsBackend::openHardwareSettings()
@@ -306,7 +608,6 @@ void ToolsBackend::probeStorage()
 void ToolsBackend::appendInstallLog(const QString &chunk)
 {
     const QStringList lines = chunk.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
-    bool phaseChanged = false;
     for (const QString &line : lines) {
         const QString trimmed = line.trimmed();
         if (trimmed.isEmpty()) {
@@ -319,7 +620,6 @@ void ToolsBackend::appendInstallLog(const QString &chunk)
                 m_installProgress = nextProgress;
             }
             m_installPhase = labelForInstallPhase(phase);
-            phaseChanged = true;
             continue;
         }
         m_installLines.append(trimmed);
@@ -328,7 +628,6 @@ void ToolsBackend::appendInstallLog(const QString &chunk)
         }
     }
     m_installLog = m_installLines.join(QLatin1Char('\n'));
-    Q_UNUSED(phaseChanged);
     Q_EMIT installChanged();
 }
 
@@ -337,9 +636,9 @@ void ToolsBackend::startInternalInstall(int userdataKeepGib)
     if (m_installRunning) {
         return;
     }
-    if (m_storageMode != QLatin1String("reuse_existing") &&
-        m_storageMode != QLatin1String("reuse_post_userdata") &&
-        m_storageMode != QLatin1String("shrink_userdata")) {
+    if (m_storageMode != QLatin1String("reuse_existing")
+        && m_storageMode != QLatin1String("reuse_post_userdata")
+        && m_storageMode != QLatin1String("shrink_userdata")) {
         m_installError = m_storageReason.isEmpty() ? tr("No valid internal install target available.") : m_storageReason;
         Q_EMIT installChanged();
         return;
@@ -755,7 +1054,7 @@ void ToolsBackend::launchSteam()
 
 void ToolsBackend::installGamingStack()
 {
-    launchInTerminal(QStringLiteral("/usr/bin/thorch-install-gaming-stack"));
+    startBootstrap(QStringLiteral("steam"), false);
 }
 
 void ToolsBackend::launchHeroic()
@@ -767,7 +1066,7 @@ void ToolsBackend::launchHeroic()
 
 void ToolsBackend::installHeroic()
 {
-    launchInTerminal(QStringLiteral("/usr/bin/thorch-install-heroic-arm64"));
+    startBootstrap(QStringLiteral("heroic"), false);
 }
 
 void ToolsBackend::installWaydroid()
@@ -782,18 +1081,187 @@ void ToolsBackend::launchSteamOsMode()
     }
 }
 
+void ToolsBackend::runQuicksettingToggle(const QString &setting, const QString &label)
+{
+    if (m_serviceToggleBusy) {
+        return;
+    }
+    m_serviceToggleBusy = true;
+    Q_EMIT overviewChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, label](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_serviceToggleBusy = false;
+        setActionStatus(tr("Failed to toggle %1").arg(label));
+        Q_EMIT overviewChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc, label](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        m_serviceToggleBusy = false;
+        refreshOverview();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            setActionStatus(tr("Updated %1").arg(label));
+        } else {
+            setActionStatus(err.isEmpty() ? tr("Failed to toggle %1").arg(label) : err);
+        }
+    });
+    proc->start(QStringLiteral("/usr/bin/thorch-quicksetting-toggle"), {setting, QStringLiteral("toggle")});
+}
+
 void ToolsBackend::toggleSsh()
 {
-    QProcess proc;
-    proc.start(QStringLiteral("/usr/bin/thorch-quicksetting-toggle"), {QStringLiteral("ssh"), QStringLiteral("toggle")});
-    proc.waitForFinished(3000);
-    refreshOverview();
+    runQuicksettingToggle(QStringLiteral("ssh"), tr("SSH Server"));
 }
 
 void ToolsBackend::toggleUsbNetwork()
 {
-    QProcess proc;
-    proc.start(QStringLiteral("/usr/bin/thorch-quicksetting-toggle"), {QStringLiteral("usb"), QStringLiteral("toggle")});
-    proc.waitForFinished(3000);
-    refreshOverview();
+    runQuicksettingToggle(QStringLiteral("usb"), tr("USB Gadget Network"));
+}
+
+void ToolsBackend::appendBootstrapLog(const QString &chunk)
+{
+    const QStringList lines = chunk.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty()) {
+            continue;
+        }
+        m_bootstrapLines.append(trimmed);
+        if (m_bootstrapLines.size() > 250) {
+            m_bootstrapLines.removeFirst();
+        }
+    }
+    m_bootstrapLog = m_bootstrapLines.join(QLatin1Char('\n'));
+    Q_EMIT bootstrapChanged();
+}
+
+void ToolsBackend::startBootstrap(const QString &target, bool exitOnSuccess)
+{
+    if (m_bootstrapRunning) {
+        return;
+    }
+    m_bootstrapQueue.clear();
+    m_bootstrapExitOnSuccess = exitOnSuccess;
+    m_bootstrapRunning = true;
+    m_bootstrapSucceeded = false;
+    m_bootstrapLines.clear();
+    m_bootstrapLog.clear();
+    m_bootstrapError.clear();
+    m_bootstrapProgress = 0.06;
+
+    if (target == QLatin1String("heroic")) {
+        m_bootstrapTitle = tr("Setting up Heroic Games Launcher");
+        m_bootstrapQueue.append({
+            tr("Downloading and installing Heroic Games Launcher (ARM64)..."),
+            QStringLiteral("/usr/bin/thorch-install-heroic-arm64"),
+            {},
+            0.12,
+            0.96,
+        });
+    } else {
+        m_bootstrapTitle = tr("Setting up Steam + FEX");
+        m_bootstrapQueue.append({
+            tr("Step 1/2: Fetching compressed FEX ArchLinux SquashFS rootfs..."),
+            QStringLiteral("/usr/bin/thorch-install-fex"),
+            {},
+            0.08,
+            0.52,
+        });
+        m_bootstrapQueue.append({
+            tr("Step 2/2: Installing Steam ARM64 runtime and launcher..."),
+            QStringLiteral("/usr/bin/thorch-install-steam-arm64"),
+            {QStringLiteral("--yes")},
+            0.55,
+            0.96,
+        });
+    }
+
+    Q_EMIT bootstrapChanged();
+    runNextBootstrapStep();
+}
+
+void ToolsBackend::runNextBootstrapStep()
+{
+    if (m_bootstrapQueue.isEmpty()) {
+        m_bootstrapRunning = false;
+        m_bootstrapSucceeded = true;
+        m_bootstrapProgress = 1.0;
+        m_bootstrapStepLabel = tr("Setup complete! Launching...");
+        Q_EMIT bootstrapChanged();
+        if (m_bootstrapExitOnSuccess) {
+            QTimer::singleShot(800, this, [this]() {
+                Q_EMIT bootstrapExitRequested(0);
+            });
+        }
+        return;
+    }
+
+    const BootstrapStep step = m_bootstrapQueue.takeFirst();
+    m_bootstrapStepLabel = step.label;
+    m_bootstrapProgress = step.startProgress;
+    appendBootstrapLog(QStringLiteral("==> ") + step.label);
+
+    auto *proc = new QProcess(this);
+    m_bootstrapProc = proc;
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, step]() {
+        appendBootstrapLog(QString::fromUtf8(proc->readAllStandardOutput()));
+        if (m_bootstrapProgress < step.endProgress - 0.04) {
+            m_bootstrapProgress = qMin(step.endProgress - 0.04, m_bootstrapProgress + 0.015);
+            Q_EMIT bootstrapChanged();
+        }
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_bootstrapRunning = false;
+        m_bootstrapSucceeded = false;
+        m_bootstrapQueue.clear();
+        m_bootstrapError = tr("Failed to run setup step (%1)").arg(proc->errorString());
+        Q_EMIT bootstrapChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc, step](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString tail = QString::fromUtf8(proc->readAllStandardOutput());
+        if (!tail.isEmpty()) {
+            appendBootstrapLog(tail);
+        }
+        proc->deleteLater();
+        if (!m_bootstrapRunning) {
+            return;
+        }
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            m_bootstrapProgress = step.endProgress;
+            Q_EMIT bootstrapChanged();
+            runNextBootstrapStep();
+        } else {
+            m_bootstrapRunning = false;
+            m_bootstrapSucceeded = false;
+            m_bootstrapQueue.clear();
+            m_bootstrapError = tr("Setup failed (exit code %1). Check details below.").arg(exitCode);
+            Q_EMIT bootstrapChanged();
+        }
+    });
+
+    proc->start(step.program, step.args);
+}
+
+void ToolsBackend::cancelBootstrap()
+{
+    m_bootstrapQueue.clear();
+    m_bootstrapRunning = false;
+    if (m_bootstrapProc && m_bootstrapProc->state() == QProcess::Running) {
+        m_bootstrapProc->terminate();
+    }
+    m_bootstrapError = tr("Setup cancelled.");
+    Q_EMIT bootstrapChanged();
+    if (m_bootstrapExitOnSuccess) {
+        Q_EMIT bootstrapExitRequested(1);
+    }
 }

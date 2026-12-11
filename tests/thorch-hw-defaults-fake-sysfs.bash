@@ -75,4 +75,21 @@ grep -q 'policy4/boost=0' <<< "${status_output}" || fail "status did not report 
 grep -q 'policy0/scaling_governor=performance' <<< "${status_output}" || fail "status did not report cpu governor state"
 grep -q 'gpu0/governor=simple_ondemand' <<< "${status_output}" || fail "default GPU governor was not simple_ondemand"
 
+printf '124800000 220000000 295000000 348000000 401000000 475000000 550000000 615000000 680000000\n' > "${tmp}/sys/class/devfreq/gpu0/available_frequencies"
+printf '124800000\n' > "${tmp}/sys/class/devfreq/gpu0/min_freq"
+printf '680000000\n' > "${tmp}/sys/class/devfreq/gpu0/max_freq"
+printf '595200 1843200 2092800 2476800 2956800\n' > "${tmp}/sys/devices/system/cpu/cpufreq/policy7/scaling_available_frequencies"
+printf '3187200\n' > "${tmp}/sys/devices/system/cpu/cpufreq/policy7/scaling_boost_frequencies"
+
+THORCH_HW_DEFAULTS_SYSFS_ROOT="${tmp}/sys" THORCH_CPU_BOOST=1 THORCH_CPU_UNDERCLOCK=small THORCH_GPU_MIN_MHZ=220 THORCH_GPU_MAX_MHZ=550 "${script}" apply
+[[ "$(cat "${tmp}/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq")" == "2419200" ]] || fail "small underclock did not snap policy4 max freq"
+[[ "$(cat "${tmp}/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq")" == "2476800" ]] || fail "small underclock did not set policy7 max freq to 2476800"
+[[ "$(cat "${tmp}/sys/class/devfreq/gpu0/min_freq")" == "220000000" ]] || fail "gpu min_freq was not raised to 220 MHz"
+[[ "$(cat "${tmp}/sys/class/devfreq/gpu0/max_freq")" == "550000000" ]] || fail "gpu max_freq was not capped to 550 MHz"
+
+THORCH_HW_DEFAULTS_SYSFS_ROOT="${tmp}/sys" THORCH_CPU_BOOST=1 THORCH_CPU_UNDERCLOCK=custom THORCH_CPU_MAX_POLICY0=1555200 THORCH_CPU_MAX_POLICY3=2803200 THORCH_CPU_MAX_POLICY7=3187200 THORCH_GPU_MIN_MHZ=680 THORCH_GPU_MAX_MHZ=680 "${script}" apply
+[[ "$(cat "${tmp}/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq")" == "3187200" ]] || fail "custom policy7 max freq did not allow boost OPP"
+[[ "$(cat "${tmp}/sys/class/devfreq/gpu0/min_freq")" == "680000000" ]] || fail "gpu min_freq was not locked to 680 MHz"
+[[ "$(cat "${tmp}/sys/class/devfreq/gpu0/max_freq")" == "680000000" ]] || fail "gpu max_freq was not set to 680 MHz"
+
 printf 'ok\n'

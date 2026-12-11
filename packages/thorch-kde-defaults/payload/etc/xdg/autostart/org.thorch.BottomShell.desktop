@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Thorch Bottom Shell
+Comment=AYN Thor OLED bottom status bar and slide-down control center
+Exec=/usr/lib/thorch-bottom-shell
+OnlyShowIn=KDE;
+NoDisplay=true
+Terminal=false
+X-KDE-autostart-phase=2

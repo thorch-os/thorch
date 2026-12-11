@@ -22,6 +22,7 @@ QQC2.Button {
 
         QQC2.Label {
             Layout.fillWidth: true
+            color: control.checked ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
             font.bold: true
             horizontalAlignment: Text.AlignHCenter
             text: control.text
@@ -30,7 +31,8 @@ QQC2.Button {
 
         QQC2.Label {
             Layout.fillWidth: true
-            color: Kirigami.Theme.disabledTextColor
+            color: control.checked ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.disabledTextColor
+            opacity: control.checked ? 0.85 : 1.0
             horizontalAlignment: Text.AlignHCenter
             text: control.description
             visible: control.description.length > 0
@@ -39,9 +41,9 @@ QQC2.Button {
     }
 
     background: Rectangle {
-        radius: 8
+        radius: 10
         color: control.checked ? Kirigami.Theme.highlightColor : (control.hovered ? Kirigami.Theme.alternateBackgroundColor : Kirigami.Theme.backgroundColor)
-        border.color: control.checked ? Kirigami.Theme.highlightColor : Kirigami.Theme.disabledTextColor
+        border.color: control.checked ? Kirigami.Theme.highlightColor : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.16)
         opacity: control.enabled ? 1 : 0.55
     }
 }

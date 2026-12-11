@@ -57,6 +57,27 @@ printf 'volume %s\n' "$*" >> "${THORCH_FAKE_VOLUME_LOG:?}"
 EOF
 chmod 755 "${tmp}/volume"
 
+cat > "${tmp}/windowctl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'windowctl %s\n' "$*" >> "${THORCH_FAKE_WINDOW_LOG:?}"
+EOF
+chmod 755 "${tmp}/windowctl"
+
+cat > "${tmp}/mousectl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'mousectl %s\n' "$*" >> "${THORCH_FAKE_WINDOW_LOG:?}"
+EOF
+chmod 755 "${tmp}/mousectl"
+
+cat > "${tmp}/bottomshell" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'bottomshell %s\n' "$*" >> "${THORCH_FAKE_WINDOW_LOG:?}"
+EOF
+chmod 755 "${tmp}/bottomshell"
+
 PATH="${tmp}:${PATH}" \
 THORCH_INPUTD_INPUT_ROOT="${tmp}/sys/class/input" \
 THORCH_INPUTD_EVENT_ROOT="${tmp}/dev/input" \
@@ -65,12 +86,18 @@ THORCH_INPUTD_RGB="${tmp}/rgb" \
 THORCH_INPUTD_NMCLI="${tmp}/nmcli" \
 THORCH_INPUTD_RFKILL="${tmp}/rfkill" \
 THORCH_INPUTD_VOLUME="${tmp}/volume" \
+THORCH_INPUTD_WINDOWCTL="${tmp}/windowctl" \
+THORCH_INPUTD_MOUSECTL="${tmp}/mousectl" \
+THORCH_INPUTD_BOTTOM_SHELL="${tmp}/bottomshell" \
+THORCH_INPUTD_MOUSE_ENABLE=0 \
 THORCH_INPUTD_BRIGHTNESS_STEP_PERCENT=7 \
+THORCH_INPUTD_MOUSE_ENABLE=0 \
 THORCH_INPUTD_REPEAT_SECONDS=0 \
 THORCH_FAKE_BACKLIGHT_LOG="${tmp}/backlight.log" \
 THORCH_FAKE_RGB_LOG="${tmp}/rgb.log" \
 THORCH_FAKE_WIFI_LOG="${tmp}/wifi.log" \
 THORCH_FAKE_VOLUME_LOG="${tmp}/volume.log" \
+THORCH_FAKE_WINDOW_LOG="${tmp}/window.log" \
   "${script}" &
 daemon_pid="$!"
 
@@ -88,12 +115,12 @@ KEY_VOLUMEUP = 115
 KEY_VOLUMEDOWN = 114
 BTN_START = 315
 BTN_MODE = 316
-BTN_TL = 310
 BTN_SELECT = 314
+BTN_SOUTH = 304
 BTN_EAST = 305
 BTN_NORTH = 307
 BTN_WEST = 308
-BTN_BACK = 278
+BTN_THUMBR = 318
 BTN_DPAD_UP = 544
 BTN_DPAD_DOWN = 545
 BTN_DPAD_LEFT = 546
@@ -116,7 +143,17 @@ events = [
     (EV_KEY, BTN_DPAD_DOWN, 1),
     (EV_KEY, BTN_DPAD_RIGHT, 1),
     (EV_KEY, BTN_DPAD_LEFT, 1),
+    (EV_KEY, BTN_THUMBR, 1),
     (EV_KEY, BTN_MODE, 0),
+    (EV_KEY, BTN_SELECT, 1),
+    (EV_KEY, BTN_DPAD_UP, 1),
+    (EV_KEY, BTN_DPAD_LEFT, 1),
+    (EV_KEY, BTN_DPAD_RIGHT, 1),
+    (EV_KEY, BTN_WEST, 1),
+    (EV_KEY, BTN_NORTH, 1),
+    (EV_KEY, BTN_SOUTH, 1),
+    (EV_KEY, BTN_EAST, 1),
+    (EV_KEY, BTN_SELECT, 0),
 ]
 
 with open(os.environ["EVENT_FIFO"], "wb", buffering=0) as f:
@@ -128,7 +165,8 @@ for _ in {1..50}; do
   if [[ -r "${tmp}/backlight.log" ]] && [[ "$(wc -l < "${tmp}/backlight.log")" -ge 4 ]] &&
     [[ -r "${tmp}/rgb.log" ]] && [[ "$(wc -l < "${tmp}/rgb.log")" -ge 2 ]] &&
     [[ -r "${tmp}/wifi.log" ]] && [[ "$(wc -l < "${tmp}/wifi.log")" -ge 4 ]] &&
-    [[ -r "${tmp}/volume.log" ]] && [[ "$(wc -l < "${tmp}/volume.log")" -ge 5 ]]; then
+    [[ -r "${tmp}/volume.log" ]] && [[ "$(wc -l < "${tmp}/volume.log")" -ge 5 ]] &&
+    [[ -r "${tmp}/window.log" ]] && [[ "$(wc -l < "${tmp}/window.log")" -ge 8 ]]; then
     break
   fi
   sleep 0.1
@@ -150,6 +188,19 @@ actual="$(cat "${tmp}/volume.log" 2>/dev/null || true)"
 expected=$'volume set-sink-mute @DEFAULT_SINK@ false\nvolume set-sink-volume @DEFAULT_SINK@ +5%\nvolume set-sink-mute @DEFAULT_SINK@ false\nvolume set-sink-volume @DEFAULT_SINK@ +5%\nvolume set-sink-volume @DEFAULT_SINK@ -5%'
 [[ "${actual}" == "${expected}" ]] || fail "unexpected volume calls: ${actual}"
 
+window_actual="$(cat "${tmp}/window.log" 2>/dev/null || true)"
+for wanted in \
+  "mousectl toggle" \
+  "windowctl move-active-top" \
+  "windowctl snap-left" \
+  "windowctl snap-right" \
+  "windowctl swap-screens" \
+  "windowctl toggle-maximize" \
+  "bottomshell toggle" \
+  "bottomshell toggle-keyboard"; do
+  grep -Fqx "${wanted}" <<< "${window_actual}" || fail "missing expected chord call '${wanted}': ${window_actual}"
+done
+
 # Bare KEY_VOLUMEUP on InputPlumber Keyboard must NOT invoke pactl (Plasma handles ungrabbed volume),
 # while multi-word comma-separated THORCH_INPUTD_DEVICE_NAMES must still load.
 kill "${daemon_pid}" 2>/dev/null || true
@@ -170,6 +221,7 @@ THORCH_INPUTD_NMCLI="${tmp}/nmcli" \
 THORCH_INPUTD_RFKILL="${tmp}/rfkill" \
 THORCH_INPUTD_VOLUME="${tmp}/volume" \
 THORCH_INPUTD_BRIGHTNESS_STEP_PERCENT=7 \
+THORCH_INPUTD_MOUSE_ENABLE=0 \
 THORCH_INPUTD_REPEAT_SECONDS=0 \
 THORCH_FAKE_BACKLIGHT_LOG="${tmp}/backlight.log" \
 THORCH_FAKE_RGB_LOG="${tmp}/rgb.log" \

@@ -1,0 +1,322 @@
+// SPDX-FileCopyrightText: 2026 Thorch contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import QtQuick
+
+Canvas {
+    id: root
+    property string name: "perf"
+    property color iconColor: "#f3f6fc"
+
+    implicitWidth: 20
+    implicitHeight: 20
+    renderStrategy: Canvas.Cooperative
+
+    onNameChanged: requestPaint()
+    onIconColorChanged: requestPaint()
+    onWidthChanged: requestPaint()
+    onHeightChanged: requestPaint()
+
+    onPaint: {
+        const ctx = getContext("2d");
+        const w = width;
+        const h = height;
+        ctx.reset();
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = root.iconColor;
+        ctx.fillStyle = root.iconColor;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        const s = Math.min(w, h) / 24.0;
+        ctx.scale(s, s);
+        ctx.lineWidth = 2.0;
+
+        switch (root.name) {
+        case "wifi":
+            ctx.beginPath();
+            ctx.arc(12, 18.5, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(12, 18, 5.2, Math.PI * 1.25, Math.PI * 1.75);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 18, 9.2, Math.PI * 1.25, Math.PI * 1.75);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 18, 13.2, Math.PI * 1.28, Math.PI * 1.72);
+            ctx.stroke();
+            break;
+        case "wifi-off":
+            ctx.beginPath();
+            ctx.arc(12, 18.5, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(12, 18, 5.2, Math.PI * 1.25, Math.PI * 1.75);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 18, 9.2, Math.PI * 1.25, Math.PI * 1.75);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(4.5, 4.5);
+            ctx.lineTo(19.5, 19.5);
+            ctx.stroke();
+            break;
+        case "bluetooth":
+            ctx.beginPath();
+            ctx.moveTo(7, 7);
+            ctx.lineTo(17, 16.5);
+            ctx.lineTo(12, 21);
+            ctx.lineTo(12, 3);
+            ctx.lineTo(17, 7.5);
+            ctx.lineTo(7, 17);
+            ctx.stroke();
+            break;
+        case "mouse":
+            ctx.beginPath();
+            ctx.moveTo(6, 3);
+            ctx.lineTo(6, 19);
+            ctx.lineTo(10.5, 14.8);
+            ctx.lineTo(14.5, 20.5);
+            ctx.lineTo(17, 19.2);
+            ctx.lineTo(13, 13.5);
+            ctx.lineTo(18.5, 13.2);
+            ctx.closePath();
+            ctx.stroke();
+            break;
+        case "keyboard":
+            ctx.beginPath();
+            ctx.roundedRect(2.5, 6, 19, 12, 2.5, 2.5);
+            ctx.stroke();
+            for (let x = 5.5; x <= 18.5; x += 3.25) {
+                ctx.fillRect(x - 0.9, 9.2, 1.8, 1.8);
+                ctx.fillRect(x - 0.9, 12.2, 1.8, 1.8);
+            }
+            ctx.fillRect(7.5, 15.1, 9, 1.5);
+            break;
+        case "rgb":
+            ctx.beginPath();
+            ctx.arc(12, 12, 4.2, 0, Math.PI * 2);
+            ctx.stroke();
+            for (let i = 0; i < 6; i++) {
+                const a = (i * Math.PI) / 3;
+                ctx.beginPath();
+                ctx.moveTo(12 + Math.cos(a) * 6.8, 12 + Math.sin(a) * 6.8);
+                ctx.lineTo(12 + Math.cos(a) * 9.5, 12 + Math.sin(a) * 9.5);
+                ctx.stroke();
+            }
+            break;
+        case "lavd":
+        case "perf":
+            ctx.beginPath();
+            ctx.arc(12, 13.5, 8.2, Math.PI * 0.85, Math.PI * 2.15);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(12, 13.5);
+            ctx.lineTo(16.8, 8.7);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 13.5, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        case "fan":
+            ctx.beginPath();
+            ctx.arc(12, 12, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            for (let b = 0; b < 3; b++) {
+                const a = (b * Math.PI * 2) / 3 - Math.PI / 2;
+                ctx.save();
+                ctx.translate(12 + Math.cos(a) * 5.8, 12 + Math.sin(a) * 5.8);
+                ctx.rotate(a + 0.5);
+                ctx.scale(1.0, 0.55);
+                ctx.beginPath();
+                ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+            break;
+        case "temp":
+            ctx.beginPath();
+            ctx.arc(12, 16.8, 3.3, Math.PI * 0.72, Math.PI * 2.28);
+            ctx.lineTo(14.0, 5.2);
+            ctx.arc(12, 5.2, 2.0, 0, Math.PI, true);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 16.8, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(12, 16.8);
+            ctx.lineTo(12, 9.5);
+            ctx.stroke();
+            break;
+        case "swap":
+            ctx.beginPath();
+            ctx.moveTo(7, 10);
+            ctx.lineTo(7, 4.5);
+            ctx.lineTo(4, 7.5);
+            ctx.moveTo(7, 4.5);
+            ctx.lineTo(10, 7.5);
+            ctx.moveTo(17, 14);
+            ctx.lineTo(17, 19.5);
+            ctx.lineTo(14, 16.5);
+            ctx.moveTo(17, 19.5);
+            ctx.lineTo(20, 16.5);
+            ctx.stroke();
+            break;
+        case "move-top":
+            ctx.beginPath();
+            ctx.roundedRect(4, 3.5, 16, 7.5, 1.8, 1.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(12, 20.5);
+            ctx.lineTo(12, 13.5);
+            ctx.lineTo(8.5, 16.8);
+            ctx.moveTo(12, 13.5);
+            ctx.lineTo(15.5, 16.8);
+            ctx.stroke();
+            break;
+        case "move-bot":
+            ctx.beginPath();
+            ctx.roundedRect(4, 13, 16, 7.5, 1.8, 1.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(12, 3.5);
+            ctx.lineTo(12, 10.5);
+            ctx.lineTo(8.5, 7.2);
+            ctx.moveTo(12, 10.5);
+            ctx.lineTo(15.5, 7.2);
+            ctx.stroke();
+            break;
+        case "snap-left":
+            ctx.beginPath();
+            ctx.roundedRect(3.5, 4.5, 17, 15, 2.0, 2.0);
+            ctx.stroke();
+            ctx.fillRect(4.5, 5.5, 7.5, 13);
+            break;
+        case "snap-right":
+            ctx.beginPath();
+            ctx.roundedRect(3.5, 4.5, 17, 15, 2.0, 2.0);
+            ctx.stroke();
+            ctx.fillRect(12, 5.5, 7.5, 13);
+            break;
+        case "maximize":
+            ctx.beginPath();
+            ctx.roundedRect(4, 4.5, 16, 15, 2.2, 2.2);
+            ctx.stroke();
+            ctx.fillRect(4, 4.5, 16, 4.2);
+            break;
+        case "close":
+            ctx.beginPath();
+            ctx.moveTo(6.5, 6.5);
+            ctx.lineTo(17.5, 17.5);
+            ctx.moveTo(17.5, 6.5);
+            ctx.lineTo(6.5, 17.5);
+            ctx.stroke();
+            break;
+        case "volume":
+            ctx.beginPath();
+            ctx.moveTo(4, 9.5);
+            ctx.lineTo(8, 9.5);
+            ctx.lineTo(13, 5.2);
+            ctx.lineTo(13, 18.8);
+            ctx.lineTo(8, 14.5);
+            ctx.lineTo(4, 14.5);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(14.5, 12, 3.5, -Math.PI * 0.35, Math.PI * 0.35);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(14.5, 12, 6.4, -Math.PI * 0.35, Math.PI * 0.35);
+            ctx.stroke();
+            break;
+        case "mute":
+            ctx.beginPath();
+            ctx.moveTo(4, 9.5);
+            ctx.lineTo(8, 9.5);
+            ctx.lineTo(13, 5.2);
+            ctx.lineTo(13, 18.8);
+            ctx.lineTo(8, 14.5);
+            ctx.lineTo(4, 14.5);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(16, 9);
+            ctx.lineTo(20.5, 15);
+            ctx.moveTo(20.5, 9);
+            ctx.lineTo(16, 15);
+            ctx.stroke();
+            break;
+        case "sun":
+            ctx.beginPath();
+            ctx.arc(12, 12, 4.0, 0, Math.PI * 2);
+            ctx.stroke();
+            for (let i = 0; i < 8; i++) {
+                const a = (i * Math.PI) / 4;
+                ctx.beginPath();
+                ctx.moveTo(12 + Math.cos(a) * 6.5, 12 + Math.sin(a) * 6.5);
+                ctx.lineTo(12 + Math.cos(a) * 9.0, 12 + Math.sin(a) * 9.0);
+                ctx.stroke();
+            }
+            break;
+        case "apps":
+            for (let row = 0; row < 3; row++) {
+                for (let col = 0; col < 3; col++) {
+                    ctx.beginPath();
+                    ctx.roundedRect(4.5 + col * 5.6, 4.5 + row * 5.6, 3.6, 3.6, 1.0, 1.0);
+                    ctx.fill();
+                }
+            }
+            break;
+        case "tasks":
+            ctx.beginPath();
+            ctx.moveTo(12, 4.2);
+            ctx.lineTo(20, 8.5);
+            ctx.lineTo(12, 12.8);
+            ctx.lineTo(4, 8.5);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(4, 12.5);
+            ctx.lineTo(12, 16.8);
+            ctx.lineTo(20, 12.5);
+            ctx.moveTo(4, 16.2);
+            ctx.lineTo(12, 20.5);
+            ctx.lineTo(20, 16.2);
+            ctx.stroke();
+            break;
+        case "tools":
+            ctx.beginPath();
+            ctx.moveTo(14.5, 4.5);
+            ctx.arc(15.5, 8.5, 4.0, -Math.PI * 0.4, Math.PI * 1.15);
+            ctx.lineTo(6.5, 19.5);
+            ctx.lineTo(4.5, 17.5);
+            ctx.lineTo(12.2, 9.8);
+            ctx.closePath();
+            ctx.stroke();
+            break;
+        case "settings":
+            ctx.beginPath();
+            ctx.arc(12, 12, 3.2, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 12, 6.8, 0, Math.PI * 2);
+            ctx.stroke();
+            for (let i = 0; i < 6; i++) {
+                const a = (i * Math.PI) / 3;
+                ctx.beginPath();
+                ctx.moveTo(12 + Math.cos(a) * 6.8, 12 + Math.sin(a) * 6.8);
+                ctx.lineTo(12 + Math.cos(a) * 9.5, 12 + Math.sin(a) * 9.5);
+                ctx.stroke();
+            }
+            break;
+        case "chevron-down":
+            ctx.beginPath();
+            ctx.moveTo(6, 9);
+            ctx.lineTo(12, 15);
+            ctx.lineTo(18, 9);
+            ctx.stroke();
+            break;
+        }
+    }
+}

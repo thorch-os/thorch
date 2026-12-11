@@ -1,3 +1,4 @@
+enable wpa_supplicant.service
 enable thorch-fancontrol.service
 enable thorch-hw-defaults.service
 enable thorch-inputd.service
@@ -5,6 +6,7 @@ enable thorch-lavd.service
 enable thorch-rgb.service
 enable thorch-rgb-battery.service
 enable thorch-rgb-poweroff.service
+disable iwd.service
 disable systemd-networkd.service
 disable systemd-networkd-wait-online.service
 disable systemd-networkd.socket

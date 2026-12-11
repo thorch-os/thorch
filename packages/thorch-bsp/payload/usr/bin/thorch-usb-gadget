@@ -28,6 +28,7 @@ stop_gadget() {
   find "${config}" -maxdepth 1 -type l -exec rm -f {} + 2>/dev/null || true
   [[ -d "${gadget}/os_desc" ]] && find "${gadget}/os_desc" -maxdepth 1 -type l -exec rm -f {} + 2>/dev/null || true
 
+  rmdir "${gadget}/functions/ncm.usb0" 2>/dev/null || true
   rmdir "${gadget}/functions/rndis.usb0" 2>/dev/null || true
   rmdir "${config}/strings/0x409" 2>/dev/null || true
   rmdir "${config}" 2>/dev/null || true
@@ -44,12 +45,13 @@ if [[ "${1:-}" == "--stop" ]]; then
 fi
 
 modprobe libcomposite >/dev/null 2>&1 || true
+modprobe usb_f_ncm >/dev/null 2>&1 || true
 set_usb_role peripheral
 stop_gadget
 
 install -d "${gadget}"
-printf '0x18d1' > "${gadget}/idVendor"
-printf '0x4ee3' > "${gadget}/idProduct"
+printf '0x1d6b' > "${gadget}/idVendor"
+printf '0x0104' > "${gadget}/idProduct"
 printf '0x0200' > "${gadget}/bcdUSB"
 printf '0x0100' > "${gadget}/bcdDevice"
 printf '0xEF' > "${gadget}/bDeviceClass"
@@ -59,21 +61,20 @@ printf '0x01' > "${gadget}/bDeviceProtocol"
 install -d "${gadget}/strings/0x409"
 printf 'thorch-thor' > "${gadget}/strings/0x409/serialnumber"
 printf 'Thorch' > "${gadget}/strings/0x409/manufacturer"
-printf 'Thorch RNDIS debug' > "${gadget}/strings/0x409/product"
+printf 'Thorch USB Network' > "${gadget}/strings/0x409/product"
 
 install -d "${config}/strings/0x409"
-printf 'RNDIS debug networking' > "${config}/strings/0x409/configuration"
+printf 'CDC-NCM USB networking' > "${config}/strings/0x409/configuration"
 printf '250' > "${config}/MaxPower"
 
-install -d "${gadget}/functions/rndis.usb0"
-printf '02:50:72:69:6d:65' > "${gadget}/functions/rndis.usb0/dev_addr"
-printf '02:50:72:69:6d:66' > "${gadget}/functions/rndis.usb0/host_addr"
+install -d "${gadget}/functions/ncm.usb0"
+printf '02:50:72:69:6d:65' > "${gadget}/functions/ncm.usb0/dev_addr"
+printf '02:50:72:69:6d:66' > "${gadget}/functions/ncm.usb0/host_addr"
 
-if [[ -d "${gadget}/functions/rndis.usb0/os_desc/interface.rndis" ]]; then
-  printf 'RNDIS' > "${gadget}/functions/rndis.usb0/os_desc/interface.rndis/compatible_id" 2>/dev/null || true
-  printf '5162001' > "${gadget}/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id" 2>/dev/null || true
+if [[ -d "${gadget}/functions/ncm.usb0/os_desc/interface.ncm" ]]; then
+  printf 'WINNCM' > "${gadget}/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" 2>/dev/null || true
 fi
-ln -s "${gadget}/functions/rndis.usb0" "${config}/rndis.usb0"
+ln -s "${gadget}/functions/ncm.usb0" "${config}/ncm.usb0"
 
 if [[ -d "${gadget}/os_desc" ]]; then
   printf '1' > "${gadget}/os_desc/use" 2>/dev/null || true

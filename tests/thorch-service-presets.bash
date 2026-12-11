@@ -22,6 +22,7 @@ fail() {
 }
 
 for specification in \
+  "${bsp_preset}:wpa_supplicant.service" \
   "${bsp_preset}:thorch-fancontrol.service" \
   "${bsp_preset}:thorch-hw-defaults.service" \
   "${bsp_preset}:thorch-inputd.service" \
@@ -44,6 +45,7 @@ for specification in \
 done
 
 for unit in \
+  iwd.service \
   systemd-networkd.service \
   systemd-networkd-wait-online.service \
   systemd-networkd.socket \

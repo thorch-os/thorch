@@ -171,4 +171,39 @@ override_status="$(
 grep -q '^scheduler: regular$' <<< "${override_status}" ||
   fail "hardware control scheduler override was ignored"
 
+: > "${log}"
+run_ctl set profile eco
+grep -qx 'THORCH_PERF_PROFILE=eco' "${tmp}/hardware.conf" || fail "eco profile not saved"
+grep -qx 'THORCH_CPU_UNDERCLOCK=large' "${tmp}/hardware.conf" || fail "eco profile did not set large underclock"
+grep -qx 'THORCH_GPU_MAX_MHZ=550' "${tmp}/hardware.conf" || fail "eco profile did not cap GPU at 550 MHz"
+grep -qx 'THORCH_FAN_PROFILE=quiet' "${tmp}/hardware.conf" || fail "eco profile did not select quiet fan"
+grep -qx 'systemctl try-restart thorch-fancontrol.service' "${log}" || fail "profile switch did not refresh fancontrol"
+
+: > "${log}"
+run_ctl set profile max
+grep -qx 'THORCH_PERF_PROFILE=max' "${tmp}/hardware.conf" || fail "max profile not saved"
+grep -qx 'THORCH_CPU_UNDERCLOCK=none' "${tmp}/hardware.conf" || fail "max profile did not clear underclock"
+grep -qx 'THORCH_CPU_GOVERNOR=performance' "${tmp}/hardware.conf" || fail "max profile did not set performance CPU governor"
+grep -qx 'THORCH_GPU_MIN_MHZ=680' "${tmp}/hardware.conf" || fail "max profile did not lock GPU min clock to 680 MHz"
+
+run_ctl set cpu-clocks 1555200 2323200 2956800
+grep -qx 'THORCH_CPU_UNDERCLOCK=custom' "${tmp}/hardware.conf" || fail "cpu-clocks did not set custom underclock"
+grep -qx 'THORCH_CPU_MAX_POLICY7=2956800' "${tmp}/hardware.conf" || fail "cpu-clocks did not persist policy7 cap"
+run_ctl set gpu-clocks 295 615
+grep -qx 'THORCH_GPU_MIN_MHZ=295' "${tmp}/hardware.conf" || fail "gpu-clocks did not persist min MHz"
+grep -qx 'THORCH_GPU_MAX_MHZ=615' "${tmp}/hardware.conf" || fail "gpu-clocks did not persist max MHz"
+
+profile_json="$(run_ctl status-json)"
+python - "${profile_json}" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["perf_profile"] == "custom"
+assert d["cpu_underclock"] == "custom"
+assert d["cpu_max_policy7"] == 2956800
+assert d["gpu_min_mhz"] == 295
+assert d["gpu_max_mhz"] == 615
+assert 3187200 in d["cpu_available_khz"]["policy7"]
+assert 680 in d["gpu_available_mhz"]
+PY
+
 printf 'ok\n'

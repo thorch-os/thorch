@@ -22,6 +22,8 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
 - **1019, 1023** Thermal (`qcom-tsens`)
   Skip spurious `uplow` wake IRQ on SM8550 and mask lower-threshold IRQs
   across suspend.
+- **1021** `wifi: ath12k`: fix frequency range indices (`NL80211_BAND_*`) and
+  include 5 GHz on single-pdev WCN7850 chips even when `supports_6ghz` is true.
 - **1029..1038** Video decode (`qcom-iris`)
   Low-latency stage-1 top-OPP decode, CABAC VSP costing, POC/AV1 tier fixes,
   and resolution-change last-buffer handling.
