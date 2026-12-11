@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply Thorch SM8550 real-time display/GPU/audio thread priorities
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/thorch-rt-ladder
+
+[Install]
+WantedBy=multi-user.target

@@ -9,6 +9,7 @@ ColumnLayout {
     required property string label
     required property color accentColor
     property int value: 0
+
     signal valueEdited(int value)
 
     spacing: Kirigami.Units.smallSpacing
@@ -35,15 +36,14 @@ ColumnLayout {
         from: 0
         to: 255
         stepSize: 1
-        value: root.value
-
         palette.highlight: root.accentColor
-
         onMoved: root.valueEdited(Math.round(value))
-        onValueChanged: {
-            if (pressed) {
-                root.valueEdited(Math.round(value));
-            }
+
+        Binding {
+            target: slider
+            property: "value"
+            value: root.value
+            when: !slider.pressed
         }
     }
 }

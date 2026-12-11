@@ -1,8 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+force_reinstall=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --force|-f)
+      force_reinstall=1
+      ;;
+    *)
+      echo "usage: thorch-install-heroic-arm64 [--force]" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
 heroic_base="${HEROIC_BASE:-${HOME}/.local/share/heroic-arm64}"
-heroic_tar_url="${HEROIC_TAR_URL:-https://codeberg.org/trescenzi/rocknix-ports/raw/branch/main/heroic/Heroic-2.21.0-linux-arm64.tar.xz}"
+heroic_default_url="https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-linux-arm64.tar.xz"
+heroic_tar_url="${HEROIC_TAR_URL:-${heroic_default_url}}"
+if [[ -z "${HEROIC_TAR_SHA256+x}" ]]; then
+  if [[ "${heroic_tar_url}" == "${heroic_default_url}" ]]; then
+    heroic_tar_sha256="f1129cb27f21337a2fc8dd24a0e849b133e5f6e2766aedcd9180f56a8675179c"
+  else
+    heroic_tar_sha256=""
+  fi
+else
+  heroic_tar_sha256="${HEROIC_TAR_SHA256}"
+fi
 heroic_bin=""
 
 resolve_heroic_bin() {
@@ -16,20 +40,41 @@ resolve_heroic_bin() {
   return 1
 }
 
-if ! resolve_heroic_bin; then
-  lock_dir="${TMPDIR:-/tmp}/thorch-heroic-arm64.lock"
-  if ! mkdir "${lock_dir}" 2>/dev/null; then
+mkdir -p "${heroic_base}"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"${heroic_base}/.install.lock"
+  if ! flock -n 9; then
     echo "Heroic install is already running. Try again in a few seconds." >&2
     exit 1
   fi
-  trap 'rmdir "${lock_dir}" 2>/dev/null || true' EXIT
+fi
 
-  tmp_archive="$(mktemp --suffix=.tar.xz)"
-  trap 'rm -f "${tmp_archive}"; rmdir "${lock_dir}" 2>/dev/null || true' EXIT
-  mkdir -p "${heroic_base}"
-  wget -c -t 5 -O "${tmp_archive}" "${heroic_tar_url}"
-  rm -rf "${heroic_base}/Heroic-Games-Launcher"
-  tar -xJf "${tmp_archive}" -C "${heroic_base}"
+if [[ "${force_reinstall}" -eq 1 ]] || ! resolve_heroic_bin; then
+  part_archive="${heroic_base}/.heroic-download.tar.xz.part"
+  staging_dir="$(mktemp -d "${heroic_base}/.heroic-staging.XXXXXX")"
+  trap 'rm -rf "${staging_dir}"' EXIT
+
+  wget -c -t 5 -O "${part_archive}" "${heroic_tar_url}"
+  if [[ -n "${heroic_tar_sha256}" ]]; then
+    if ! printf '%s  %s\n' "${heroic_tar_sha256}" "${part_archive}" | sha256sum -c - >/dev/null; then
+      rm -f -- "${part_archive}"
+      echo "Heroic download checksum verification failed." >&2
+      exit 1
+    fi
+  fi
+
+  tar -xJf "${part_archive}" -C "${staging_dir}"
+  shopt -s nullglob
+  for old_dir in "${heroic_base}"/Heroic*; do
+    [[ -d "${old_dir}" ]] || continue
+    rm -rf -- "${old_dir}"
+  done
+  for extracted in "${staging_dir}"/*; do
+    mv -- "${extracted}" "${heroic_base}/"
+  done
+  shopt -u nullglob
+  rm -f -- "${part_archive}"
+
   resolve_heroic_bin || {
     echo "Heroic archive did not contain an executable heroic binary." >&2
     exit 1

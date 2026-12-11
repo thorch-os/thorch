@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Thorch Setup
-Comment=Configure Thorch for first use
+Name=Thorch Setup Wizard
+Comment=Configure display brightness, Wi-Fi, account, and timezone
 Exec=/usr/bin/thorch-firstboot
 Icon=preferences-system
-Terminal=false
 Categories=Settings;
+Terminal=false

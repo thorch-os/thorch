@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-out="${1:-/boot/thorch-debug-report.txt}"
+out="${1:-/tmp/thorch-debug-report.txt}"
 tmp="${out}.tmp"
 
 run_section() {
@@ -31,7 +31,7 @@ run_section "rfkill" rfkill list
 run_section "NetworkManager devices" nmcli device status
 run_section "wireless phys" iw dev
 run_section "loaded wifi modules" sh -c "lsmod | grep -E 'ath12k|cfg80211|mac80211|qrtr|mhi' || true"
-run_section "firmware files" sh -c "find /usr/lib/firmware/ath12k/WCN7850/hw2.0 /usr/lib/firmware/qca /usr/lib/firmware/qcom/sm8550/ayn/thor -maxdepth 3 -type f 2>/dev/null | sort"
+run_section "firmware files" sh -c "find /usr/lib/firmware/updates /usr/lib/firmware/ath12k/WCN7850/hw2.0 /usr/lib/firmware/qca /usr/lib/firmware/qcom/sm8550/ayn/thor -maxdepth 4 -type f 2>/dev/null | sort"
 run_section "thor rgb status" thorch-rgb status
 run_section "thor rgb sysfs" sh -c 'for p in /sys/class/leds/[lr]:[rgb][0-9]*; do [ -e "$p" ] || continue; echo "--- ${p#/sys/class/leds/}"; for f in brightness max_brightness; do [ -r "$p/$f" ] && printf "%s=%s\n" "$f" "$(cat "$p/$f")"; done; done'
 run_section "power supplies" sh -c 'for p in /sys/class/power_supply/*; do [ -d "$p" ] || continue; echo "--- ${p#/sys/class/power_supply/}"; for f in type status capacity charge_now charge_full current_now voltage_now online; do [ -r "$p/$f" ] && printf "%s=%s\n" "$f" "$(cat "$p/$f")"; done; done'

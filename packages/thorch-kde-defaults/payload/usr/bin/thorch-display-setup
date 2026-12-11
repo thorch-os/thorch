@@ -101,7 +101,7 @@ apply_wayland_layout() {
 		"output.${dsi1}.enable" "output.${dsi1}.rotation.right" "output.${dsi1}.position.${dsi1_logical_x},${dsi1_logical_y}" "output.${dsi1}.scale.${dsi_scale}" "output.${dsi1}.priority.2"
 
 	if [[ -f "${HOME}/.config/kwinoutputconfig.json" ]]; then
-		perl -0pi -e 's/"autoRotation": "InTabletMode"/"autoRotation": "Never"/g' "${HOME}/.config/kwinoutputconfig.json" || true
+		sed -i 's/"autoRotation": "InTabletMode"/"autoRotation": "Never"/g' "${HOME}/.config/kwinoutputconfig.json" || true
 	fi
 
 	command -v thorch-kwin-touch-map >/dev/null 2>&1 && thorch-kwin-touch-map || true

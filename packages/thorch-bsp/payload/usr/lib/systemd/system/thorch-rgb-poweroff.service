@@ -1,5 +1,6 @@
 [Unit]
 Description=Turn off Thorch Thor RGB LEDs during shutdown
+Before=thorch-rgb-battery.service
 
 [Service]
 Type=oneshot

@@ -34,15 +34,24 @@ if grep -Fq 'desktop:/thorch-' "${desktop_layout}"; then
   fail "default Plasma screen mappings still reference removed desktop shortcuts"
 fi
 
-gaming_installer="${gaming_payload}/usr/share/applications/thorch-install-gaming-stack.desktop"
-[[ "$(desktop_value "${gaming_installer}" Name)" == 'Install Gaming Stack' ]] ||
-  fail "gaming stack menu entry has the wrong name"
-[[ "$(desktop_value "${gaming_installer}" Exec)" == 'thorch-install-gaming-stack' ]] ||
-  fail "gaming stack menu entry does not launch the installer"
-[[ "$(desktop_value "${gaming_installer}" Terminal)" == true ]] ||
-  fail "gaming stack installer does not open an interactive terminal"
-[[ "$(desktop_value "${gaming_installer}" Categories)" == 'Game;' ]] ||
-  fail "gaming stack installer is not in the Gaming menu"
+for retired in thorch-install-gaming-stack.desktop thorch-install-heroic-arm64.desktop; do
+  [[ ! -e "${gaming_payload}/usr/share/applications/${retired}" ]] ||
+    fail "retired installer menu entry ${retired} should be removed in favor of first-tap Steam/Heroic setup"
+done
+
+steam_entry="${gaming_payload}/usr/share/applications/thorch-steam-arm64.desktop"
+[[ "$(desktop_value "${steam_entry}" Name)" == 'Steam' ]] ||
+  fail "Steam menu entry has the wrong name"
+[[ "$(desktop_value "${steam_entry}" Categories)" == 'Game;' ]] ||
+  fail "Steam menu entry is not in the Gaming menu"
+[[ -x "${gaming_payload}/usr/bin/steam" ]] ||
+  fail "/usr/bin/steam wrapper is missing or not executable"
+
+heroic_entry="${gaming_payload}/usr/share/applications/thorch-heroic.desktop"
+[[ "$(desktop_value "${heroic_entry}" Name)" == 'Heroic Games Launcher' ]] ||
+  fail "Heroic menu entry has the wrong name"
+[[ "$(desktop_value "${heroic_entry}" Categories)" == 'Game;' ]] ||
+  fail "Heroic menu entry is not in the Gaming menu"
 
 for name in thorch-steamos-mode.desktop thorch-steamos-mode-enable.desktop thorch-steamos-mode-disable.desktop thorch-steamos-mode-stop.desktop; do
   launcher="${gaming_payload}/usr/share/applications/${name}"

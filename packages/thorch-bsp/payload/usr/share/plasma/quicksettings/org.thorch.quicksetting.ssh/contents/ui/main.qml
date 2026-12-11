@@ -9,8 +9,7 @@ QS.QuickSetting {
     id: root
 
     text: i18n("SSH")
-    status: actionRunning ? (serviceRunning ? i18n("Turning SSH off") : i18n("Turning SSH on"))
-                          : (serviceRunning ? i18n("SSH is on") : i18n("SSH is off"))
+    status: actionRunning ? (serviceRunning ? i18n("Turning SSH off") : i18n("Turning SSH on")) : (serviceRunning ? i18n("SSH is on") : i18n("SSH is off"))
     icon: "network-server"
     enabled: serviceRunning
 
@@ -54,7 +53,7 @@ QS.QuickSetting {
     }
 
     Timer {
-        interval: 3000
+        interval: 30000
         running: true
         repeat: true
         triggeredOnStart: true

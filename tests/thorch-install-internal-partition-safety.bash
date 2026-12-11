@@ -376,4 +376,65 @@ test_shrink_confirmation_precedes_userdata_wipe
 test_cache_tmpfs_fstab_filter
 test_cache_tmpfs_mountpoint_restore
 
+test_probe_json_reuse_post_userdata() (
+  load_installer_functions
+
+  root_fstype="btrfs"
+  findmnt() {
+    case "$*" in
+      "-n -o SOURCE /") printf '/dev/mmcblk0p2\n' ;;
+      "-n -o SOURCE /boot") printf '/dev/mmcblk0p1\n' ;;
+      *) return 1 ;;
+    esac
+  }
+  readlink() {
+    if [[ "$1" == "-f" ]]; then
+      printf '%s\n' "$2"
+      return 0
+    fi
+    command readlink "$@"
+  }
+  blkid() {
+    case "$*" in
+      "-s LABEL -o value /dev/mmcblk0p2") printf 'THORCH_ROOT\n' ;;
+      "-s LABEL -o value /dev/mmcblk0p1") printf 'THORCH\n' ;;
+      "-s LABEL -o value /dev/sda19") printf 'THORCH_ROOT\n' ;;
+      *) return 2 ;;
+    esac
+  }
+  lsblk() {
+    case "$*" in
+      "-nrpo NAME,TYPE") printf '/dev/mmcblk0 disk\n/dev/mmcblk0p2 part\n/dev/sda disk\n/dev/sda17 part\n/dev/sda18 part\n/dev/sda19 part\n' ;;
+      "-no PKNAME /dev/mmcblk0p2"|"-no PKNAME /dev/mmcblk0p1") printf 'mmcblk0\n' ;;
+      "-no PKNAME /dev/sda"*) printf 'sda\n' ;;
+      "-no PARTLABEL /dev/sda17") printf 'userdata\n' ;;
+      "-no PARTLABEL /dev/sda18") printf 'system\n' ;;
+      "-no PARTLABEL /dev/sda19") printf 'THORCH_ROOT\n' ;;
+      "-no FSTYPE /dev/sda19") printf 'btrfs\n' ;;
+      "-no NAME,LABEL,PARTLABEL /dev/sda19") printf 'sda19 THORCH_ROOT THORCH_ROOT\n' ;;
+      *) return 0 ;;
+    esac
+  }
+  blockdev() { printf '1010592382976\n'; }
+  parted() {
+    if [[ "$*" == "-m -s /dev/sda unit B print" ]]; then
+      printf 'BYT;\n/dev/sda:1010592382976B:gpt:4096:4096:gpt:mock:;\n17:10737418240B:45097156607B:34359738368B:ext4:userdata:;\n'
+      return 0
+    fi
+    return 1
+  }
+
+  out="$(probe_internal_json)"
+  python3 - "${out}" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+assert data["is_sd_boot"] is True
+assert data["mode"] == "reuse_post_userdata", data
+assert data["disk"] == "/dev/sda", data
+assert data["post_userdata_free_mib"] > 10240, data
+PY
+)
+
+test_probe_json_reuse_post_userdata
+
 printf 'thorch internal installer partition safety tests passed\n'

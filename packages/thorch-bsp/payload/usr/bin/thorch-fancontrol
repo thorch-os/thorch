@@ -24,6 +24,9 @@ poll_seconds="3"
 wait_seconds="30"
 fan_pwm_path=""
 fan_pwm_enable_path=""
+fan_sleep_charging_path=""
+sleep_charging_pwm="64"
+hysteresis_mc=3000
 temp_sensor_words=""
 temp_sensor_mode="max"
 temp_sensors=()
@@ -94,6 +97,7 @@ load_config() {
   fan_pwm_path="${THORCH_FAN_PWM_PATH:-${DEVICE_PWM_FAN:-}}"
   temp_sensor_words="${THORCH_FAN_TEMP_SENSORS:-${THORCH_DEVICE_TEMP_SENSOR:-${DEVICE_TEMP_SENSOR:-}}}"
   temp_sensor_mode="${THORCH_FAN_SENSOR_MODE:-${THORCH_FAN_TEMP_MODE:-${temp_sensor_mode}}}"
+  sleep_charging_pwm="${THORCH_FAN_SLEEP_CHARGING_PWM:-${sleep_charging_pwm}}"
 
   case "${profile}" in
     auto|quiet|moderate|aggressive|custom) ;;
@@ -106,6 +110,7 @@ load_config() {
 
   require_uint_range "THORCH_FAN_POLL_SECONDS" "${poll_seconds}" 1 3600
   require_uint_range "THORCH_FAN_WAIT_SECONDS" "${wait_seconds}" 0 300
+  require_uint_range "THORCH_FAN_SLEEP_CHARGING_PWM" "${sleep_charging_pwm}" 0 255
 }
 
 set_profile_thresholds() {
@@ -184,6 +189,7 @@ resolve_pwm_path() {
 
   [[ -e "${fan_pwm_path}" ]] || return 1
   fan_pwm_enable_path="${fan_pwm_path}_enable"
+  fan_sleep_charging_path="${fan_pwm_path}_sleep_charging"
 }
 
 detect_temp_sensors() {
@@ -197,7 +203,7 @@ detect_temp_sensors() {
     [[ -r "${zone}/temp" ]] || continue
     type="$(read_first_line "${zone}/type")"
     case "${type}" in
-      pm8550-thermal|pm8550b-thermal|pm8550ve-thermal|battery)
+      pm*-thermal|battery|qcom-battmgr-*)
         continue
         ;;
     esac
@@ -255,7 +261,13 @@ write_pwm() {
   local value="$1"
 
   require_uint_range "fan PWM" "${value}" 0 255
-  printf '%s\n' "${value}" > "${fan_pwm_path}" || die "failed to write ${fan_pwm_path}"
+  printf '%s\n' "${value}" > "${fan_pwm_path}" || return 1
+}
+
+set_sleep_charging_pwm() {
+  if [[ -w "${fan_sleep_charging_path}" ]]; then
+    printf '%s\n' "${sleep_charging_pwm}" > "${fan_sleep_charging_path}" || true
+  fi
 }
 
 read_control_temp() {
@@ -282,35 +294,47 @@ read_control_temp() {
 }
 
 fan_speed_for_temp() {
-  local temp="$1" bucket=0 speed=0
+  local temp="$1" bucket=0 idx
+  local thresholds=(0 "${t1}" "${t2}" "${t3}" "${t4}" "${t5}" "${t6}" "${max_temp}")
+  local speeds=(0 "${speed1}" "${speed2}" "${speed3}" "${speed4}" "${speed5}" "${speed6}" "${max_speed}")
 
-  if ((temp > max_temp)); then
-    bucket=7; speed="${max_speed}"
-  elif ((temp > t6)); then
-    bucket=6; speed="${speed6}"
-  elif ((temp > t5)); then
-    bucket=5; speed="${speed5}"
-  elif ((temp > t4)); then
-    bucket=4; speed="${speed4}"
-  elif ((temp > t3)); then
-    bucket=3; speed="${speed3}"
-  elif ((temp > t2)); then
-    bucket=2; speed="${speed2}"
-  elif ((temp > t1)); then
-    bucket=1; speed="${speed1}"
+  for ((idx = 7; idx >= 1; idx--)); do
+    if ((temp > thresholds[idx])); then
+      bucket="${idx}"
+      break
+    fi
+  done
+
+  if [[ -n "${last_bucket}" ]] && ((bucket < last_bucket)); then
+    bucket="${last_bucket}"
+    while ((bucket > 0 && temp <= thresholds[bucket] - hysteresis_mc)); do
+      bucket=$((bucket - 1))
+    done
   fi
 
-  printf '%s %s\n' "${bucket}" "${speed}"
+  printf '%s %s\n' "${bucket}" "${speeds[bucket]}"
 }
 
 apply_current_pwm() {
-  local force="${1:-0}" temp temp_source bucket speed
+  local force="${1:-0}" fatal="${2:-1}" temp temp_source bucket speed
 
-  read -r temp temp_source < <(read_control_temp) || die "no readable fan temperature sensors"
+  if ! read -r temp temp_source < <(read_control_temp); then
+    if [[ "${fatal}" == "1" ]]; then
+      die "no readable fan temperature sensors"
+    fi
+    warn "transient sensor read failure; retrying next poll"
+    return 0
+  fi
   read -r bucket speed < <(fan_speed_for_temp "${temp}")
 
   if [[ "${force}" == "1" || "${bucket}" != "${last_bucket}" ]]; then
-    write_pwm "${speed}"
+    if ! write_pwm "${speed}"; then
+      if [[ "${fatal}" == "1" ]]; then
+        die "failed to write ${fan_pwm_path}"
+      fi
+      warn "transient failure writing ${fan_pwm_path}; retrying next poll"
+      return 0
+    fi
     last_bucket="${bucket}"
     log "temperature ${temp} mC, setting fan PWM ${speed}"
   fi
@@ -341,25 +365,37 @@ print_status() {
 run_once() {
   load_config
   prepare_runtime || die "fan PWM or thermal sensors not available"
-  set_control 1 || die "failed to enable manual fan control"
-  apply_current_pwm 1
+  # pwm-fan mode 3 (pwm_disable_reg_disable) powers off the 5V fan boost rail at PWM 0
+  set_control 3 || set_control 1 || die "failed to enable manual fan control"
+  set_sleep_charging_pwm
+  apply_current_pwm 1 1
 }
 
 cleanup_daemon() {
-  set_control 0 >/dev/null 2>&1 || true
+  if [[ -n "${sleep_pid:-}" ]]; then
+    kill "${sleep_pid}" >/dev/null 2>&1 || true
+  fi
+  # Leave pwm-fan enabled in mode 3 (idle off) instead of mode 0 (hard-disabled)
+  write_pwm 0 >/dev/null 2>&1 || true
+  set_control 3 >/dev/null 2>&1 || true
 }
 
 run_daemon() {
   load_config
   prepare_runtime_with_wait || die "fan PWM or thermal sensors not available"
-  set_control 1 || die "failed to enable manual fan control"
+  set_control 3 || set_control 1 || die "failed to enable manual fan control"
+  set_sleep_charging_pwm
+  sleep_pid=""
   trap cleanup_daemon EXIT
   trap 'exit 0' HUP INT QUIT ABRT TERM
 
   log "starting ${profile} fan profile"
   while true; do
-    apply_current_pwm
-    sleep "${poll_seconds}"
+    apply_current_pwm 0 0
+    sleep "${poll_seconds}" &
+    sleep_pid=$!
+    wait "${sleep_pid}" || true
+    sleep_pid=""
   done
 }
 

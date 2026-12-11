@@ -4,10 +4,7 @@ IMAGE ?= output/thorch-arch-aarch64.img
 DEVICE ?=
 THORCH_CONFIG ?= config/thorch.conf
 ROCKNIX_REF ?= $(shell bash -c 'source "$(THORCH_CONFIG)" >/dev/null 2>&1; printf "%s" "$$ROCKNIX_REF"')
-BOOT_DIR ?=
-ROOT_DIR ?=
-KERNEL_REF ?= $(ROCKNIX_REF)
-THORCH_SUDO_ENV := THORCH_USER,THORCH_PASSWORD,THORCH_ENABLE_SSH,THORCH_IMAGE_SIZE,THORCH_IMAGE_AUTO_HEADROOM,THORCH_ROOT_FSTYPE,THORCH_BTRFS_MOUNT_OPTIONS,THORCH_USER_CACHE_TMPFS_SIZE,THORCH_BOOT_SIZE,THORCH_DEFAULT_SESSION,THORCH_IMAGE_PACKAGES,THORCH_BUILD_DIR,THORCH_ROOTFS_RUNNER,THORCH_OUTPUT_DIR,THORCH_LOCAL_REPO_DIR,THORCH_ROCKNIX_DIR,THORCH_FIRMWARE_DIR,THORCH_ROCKNIX_KERNEL_DIR,THORCH_ROCKNIX_RUNTIME_DIR,THORCH_KERNEL_SOURCE_BUILD,THORCH_WAYDROID_KERNEL_REQUIRED,THORCH_KERNEL_REPO,THORCH_KERNEL_REF,THORCH_KERNEL_TARBALL_URL,THORCH_KERNEL_TARBALL_SHA256,THORCH_KERNEL_CONFIG,THORCH_KERNEL_CONFIG_FRAGMENT,THORCH_KERNEL_PATCH_DIRS,THORCH_KERNEL_DTS_DIR,THORCH_KERNEL_SOURCE_DIR,THORCH_KERNEL_BUILD_DIR,THORCH_KERNEL_CROSS_COMPILE,THORCH_KERNEL_JOBS,THORCH_PACKAGE_JOBS,ROCKNIX_REF,ROCKNIX_REPO,ROCKNIX_KERNEL_SOURCE,ROCKNIX_KERNEL_RELEASE,ROCKNIX_KERNEL_PLATFORM,ROCKNIX_KERNEL_IMAGE_URL,ROCKNIX_KERNEL_IMAGE_SHA256,ROCKNIX_KERNEL_SHA256_URL,ROCKNIX_KERNEL_ALLOW_UNVERIFIED,ROCKNIX_KERNEL_CACHE_DIR,ALARM_ROOTFS_URL,ALARM_ROOTFS_SIG_URL,ALARM_ROOTFS_SHA256,ALARM_ROOTFS_SIGNING_KEYS,ALARM_ROOTFS_KEYRING_URL,ALARM_ROOTFS_KEYSERVER,ALARM_ROOTFS_KEY_FETCH_TIMEOUT,ALARM_MIRRORS,ALARM_MIRROR
+THORCH_SUDO_ENV := THORCH_USER,THORCH_PASSWORD,THORCH_ENABLE_SSH,THORCH_IMAGE_SIZE,THORCH_IMAGE_AUTO_HEADROOM,THORCH_ROOT_FSTYPE,THORCH_BTRFS_MOUNT_OPTIONS,THORCH_USER_CACHE_TMPFS_SIZE,THORCH_BOOT_SIZE,THORCH_BOOT_LABEL,THORCH_ROOT_LABEL,THORCH_DEFAULT_SESSION,THORCH_IMAGE_PACKAGES,THORCH_BUILD_DIR,THORCH_ROOTFS_RUNNER,THORCH_OUTPUT_DIR,THORCH_LOCAL_REPO_DIR,THORCH_ROCKNIX_DIR,THORCH_KERNEL_OUT_DIR,THORCH_KERNEL_REPO,THORCH_KERNEL_REF,THORCH_KERNEL_TARBALL_URL,THORCH_KERNEL_TARBALL_SHA256,THORCH_KERNEL_CONFIG,THORCH_KERNEL_CONFIG_FRAGMENT,THORCH_KERNEL_PATCH_DIRS,THORCH_KERNEL_DTS_DIR,THORCH_KERNEL_DTS_PATCH_DIRS,THORCH_KERNEL_SOURCE_DIR,THORCH_KERNEL_BUILD_DIR,THORCH_KERNEL_CROSS_COMPILE,THORCH_KERNEL_JOBS,THORCH_PACKAGE_JOBS,FEX_NINJA_JOBS,ROCKNIX_REF,ROCKNIX_REPO,ALARM_ROOTFS_URL,ALARM_ROOTFS_SIG_URL,ALARM_ROOTFS_SHA256,ALARM_ROOTFS_SIGNING_KEYS,ALARM_ROOTFS_KEYRING_URL,ALARM_ROOTFS_KEYSERVER,ALARM_ROOTFS_KEY_FETCH_TIMEOUT,ALARM_MIRRORS,ALARM_MIRROR,THORCH_DISTCC,THORCH_DISTCC_PORT
 THORCH_SUDO := sudo --preserve-env=$(THORCH_SUDO_ENV)
 
 comma := ,
@@ -37,7 +34,7 @@ endif
 
 docker-audit docker-check docker-test docker-test-rust: THORCH_DOCKER_FIX_OWNERSHIP=0
 
-.PHONY: help doctor ci audit sync firmware kernel import-kernel packages packages-userspace build fast nightly test test-rust check write clean docker-image-build docker-image-pull docker-shell
+.PHONY: help doctor ci audit sync kernel packages packages-userspace build fast nightly test test-rust check write clean docker-image-build docker-image-pull docker-shell
 
 help:
 	@printf '%s\n' \
@@ -48,10 +45,8 @@ help:
 	  '  make docker-shell                  Open a shell inside the Docker builder' \
 	  '  make doctor                        Diagnose the contributor environment' \
 	  '  make ci                            Run the required rootless pull-request checks' \
-	  '  make sync                         Sync ROCKNIX sources and firmware' \
-	  '  make firmware                     Sync firmware only' \
-	  '  make kernel                       Sync ROCKNIX runtime, then source-build BinderFS Thor kernel' \
-	  '  make import-kernel BOOT_DIR=... ROOT_DIR=... [KERNEL_REF=...]' \
+	  '  make sync                         Sync ROCKNIX SM8550 patch and config sources' \
+	  '  make kernel                       Sync ROCKNIX patches and build Linux 7.3.5 Thor kernel' \
 	  '  make packages                     Build all local packages' \
 	  '  make packages-userspace           Build local packages except linux-thorch' \
 	  '  make build                        Build output/thorch-arch-aarch64.img' \
@@ -93,7 +88,7 @@ docker-shell:
 	$(call thorch_docker_run,bash)
 
 docker-%:
-	$(call thorch_docker_run,make $* IMAGE="$(IMAGE)" DEVICE="$(DEVICE)" ROCKNIX_REF="$(ROCKNIX_REF)" BOOT_DIR="$(BOOT_DIR)" ROOT_DIR="$(ROOT_DIR)" KERNEL_REF="$(KERNEL_REF)")
+	$(call thorch_docker_run,make $* IMAGE="$(IMAGE)" DEVICE="$(DEVICE)" ROCKNIX_REF="$(ROCKNIX_REF)")
 
 doctor:
 	./scripts/doctor.sh
@@ -105,24 +100,10 @@ audit:
 	./scripts/audit-release.sh
 
 sync:
-	./scripts/sync-rocknix-sources.sh --ref "$(ROCKNIX_REF)" --with-firmware
-
-firmware:
-	./scripts/sync-rocknix-firmware.sh --ref "$(ROCKNIX_REF)"
+	./scripts/sync-rocknix-sources.sh --ref "$(ROCKNIX_REF)"
 
 kernel:
-	$(THORCH_SUDO) ./scripts/sync-rocknix-kernel.sh
-
-import-kernel:
-	@test -n "$(BOOT_DIR)" || { echo 'BOOT_DIR is required'; exit 2; }
-	@test -n "$(ROOT_DIR)" || { echo 'ROOT_DIR is required'; exit 2; }
-	./scripts/import-rocknix-kernel.sh --boot-dir "$(BOOT_DIR)" --root-dir "$(ROOT_DIR)" --ref "$(KERNEL_REF)"
-	./scripts/import-rocknix-runtime.sh --root-dir "$(ROOT_DIR)" --ref "$(KERNEL_REF)"
-	@if [[ "$${THORCH_KERNEL_SOURCE_BUILD:-1}" != "0" ]]; then \
-	  $(THORCH_SUDO) ./scripts/build-thorch-kernel.sh; \
-	else \
-	  echo 'skipping Thorch kernel source build; Waydroid BinderFS support is not guaranteed'; \
-	fi
+	./scripts/build-thorch-kernel.sh
 
 packages:
 	$(THORCH_SUDO) ./scripts/build-packages.sh

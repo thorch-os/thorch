@@ -1,0 +1,27 @@
+migrate_legacy_firstboot() {
+  local root="${THORCH_INSTALL_ROOT:-}"
+  local legacy_done="${root}/var/lib/thorch/firstboot/done"
+  local new_done="${root}/var/lib/thorch/firstboot.done"
+  local home_dir autostart
+
+  if [ -e "${legacy_done}" ] && [ ! -e "${new_done}" ]; then
+    install -d -m 0755 "${root}/var/lib/thorch"
+    install -m 0644 /dev/null "${new_done}"
+  fi
+
+  for home_dir in "${root}"/home/*; do
+    [ -d "${home_dir}" ] || continue
+    autostart="${home_dir}/.config/autostart/thorch-firstboot.desktop"
+    if [ -f "${autostart}" ] && grep -Eq '^Exec=/usr/bin/thorch-firstboot[[:space:]]*$' "${autostart}"; then
+      rm -f "${autostart}"
+    fi
+  done
+}
+
+post_install() {
+  migrate_legacy_firstboot
+}
+
+post_upgrade() {
+  migrate_legacy_firstboot
+}

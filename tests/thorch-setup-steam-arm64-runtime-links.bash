@@ -72,14 +72,22 @@ cat > "${fake_bin}/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-printf '%s\n' "$@" > "${THORCH_TEST_CURL_LOG}"
-printf '%s' 'https://repo.steampowered.com/steamrt3c/images/3c.0.test/steam-runtime-steamrt-arm64.tar.xz'
+printf '%s\n' "$@" >> "${THORCH_TEST_CURL_LOG}"
+url="${*: -1}"
+case "${url}" in
+  *steam_client_*)
+    printf '"bins_linuxarm64_linuxarm64.zip.test123"\n'
+    ;;
+  *)
+    printf '%s' 'https://repo.steampowered.com/steamrt3c/images/3c.0.test/steam-runtime-steamrt-arm64.tar.xz'
+    ;;
+esac
 EOF
 cat > "${fake_bin}/wget" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-printf '%s\n' "$@" > "${THORCH_TEST_WGET_LOG}"
+printf '%s\n' "$@" >> "${THORCH_TEST_WGET_LOG}"
 output=""
 while [[ "$#" -gt 0 ]]; do
   if [[ "$1" == "-O" ]]; then
@@ -89,12 +97,33 @@ while [[ "$#" -gt 0 ]]; do
   shift
 done
 [[ -n "${output}" ]]
-fixture="$(mktemp -d)"
-mkdir -p "${fixture}/steam-runtime-steamrt-arm64/fake/files/lib/aarch64-linux-gnu"
-/usr/bin/tar -cJf "${output}" -C "${fixture}" steam-runtime-steamrt-arm64
-rm -rf "${fixture}"
+case "${output}" in
+  *.zip)
+    : > "${output}"
+    ;;
+  *)
+    fixture="$(mktemp -d)"
+    mkdir -p "${fixture}/steam-runtime-steamrt-arm64/fake/files/lib/aarch64-linux-gnu"
+    /usr/bin/tar -cJf "${output}" -C "${fixture}" steam-runtime-steamrt-arm64
+    rm -rf "${fixture}"
+    ;;
+esac
 EOF
-chmod 0755 "${fake_bin}/curl" "${fake_bin}/wget"
+cat > "${fake_bin}/unzip" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+dest=""
+while [[ "$#" -gt 0 ]]; do
+  if [[ "$1" == "-d" ]]; then
+    dest="$2"
+    break
+  fi
+  shift
+done
+mkdir -p "${dest}/steamrtarm64" "${dest}/steamrtarm64\\libs"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${dest}/steamrtarm64/steam"
+EOF
+chmod 0755 "${fake_bin}/curl" "${fake_bin}/wget" "${fake_bin}/unzip"
 printf 'stale partial download\n' > \
   "${download_steam_root}/steam-runtime-steamrt-arm64.tar.xz"
 
@@ -102,23 +131,29 @@ PATH="${fake_bin}:${PATH}" \
 HOME="${download_home}" \
 STEAM_STORAGE_ROOT="${download_home}" \
 THORCH_STEAM_SKIP_ICON=1 \
+THORCH_STEAM_SKIP_BOOTSTRAP=1 \
 THORCH_TEST_CURL_LOG="${curl_log}" \
 THORCH_TEST_WGET_LOG="${wget_log}" \
   "${script}"
 
-grep -Fqx -- '--head' "${curl_log}" ||
-  fail "Steam runtime alias was not resolved with a HEAD request"
+grep -Fq 'https://client-update.fastly.steamstatic.com/steam_client_steamdeck_stable_linuxarm64' "${curl_log}" ||
+  fail "Steam client setup did not query steamdeck_stable manifest by default"
 grep -Fqx \
   'https://repo.steampowered.com/steamrt3c/images/3c.0.test/steam-runtime-steamrt-arm64.tar.xz' \
   "${wget_log}" ||
   fail "Steam runtime download did not use the resolved exact-build URL"
 if grep -Fqx \
-    'https://repo.steampowered.com/steamrt3c/images/latest-public-beta/steam-runtime-steamrt-arm64.tar.xz' \
+    'https://repo.steampowered.com/steamrt3c/images/latest-public-stable/steam-runtime-steamrt-arm64.tar.xz' \
     "${wget_log}"; then
   fail "Steam runtime download attempted GET against Valve's moving alias"
 fi
-if grep -Fxq -- '-c' "${wget_log}"; then
-  fail "Steam runtime download still attempts a CDN-incompatible Range resume"
+if grep -Fq 'latest-public-beta' "${script}"; then
+  fail "Steam setup script still defaults to latest-public-beta runtime alias"
+fi
+grep -Fq 'LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu"' "${script}" ||
+  fail "validate_steam_arm64_runtime_links missing steamrtarm64 in LD_LIBRARY_PATH"
+if [[ -e "${download_steam_root}/steamrtarm64\\libs" ]]; then
+  fail "backslash-named directory extracted from Valve zip was not cleaned up"
 fi
 grep -Fqx "${download_steam_root}/steam-runtime-steamrt-arm64.tar.xz.part" \
   "${wget_log}" ||

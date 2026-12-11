@@ -1,0 +1,64 @@
+# Maintainer: Thorch contributors
+
+pkgname=thorch-openabl
+pkgver=1.3
+pkgrel=4
+pkgdesc='OpenABL v1.3 bootloader kit and safe updater for AYN Thor (SM8550)'
+arch=(any)
+url='https://github.com/OpenHandheldCollective/OpenABL'
+license=('GPL-3.0-or-later' 'BSD-3-Clause')
+depends=(bash coreutils util-linux)
+options=('!strip')
+source=(
+  "https://github.com/OpenHandheldCollective/OpenABL/releases/download/v${pkgver}/openabl-v${pkgver}.tar.gz"
+  'README'
+  'backup_abl.sh'
+  'flash_abl.sh.template'
+  'restore_backup_abl.sh'
+  'openabl-update'
+  'thorch-refresh-abl-kit'
+  'thorch-update-abl'
+  '95-thorch-openabl.hook'
+)
+sha256sums=(
+  'f8f67da02124cd8e57a248461e119484b870469600d13fd406fcd0326fb7dcee'
+  'adcbb6c12283cb17ba8480cc817e0b5a10b14dcca1eb67f74b34a36e7f69d744'
+  'f729be9b5dd4feeadcc0b85c44544ae8d604b66765b80e757ec09376c7780dbc'
+  '11c4d9b377159af218d442eeba4e623e91283d3e129dbf9940f9577c920e8c0f'
+  '7b80a508aec2583c58424b71e176fa6d1d0ecaeef7cbe96119b53294230c615a'
+  '6aa681db059599536a977630cd48148af3f697336ea3a7a835a30e7e45150f1e'
+  'd45748edebdadb073e24a41c88fb0fcd825ca47251c0690293b53176f0ef8963'
+  '1306c7130742b8ca4fef5275b5a338262896baf85a6d51b01676e87a762cf993'
+  'ffa685d74fb46cab86234327dd88c39b97cf9f0891b0bf9fdc002d560a8c1f0c'
+)
+
+prepare() {
+  (
+    cd "${srcdir}/openabl-v${pkgver}/SM8550"
+    sha256sum -c abl_signed-SM8550.elf.sha256
+  )
+  sed 's/%DEVICE%/SM8550/g' "${srcdir}/flash_abl.sh.template" > "${srcdir}/flash_abl.sh"
+  printf '%s\n' "${pkgver}" > "${srcdir}/version"
+}
+
+package() {
+  local kit="${pkgdir}/usr/share/thorch/openabl"
+
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/SM8550/abl_signed-SM8550.elf" "${kit}/abl_signed-SM8550.elf"
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/SM8550/abl_signed-SM8550.elf.sha256" "${kit}/abl_signed-SM8550.elf.sha256"
+  install -Dm644 "${srcdir}/README" "${kit}/README"
+  install -Dm644 "${srcdir}/version" "${kit}/version"
+  install -Dm755 "${srcdir}/backup_abl.sh" "${kit}/backup_abl.sh"
+  install -Dm755 "${srcdir}/flash_abl.sh" "${kit}/flash_abl.sh"
+  install -Dm755 "${srcdir}/restore_backup_abl.sh" "${kit}/restore_backup_abl.sh"
+
+  install -Dm755 "${srcdir}/openabl-update" "${pkgdir}/usr/bin/openabl-update"
+  install -Dm755 "${srcdir}/thorch-refresh-abl-kit" "${pkgdir}/usr/bin/thorch-refresh-abl-kit"
+  install -Dm755 "${srcdir}/thorch-update-abl" "${pkgdir}/usr/bin/thorch-update-abl"
+  install -Dm644 "${srcdir}/95-thorch-openabl.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/95-thorch-openabl.hook"
+
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/openabl-v${pkgver}/LICENSES.md" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSES.md"
+  cp -a "${srcdir}/openabl-v${pkgver}/LICENSES" "${pkgdir}/usr/share/licenses/${pkgname}/"
+}

@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/thorch/kernel-cmdline
+
+[Action]
+Description = Updating Thorch OpenABL BLS kernel command line...
+When = PostTransaction
+Exec = /usr/bin/thorch-bls-deploy

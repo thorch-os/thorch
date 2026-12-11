@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Prioritize SM8550 display/GPU kthreads and pin audio/video IRQ threads to little cores 0-2
+# so frame pacing and PipeWire audio stay glitch-free under heavy gaming or Steam downloads.
+for comm_file in /proc/[0-9]*/comm; do
+  [[ -r "${comm_file}" ]] || continue
+  pid="${comm_file#/proc/}"
+  pid="${pid%/comm}"
+  IFS= read -r comm < "${comm_file}" || continue
+  case "${comm}" in
+    gpu-worker|crtc_event:*|card[0-9]-crtc*|atomic-worker-*)
+      chrt -r -p 99 "${pid}" >/dev/null 2>&1 || true
+      ;;
+    irq/*-soundwire*|irq/*-swr*|irq/*-iris*)
+      chrt -r -p 80 "${pid}" >/dev/null 2>&1 || true
+      taskset -pc 0-2 "${pid}" >/dev/null 2>&1 || true
+      ;;
+  esac
+done

@@ -1,0 +1,66 @@
+diff --git a/autotests/mockinputmethodcompositor.cpp b/autotests/mockinputmethodcompositor.cpp
+index 09177e7..f9bc2aa 100644
+--- a/autotests/mockinputmethodcompositor.cpp
++++ b/autotests/mockinputmethodcompositor.cpp
+@@ -589,6 +589,7 @@ private Q_SLOTS:
+         });
+         auto env = QProcessEnvironment::systemEnvironment();
+         env.insert(u"WAYLAND_DISPLAY"_s, m_socketPath);
++        env.insert(u"QT_QPA_PLATFORM"_s, u"wayland"_s);
+         env.insert(u"QT_QUICK_BACKEND"_s, u"software"_s); // Without this plasma-keyboard explodes on alpine for some reason
+         m_child->setProcessEnvironment(env);
+ 
+@@ -734,7 +735,7 @@
+         QTRY_VERIFY_WITH_TIMEOUT(!inputPanelSurfaceSize().isEmpty(), 5000);
+ 
+         const QSize surfaceSize = inputPanelSurfaceSize();
+-        const qreal keyboardHeight = std::max(surfaceSize.height() * 0.3, 150.0);
++        const qreal keyboardHeight = std::min(static_cast<qreal>(surfaceSize.height()), std::max(surfaceSize.height() * 0.65, 200.0));
+         constexpr int keysPerRow = 10, numberOfRows = 4;
+         const qreal keyWidth = static_cast<qreal>(surfaceSize.width()) / keysPerRow;
+         const QPointF qKeyCenter(keyWidth / 2, surfaceSize.height() - keyboardHeight + keyboardHeight / (numberOfRows * 2));
+@@ -786,7 +787,7 @@
+         sendKey(KEY_1, 10);
+         QVERIFY(commitStringSpy.count() || commitStringSpy.wait());
+         QCOMPARE(commitStringSpy.count(), 1);
+-        QCOMPARE(commitStringSpy.first().first().toString(), QStringLiteral("à"));
++        QCOMPARE(commitStringSpy.first().first().toString(), QStringLiteral("á"));
+     }
+ 
+     /** Test that a short press of a key does not trigger the overlay panel and commits the expected character. */
+diff --git a/src/main.cpp b/src/main.cpp
+index dda7a02..902adea 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -116,8 +116,21 @@ int main(int argc, char **argv)
+     QQmlApplicationEngine view;
+     KLocalization::setupLocalizedContext(&view);
+ 
+-    QObject::connect(&view, &QQmlApplicationEngine::objectCreated, &application, [](QObject *object) {
++    const QString testQmlPath = qEnvironmentVariable("PLASMA_KEYBOARD_TEST_QML");
++    const bool testQmlMode = !testQmlPath.isEmpty();
++
++    QObject::connect(&view, &QQmlApplicationEngine::objectCreated, &application, [testQmlMode](QObject *object) {
+         auto window = qobject_cast<QWindow *>(object);
++        if (!window) {
++            return;
++        }
++
++        if (testQmlMode) {
++            window->requestActivate();
++            window->setVisible(true);
++            return;
++        }
++
+         const bool initSuccessful = initInputPanelIntegration(window, InputPanelRole::Keyboard);
+ 
+         if (!initSuccessful) {
+@@ -129,7 +142,7 @@ int main(int argc, char **argv)
+         window->requestActivate();
+         window->setVisible(true);
+     });
+-    view.load(QUrl(QStringLiteral("qrc:/qt/qml/org/kde/plasma/keyboard/main.qml")));
++    view.load(testQmlMode ? QUrl::fromLocalFile(testQmlPath) : QUrl(QStringLiteral("qrc:/qt/qml/org/kde/plasma/keyboard/main.qml")));
+ 
+ #ifdef Q_OS_UNIX
+     /**

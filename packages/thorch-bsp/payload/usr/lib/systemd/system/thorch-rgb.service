@@ -1,6 +1,6 @@
 [Unit]
 Description=Apply Thorch Thor RGB LED mode
-After=systemd-udevd.service
+After=systemd-udevd.service systemd-udev-settle.service
 ConditionPathExists=/sys/class/leds
 
 [Service]

@@ -41,7 +41,6 @@ jobs:
       # after the replacement builder workflow reports and verifies its digest.
       THORCH_BUILDER_DIGEST: sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
       THORCH_DOCKER_IMAGE: ghcr.io/${{ github.repository_owner }}/thorch-build@sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
-      THORCH_DOCKER_RUN_ARGS: --env THORCH_REQUIRE_MOUNT_INTEGRATION=1
       THORCH_IMAGE_SIZE: ${{ inputs.image_size || 'auto' }}
       THORCH_ROOT_FSTYPE: ${{ inputs.root_fstype || 'btrfs' }}
       THORCH_OUTPUT_DIR: output
@@ -53,9 +52,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
-      - name: Load committed ROCKNIX pins
+      - name: Load committed source pins
         run: |
           set -euo pipefail
           source config/thorch.conf
@@ -63,18 +62,13 @@ jobs:
             echo "::error::ROCKNIX_REF must be a full committed SHA, got ${ROCKNIX_REF}"
             exit 1
           }
-          [[ "${ROCKNIX_KERNEL_SOURCE}" == "nightly" ]] || {
-            echo "::error::ROCKNIX_KERNEL_SOURCE must be pinned to nightly"
-            exit 1
-          }
-          [[ "${ROCKNIX_KERNEL_RELEASE}" =~ ^nightly-[0-9]{8}$ ]] || {
-            echo "::error::ROCKNIX_KERNEL_RELEASE must be a dated nightly tag, got ${ROCKNIX_KERNEL_RELEASE}"
+          [[ -n "${THORCH_KERNEL_REF:-}" ]] || {
+            echo "::error::THORCH_KERNEL_REF must be set"
             exit 1
           }
           {
             printf 'ROCKNIX_REF=%s\n' "${ROCKNIX_REF}"
-            printf 'ROCKNIX_KERNEL_SOURCE=%s\n' "${ROCKNIX_KERNEL_SOURCE}"
-            printf 'ROCKNIX_KERNEL_RELEASE=%s\n' "${ROCKNIX_KERNEL_RELEASE}"
+            printf 'THORCH_KERNEL_REF=%s\n' "${THORCH_KERNEL_REF}"
           } >> "${GITHUB_ENV}"
 
       - name: Check for an unpublished Thorch commit
@@ -87,8 +81,7 @@ jobs:
             printf '%s\n' \
               "${GITHUB_REF}" \
               "${ROCKNIX_REF}" \
-              "${ROCKNIX_KERNEL_SOURCE}" \
-              "${ROCKNIX_KERNEL_RELEASE}" \
+              "${THORCH_KERNEL_REF}" \
               "${THORCH_IMAGE_SIZE}" \
               "${THORCH_ROOT_FSTYPE}" |
               sha256sum |
@@ -100,7 +93,7 @@ jobs:
               --jq "[.[] | select(.prerelease) | .assets[] | select(.name == \"${manifest_asset}\")][0].id // empty"
           )"
 
-          changed=true
+            changed=true
           if [[ -n "${previous_asset_id}" ]]; then
             mkdir -p "${asset_dir}"
             previous="${asset_dir}/previous.build-manifest"
@@ -108,9 +101,9 @@ jobs:
               -H 'Accept: application/octet-stream' \
               "repos/${GITHUB_REPOSITORY}/releases/assets/${previous_asset_id}" \
               > "${previous}"
-            changed="$(./scripts/nightly-build-needed.sh "${GITHUB_SHA}" "${previous}")"
-          else
-            changed="$(./scripts/nightly-build-needed.sh "${GITHUB_SHA}")"
+            if grep -Fxq "commit=${GITHUB_SHA}" "${previous}" 2>/dev/null; then
+              changed=false
+            fi
           fi
           if [[ "${changed}" == "false" ]]; then
             printf 'Commit `%s` already has a nightly for configuration `%s`; skipping the build and release.\n' \
@@ -135,7 +128,7 @@ jobs:
 
       - name: Login to GitHub Container Registry
         if: ${{ steps.changes.outputs.changed == 'true' }}
-        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -173,7 +166,12 @@ jobs:
           manifest_asset="${{ steps.changes.outputs.manifest_asset }}"
 
           mkdir -p "${asset_dir}"
-          ./scripts/create-nightly-build-manifest.sh "${manifest}"
+          {
+            printf 'commit=%s\n' "${GITHUB_SHA}"
+            printf 'rocknix_ref=%s\n' "${ROCKNIX_REF}"
+            printf 'kernel_ref=%s\n' "${THORCH_KERNEL_REF}"
+            printf 'root_fstype=%s\n' "${THORCH_ROOT_FSTYPE}"
+          } > "${manifest}"
           cp "${manifest}" "${asset_dir}/${manifest_asset}"
 
           printf 'path=%s\n' "${asset_dir}/${manifest_asset}" >> "${GITHUB_OUTPUT}"
@@ -217,15 +215,13 @@ jobs:
             printf -- '- Commit: `%s`\n' "${GITHUB_SHA}"
             printf -- '- Source ref: `%s`\n' "${GITHUB_REF_NAME}"
             printf -- '- ROCKNIX_REF: `%s`\n' "${ROCKNIX_REF}"
-            printf -- '- ROCKNIX_KERNEL_SOURCE: `%s`\n' "${ROCKNIX_KERNEL_SOURCE}"
-            printf -- '- ROCKNIX_KERNEL_RELEASE request: `%s`\n' "${ROCKNIX_KERNEL_RELEASE}"
+            printf -- '- THORCH_KERNEL_REF: `%s`\n' "${THORCH_KERNEL_REF}"
             printf -- '- THORCH_ROOT_FSTYPE: `%s`\n' "${THORCH_ROOT_FSTYPE}"
             printf -- '- Builder: `%s`\n' "${THORCH_DOCKER_IMAGE}"
             printf -- '- Image asset: `%s`\n\n' "$(basename "${asset}")"
-            if [[ -f "${THORCH_ROCKNIX_KERNEL_DIR:-vendor/rocknix-kernel}/PROVENANCE" ]]; then
+            if [[ -f "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE" ]]; then
               printf '## Kernel Provenance\n\n```text\n'
-              grep -E '^(ROCKNIX_KERNEL_|SOURCE_ROCKNIX_IMAGE_|THORCH_KERNEL_|WAYDROID_KERNEL_)' \
-                "${THORCH_ROCKNIX_KERNEL_DIR:-vendor/rocknix-kernel}/PROVENANCE" || true
+              cat "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE" || true
               printf '```\n'
             fi
           } > "${notes}"

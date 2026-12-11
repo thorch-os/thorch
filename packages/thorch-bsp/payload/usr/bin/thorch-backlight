@@ -55,12 +55,21 @@ is_int() {
 }
 
 write_value() {
-  local name="$1" value="$2" path max
+  local name="$1" raw_value="$2" path max value pct
 
   path="$(path_for_name "${name}")" || usage
   [[ -d "${path}" ]] || return 0
   max="$(read_int "${path}/max_brightness")"
-  is_int "${value}" || usage
+  if [[ "${raw_value}" == *% ]]; then
+    pct="${raw_value%\%}"
+    is_int "${pct}" || usage
+    (( pct < 1 )) && pct=1
+    (( pct > 100 )) && pct=100
+    value=$(( (max * pct + 50) / 100 ))
+  else
+    is_int "${raw_value}" || usage
+    value="${raw_value}"
+  fi
   (( value < 1 )) && value=1
   (( value > max )) && value="${max}"
   printf '%s\n' "${value}" > "${path}/brightness"

@@ -1,6 +1,6 @@
 [Unit]
 Description=Apply Thorch boot-time hardware defaults
-After=systemd-udevd.service
+After=systemd-udevd.service systemd-udev-settle.service
 ConditionPathExistsGlob=/sys/devices/system/cpu/cpufreq/policy*
 
 [Service]

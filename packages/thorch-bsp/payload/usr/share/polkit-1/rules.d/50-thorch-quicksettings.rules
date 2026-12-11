@@ -1,7 +1,11 @@
 polkit.addRule(function(action, subject) {
-  if (action.id == "org.freedesktop.policykit.exec" &&
-      action.lookup("program") == "/usr/bin/thorch-quicksetting-toggle" &&
+  if ((action.id == "org.thorch.hardwarectl" ||
+       (action.id == "org.freedesktop.policykit.exec" &&
+        (action.lookup("program") == "/usr/bin/thorch-quicksetting-toggle" ||
+         action.lookup("program") == "/usr/bin/thorch-hardwarectl" ||
+         action.lookup("program") == "/usr/bin/thorch-second-screen"))) &&
       subject.active &&
+      subject.local &&
       subject.isInGroup("wheel")) {
     return polkit.Result.YES;
   }

@@ -2,13 +2,17 @@
 set -euo pipefail
 
 assume_yes=0
+skip_proton=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -y|--yes)
       assume_yes=1
       ;;
+    --skip-proton)
+      skip_proton=1
+      ;;
     *)
-      echo "usage: thorch-install-steam-arm64 [--yes]" >&2
+      echo "usage: thorch-install-steam-arm64 [--yes] [--skip-proton]" >&2
       exit 2
       ;;
   esac
@@ -77,23 +81,15 @@ install_steam_launcher() {
 
 install_steam_launcher
 "${bin_dir}/thorch-setup-steam-arm64"
-"${bin_dir}/thorch-install-proton-community"
+if [[ "${skip_proton}" -ne 1 ]]; then
+  "${bin_dir}/thorch-install-proton-community"
+fi
 
 rm -f \
   "${bin_dir}/thorch-start-steam-arm64-gamescope" \
   "${bin_dir}/thorch-start-steam-arm64-deck" \
   "${app_dir}/thorch-steam-arm64-gamescope.desktop" \
-  "${app_dir}/thorch-steam-arm64-deck.desktop"
-
-cat > "${app_dir}/thorch-steam-arm64.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Steam
-Comment=Launch Steam
-Exec=${bin_dir}/thorch-start-steam-arm64
-Icon=steam
-Terminal=false
-Categories=Game;
-EOF
+  "${app_dir}/thorch-steam-arm64-deck.desktop" \
+  "${app_dir}/thorch-steam-arm64.desktop"
 
 echo "Installed ${bin_dir}/thorch-start-steam-arm64"

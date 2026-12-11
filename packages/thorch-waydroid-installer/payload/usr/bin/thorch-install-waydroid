@@ -96,9 +96,9 @@ fi
 echo "Enabling the Waydroid container service."
 root_cmd systemctl enable --now waydroid-container.service
 
-echo "Setting Waydroid multi-window mode."
-if ! waydroid prop set persist.waydroid.multi_windows true; then
-  echo "Could not set multi-window mode yet; Waydroid can still be launched and configured later." >&2
+echo "Setting Waydroid multi-window mode (when session is active)."
+if ! waydroid prop set persist.waydroid.multi_windows true >/dev/null 2>&1; then
+  echo "Note: start Waydroid once from the app menu, then re-run 'waydroid prop set persist.waydroid.multi_windows true' if multi-window mode is desired."
 fi
 
 rm -f "${HOME}/.local/share/applications/thorch-waydroid.desktop"

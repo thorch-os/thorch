@@ -1,0 +1,32 @@
+From 0e42fba1eab08c4da6e557f5780e514b3a5ca7c3 Mon Sep 17 00:00:00 2001
+From: Armada <noreply@armada.local>
+Date: Thu, 10 Dec 2026 16:57:59 +1300
+Subject: [PATCH] input: rsinput: report gamepad state at 250 Hz
+
+Lower MCU SET_PAR change threshold to 6 counts and report period to 4 ms.
+---
+ drivers/input/joystick/rsinput.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index b5c5e18dd..d045d6a3c 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -253,11 +253,12 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+         return -ETIMEDOUT;
+     }
+ 
++    /* Report every 4 ms with a 6-count change threshold (~250 Hz active polling). */
+     uint8_t mcu_params[] = {
+         DATA_COMMOD_SET_PAR,
+         0x01,
+-        0x00, 0x00, 0x00, 0x28,
+-        0x00, 0x00, 0x00, 0x07
++        0x00, 0x00, 0x00, 0x06,
++        0x00, 0x00, 0x00, 0x04
+     };
+     error = rsinput_send_command(drv, CMD_COMMOD, mcu_params, sizeof(mcu_params));
+     if (error < 0) {
+-- 
+2.55.0
+

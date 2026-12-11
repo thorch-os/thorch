@@ -13,7 +13,8 @@ gaming_preset="${root}/packages/thorch-gaming-installers/payload/usr/lib/systemd
 desktop_preset="${root}/packages/thorch-kde-defaults/payload/usr/lib/systemd/system-preset/80-thorch-desktop.preset"
 user_preset="${root}/packages/thorch-kde-defaults/payload/usr/lib/systemd/user-preset/80-thorch-desktop.preset"
 input_preset="${root}/packages/thorch-inputplumber/payload/usr/lib/systemd/system-preset/80-thorch-input.preset"
-fex_preset="${root}/packages/thorch-fex-bin/payload/usr/lib/systemd/system-preset/80-thorch-fex.preset"
+installer_preset="${root}/packages/thorch-installer/payload/usr/lib/systemd/system-preset/80-thorch-installer.preset"
+gpcal_preset="${root}/packages/thorch-gamepadcalibration/payload/usr/lib/systemd/system-preset/80-thorch-gamepadcalibration.preset"
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -21,21 +22,22 @@ fail() {
 }
 
 for specification in \
-  "${bsp_preset}:thorch-boot-confirm.service" \
-  "${bsp_preset}:thorch-debug-report.service" \
+  "${bsp_preset}:wpa_supplicant.service" \
   "${bsp_preset}:thorch-fancontrol.service" \
   "${bsp_preset}:thorch-hw-defaults.service" \
   "${bsp_preset}:thorch-inputd.service" \
   "${bsp_preset}:thorch-lavd.service" \
   "${bsp_preset}:thorch-rgb.service" \
+  "${bsp_preset}:thorch-rgb-battery.service" \
+  "${bsp_preset}:thorch-rgb-poweroff.service" \
   "${gaming_preset}:udisks2.service" \
   "${desktop_preset}:NetworkManager.service" \
   "${desktop_preset}:sddm.service" \
   "${desktop_preset}:thorch-session-recovery.service" \
-  "${desktop_preset}:thorch-touchscreen-setup.service" \
   "${user_preset}:thorch-audio-init.service" \
   "${input_preset}:inputplumber.service" \
-  "${fex_preset}:systemd-binfmt.service"; do
+  "${installer_preset}:thorch-expand-root.service" \
+  "${gpcal_preset}:thorch-gamepad-calibration.service"; do
   preset="${specification%%:*}"
   service="${specification#*:}"
   grep -qx "enable ${service}" "${preset}" ||
@@ -43,6 +45,7 @@ for specification in \
 done
 
 for unit in \
+  iwd.service \
   systemd-networkd.service \
   systemd-networkd-wait-online.service \
   systemd-networkd.socket \
@@ -66,10 +69,8 @@ grep -Fq 'chmod 750 "${pkgdir}/etc/sudoers.d"' "${gaming_pkgbuild}" ||
   fail "gaming package does not preserve the protected sudoers directory mode"
 grep -q '^migrate_legacy_sudoers()' "${bsp_install}" ||
   fail "BSP does not migrate the formerly image-owned sudo policy"
-grep -q 'etc/mkinitcpio.conf.d/90-thorch.conf' "${bsp_pkgbuild}" ||
-  fail "administrator mkinitcpio policy is not declared as package backup configuration"
-grep -q 'thorch-sd-prefer' "${bsp_mkinitcpio}" ||
-  fail "BSP mkinitcpio policy does not own the Thorch root-selection hook"
+[[ ! -e "${bsp_mkinitcpio}" ]] ||
+  fail "obsolete mkinitcpio policy remains in OpenABL EFI-stub build"
 
 sudo_migration="$(mktemp -d)"
 trap 'rm -rf "${sudo_migration}"' EXIT

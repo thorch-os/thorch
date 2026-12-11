@@ -79,6 +79,17 @@ if [[ "${trust_existing}" -eq 1 && "${skip_fresh}" -ne 1 ]]; then
 fi
 [[ "${THORCH_PACKAGE_JOBS}" =~ ^[1-9][0-9]*$ ]] ||
   die "THORCH_PACKAGE_JOBS must be a positive integer"
+THORCH_DISTCC="${THORCH_DISTCC:-auto}"
+case "${THORCH_DISTCC}" in
+  auto|0|1) ;;
+  *)
+    die "THORCH_DISTCC must be auto, 1, or 0 (got: ${THORCH_DISTCC})"
+    ;;
+esac
+THORCH_DISTCC_PORT="${THORCH_DISTCC_PORT:-3639}"
+[[ "${THORCH_DISTCC_PORT}" =~ ^[1-9][0-9]*$ ]] &&
+  (( THORCH_DISTCC_PORT >= 1 && THORCH_DISTCC_PORT <= 65535 )) ||
+  die "THORCH_DISTCC_PORT must be a valid TCP port (1..65535)"
 
 root="$(repo_root)"
 manifest_cli="${script_dir}/package-manifest.py"
@@ -121,10 +132,8 @@ validate_relative_config_path() {
 
 for config_path_variable in \
   THORCH_LOCAL_REPO_DIR \
-  THORCH_FIRMWARE_DIR \
   THORCH_ROCKNIX_DIR \
-  THORCH_ROCKNIX_KERNEL_DIR \
-  THORCH_ROCKNIX_RUNTIME_DIR; do
+  THORCH_KERNEL_OUT_DIR; do
   validate_relative_config_path \
     "${config_path_variable}" "${!config_path_variable}"
 done
@@ -239,7 +248,7 @@ resolve_input_path() {
   fi
 
   case "${prefix}" in
-    THORCH_FIRMWARE_DIR|THORCH_ROCKNIX_DIR|THORCH_ROCKNIX_KERNEL_DIR|THORCH_ROCKNIX_RUNTIME_DIR)
+    THORCH_ROCKNIX_DIR|THORCH_KERNEL_OUT_DIR)
       value="${!prefix}"
       path="${value}${rest:+/${rest}}"
       ;;
@@ -406,7 +415,7 @@ validate_package_paths() {
     resolve_input_path "${input}" >/dev/null
     prefix="${input%%/*}"
     case "${prefix}" in
-      THORCH_FIRMWARE_DIR|THORCH_ROCKNIX_DIR|THORCH_ROCKNIX_KERNEL_DIR|THORCH_ROCKNIX_RUNTIME_DIR)
+      THORCH_ROCKNIX_DIR|THORCH_KERNEL_OUT_DIR)
         if [[ "${prefix}" == "${input}" ]]; then
           rest=""
         else
@@ -468,54 +477,13 @@ if [[ "${#packages[@]}" -eq 0 ]]; then
   exit 0
 fi
 
-rocknix_kernel_firmware_ready() {
-  local kernel_dir="${root}/${THORCH_ROCKNIX_KERNEL_DIR}"
-  [[ -f "${kernel_dir}/usr/lib/firmware/qcom/a740_sqe.fw" ]] &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/gmu_gen70200.bin" ]] &&
-    [[ -f "${kernel_dir}/usr/lib/firmware/qcom/sm8550/a740_zap.mbn" ]]
-}
-
-rocknix_package_sources_ready() {
-  local source_dir="${root}/${THORCH_ROCKNIX_DIR}"
-  [[ -f "${source_dir}/packages/apps/gamescope/patches/0001-WaylandBackend-wire-up-wl_touch-implementation.patch" ]] &&
-    [[ -f "${source_dir}/packages/apps/gamescope/patches/0004-DRMBackend-Add-GAMESCOPE_FAKE_OUTPUT_MM-env-to-set-c.patch" ]] &&
-    [[ -f "${source_dir}/packages/apps/gamescope/patches/0005-feature-add-rotation-shader-for-rotating-output.patch" ]] &&
-    [[ -f "${source_dir}/packages/apps/mangohud/patches/SM8550/0001-SM8550-GPU.patch" ]] &&
-    [[ -f "${source_dir}/packages/apps/mangohud/config/MangoHud.conf" ]] &&
-    [[ -d "${source_dir}/inputplumber" ]] &&
-    [[ -d "${source_dir}/packages/hardware/quirks/platforms/SM8550" ]]
-}
-
-needs_rocknix_sync=0
 if [[ " ${packages[*]} " == *" linux-thorch "* ]] &&
-  ! rocknix_kernel_artifacts_current "${root}/${THORCH_ROCKNIX_KERNEL_DIR}"; then
-  needs_rocknix_sync=1
+  ! thorch_kernel_artifacts_current "${root}/${THORCH_KERNEL_OUT_DIR}"; then
+  log "source-building Thorch Linux kernel artifacts"
+  "${script_dir}/build-thorch-kernel.sh"
 fi
-if [[ " ${packages[*]} " == *" thorch-firmware-rocknix "* ]] &&
-  ! rocknix_kernel_firmware_ready; then
-  needs_rocknix_sync=1
-fi
-if [[ " ${packages[*]} " == *" thorch-fex-bin "* ]] &&
-  { [[ ! -x "${root}/${THORCH_ROCKNIX_RUNTIME_DIR}/usr/bin/FEX" ]] ||
-    [[ ! -f "${root}/${THORCH_ROCKNIX_RUNTIME_DIR}/usr/share/fex-emu/libvulkan_freedreno.so" ]]; }; then
-  needs_rocknix_sync=1
-fi
-if [[ "${needs_rocknix_sync}" -eq 1 ]]; then
-  log "syncing ROCKNIX runtime and source-building Thorch SM8550 kernel artifacts"
-  "${script_dir}/sync-rocknix-kernel.sh"
-fi
-if { [[ " ${packages[*]} " == *" thorch-gamescope "* ]] ||
-  [[ " ${packages[*]} " == *" thorch-inputplumber "* ]] ||
-  [[ " ${packages[*]} " == *" thorch-rocknix-quirks "* ]] ||
-  [[ " ${packages[*]} " == *" thorch-mangohud "* ]]; } && ! rocknix_package_sources_ready; then
-  log "syncing public ROCKNIX SM8550 package sources"
-  "${script_dir}/sync-rocknix-sources.sh"
-fi
-if [[ " ${packages[*]} " == *" linux-thorch "* || " ${packages[*]} " == *" thorch-firmware-rocknix "* ]]; then
-  validate_rocknix_kernel_provenance "${root}/${THORCH_ROCKNIX_KERNEL_DIR}"
-fi
-if [[ " ${packages[*]} " == *" thorch-fex-bin "* ]]; then
-  validate_rocknix_runtime_provenance "${root}/${THORCH_ROCKNIX_RUNTIME_DIR}"
+if [[ " ${packages[*]} " == *" linux-thorch "* ]]; then
+  validate_thorch_kernel_provenance "${root}/${THORCH_KERNEL_OUT_DIR}"
 fi
 
 install -d "${cache_dir}" "${repo_dir}" "$(dirname "${base_root}")"
@@ -675,7 +643,7 @@ sync_package_inputs() {
     [[ -n "${input}" ]] || continue
     prefix="${input%%/*}"
     case "${prefix}" in
-      THORCH_FIRMWARE_DIR|THORCH_ROCKNIX_DIR|THORCH_ROCKNIX_KERNEL_DIR|THORCH_ROCKNIX_RUNTIME_DIR)
+      THORCH_ROCKNIX_DIR|THORCH_KERNEL_OUT_DIR)
         base="${!prefix}"
         if [[ "${prefix}" == "${input}" ]]; then
           rest=""
@@ -713,6 +681,49 @@ stage_local_build_repo() {
   } >> "${pacman_conf}"
 }
 
+distcc_active=0
+distcc_pid=""
+distcc_bin_dir=""
+distcc_log="${build_dir}/distccd.log"
+distcc_hosts_spec="127.0.0.1:${THORCH_DISTCC_PORT}/${THORCH_PACKAGE_JOBS},lzo"
+
+cleanup_distcc() {
+  if [[ -n "${distcc_pid}" ]]; then
+    kill "${distcc_pid}" 2>/dev/null || true
+    wait "${distcc_pid}" 2>/dev/null || true
+    distcc_pid=""
+  fi
+  if [[ -n "${distcc_bin_dir}" && -d "${distcc_bin_dir}" ]]; then
+    rm -rf "${distcc_bin_dir}"
+    distcc_bin_dir=""
+  fi
+}
+
+distcc_fail_or_fallback() {
+  local reason="$1"
+
+  cleanup_distcc
+  distcc_active=0
+  if [[ "${THORCH_DISTCC}" == "1" ]]; then
+    die "${reason}"
+  fi
+  warn "${reason}; falling back to emulated chroot compiler"
+}
+
+configure_build_root_distcc() {
+  local makepkg_conf="${build_root}/etc/makepkg.conf"
+
+  if [[ "${distcc_active}" -ne 1 ]]; then
+    return 0
+  fi
+  sed -i -E 's/(BUILDENV=\([^)]*)!distcc([^)]*\))/\1distcc\2/' "${makepkg_conf}"
+  if grep -Eq '^[[:space:]]*#?[[:space:]]*DISTCC_HOSTS=' "${makepkg_conf}"; then
+    sed -i -E "s|^[[:space:]]*#?[[:space:]]*DISTCC_HOSTS=.*|DISTCC_HOSTS=\"${distcc_hosts_spec}\"|" "${makepkg_conf}"
+  else
+    printf '\nDISTCC_HOSTS="%s"\n' "${distcc_hosts_spec}" >> "${makepkg_conf}"
+  fi
+}
+
 reset_package_root() {
   local pkg="$1"
 
@@ -727,13 +738,36 @@ reset_package_root() {
   cp -a --reflink=auto "${base_root}/." "${build_root}/"
   configure_chroot_resolver "${build_root}"
   stage_local_build_repo
+  configure_build_root_distcc
   sync_package_inputs "${pkg}"
 }
+
+distcc_wanted=0
+trap cleanup_distcc EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ "${THORCH_DISTCC}" != "0" ]] &&
+  [[ "$(uname -m)" != "aarch64" && "$(uname -m)" != "arm64" ]]; then
+  if command -v distccd >/dev/null 2>&1 &&
+    command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 &&
+    command -v aarch64-linux-gnu-g++ >/dev/null 2>&1; then
+    distcc_wanted=1
+  elif [[ "${THORCH_DISTCC}" == "1" ]]; then
+    die "THORCH_DISTCC=1 requested, but distccd or aarch64-linux-gnu-{gcc,g++} is unavailable"
+  else
+    warn "distccd or host aarch64-linux-gnu-{gcc,g++} unavailable; building without distcc"
+  fi
+fi
 
 log "preparing pristine aarch64 package base root"
 run_base_chroot "pacman-key --init >/dev/null 2>&1 || true"
 run_base_chroot "pacman-key --populate archlinuxarm >/dev/null 2>&1 || true"
-run_base_chroot "pacman -Syu --noconfirm --needed base-devel python"
+base_packages=(base-devel python)
+if [[ "${distcc_wanted}" -eq 1 ]]; then
+  base_packages+=(distcc)
+fi
+run_base_chroot "pacman -Syu --noconfirm --needed ${base_packages[*]}"
 # Package roots never boot. Remove firmware that the Thorch replacement package
 # conflicts with so makepkg can install it as a dependency without an
 # interactive pacman replacement prompt.
@@ -744,8 +778,73 @@ run_base_chroot "gpgconf --kill all >/dev/null 2>&1 || pkill gpg-agent >/dev/nul
 run_base_chroot "id builder >/dev/null 2>&1 || useradd -m builder"
 run_base_chroot "install -d -o builder -g builder /nix /home/builder"
 
-retained_repo="$("${script_dir}/archive-package-repo.sh" "${repo_dir}")"
-[[ -z "${retained_repo}" ]] || log "retained local repository bytes at ${retained_repo}"
+if [[ "${distcc_wanted}" -eq 1 ]]; then
+  host_gcc_major="$(aarch64-linux-gnu-gcc -dumpversion | cut -d. -f1)"
+  chroot_gcc_major="$(run_base_chroot "gcc -dumpversion" | tr -d '\r\n' | cut -d. -f1)"
+  if [[ -z "${host_gcc_major}" || "${host_gcc_major}" != "${chroot_gcc_major}" ]]; then
+    distcc_fail_or_fallback \
+      "host cross-GCC major (${host_gcc_major:-unknown}) does not match chroot GCC major (${chroot_gcc_major:-unknown})"
+  else
+    install -d "${base_root}/usr/lib/distcc/bin"
+    rm -f "${base_root}/usr/lib/distcc/bin"/clang* "${base_root}/usr/lib/distcc/bin"/cpp
+    for compiler_name in gcc g++ cc c++ c89 c99 \
+      aarch64-unknown-linux-gnu-gcc aarch64-unknown-linux-gnu-g++ aarch64-unknown-linux-gnu-c++; do
+      ln -sf /usr/bin/distcc "${base_root}/usr/lib/distcc/bin/${compiler_name}"
+    done
+
+    host_cross_gcc="$(command -v aarch64-linux-gnu-gcc)"
+    host_cross_gxx="$(command -v aarch64-linux-gnu-g++)"
+    # Keep distcc's host compiler wrapper outside the workspace so an unprivileged
+    # distccd user (distcc/nobody) can traverse it regardless of $HOME mode bits.
+    distcc_bin_dir="$(mktemp -d /tmp/thorch-distcc-bin.XXXXXX)"
+    chmod 0755 "${distcc_bin_dir}"
+    for compiler_name in gcc cc c89 c99 aarch64-unknown-linux-gnu-gcc aarch64-linux-gnu-gcc; do
+      ln -s "${host_cross_gcc}" "${distcc_bin_dir}/${compiler_name}"
+    done
+    for compiler_name in g++ c++ aarch64-unknown-linux-gnu-g++ aarch64-unknown-linux-gnu-c++ aarch64-linux-gnu-g++ aarch64-linux-gnu-c++; do
+      ln -s "${host_cross_gxx}" "${distcc_bin_dir}/${compiler_name}"
+    done
+
+    if id -u distcc >/dev/null 2>&1; then
+      distccd_user="distcc"
+    else
+      distccd_user="nobody"
+    fi
+    install -d "${build_dir}"
+    : > "${distcc_log}"
+    env -u DISTCC_CMDLIST \
+      PATH="${distcc_bin_dir}:/usr/bin:/bin" \
+      DISTCCD_PATH="${distcc_bin_dir}" \
+      distccd --daemon --no-detach --enable-tcp-insecure \
+        --listen 127.0.0.1 --port "${THORCH_DISTCC_PORT}" --allow 127.0.0.1 \
+        --user "${distccd_user}" --jobs "${THORCH_PACKAGE_JOBS}" \
+        --log-stderr --log-level=info > "${distcc_log}" 2>&1 &
+    distcc_pid="$!"
+
+    distcc_ready=0
+    for _ in $(seq 1 25); do
+      if ! kill -0 "${distcc_pid}" 2>/dev/null; then
+        break
+      fi
+      if python3 -c "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=0.2); s.close()" "${THORCH_DISTCC_PORT}" 2>/dev/null; then
+        distcc_ready=1
+        break
+      fi
+      sleep 0.2
+    done
+
+    if [[ "${distcc_ready}" -ne 1 ]]; then
+      distcc_fail_or_fallback "distccd failed to listen on 127.0.0.1:${THORCH_DISTCC_PORT} (see ${distcc_log})"
+    elif run_base_chroot "su builder -c 'mkdir -p /tmp/distcc-smoke && printf \"int thorch_distcc_smoke(void) { return 42; }\n\" > /tmp/distcc-smoke.cpp && env DISTCC_HOSTS=\"127.0.0.1:${THORCH_DISTCC_PORT}/1,lzo\" DISTCC_FALLBACK=0 DISTCC_DIR=/tmp/distcc-smoke /usr/lib/distcc/bin/g++ -c /tmp/distcc-smoke.cpp -o /tmp/distcc-smoke.o && readelf -h /tmp/distcc-smoke.o | grep -Eq \"Machine:[[:space:]]*AArch64\" && rm -rf /tmp/distcc-smoke /tmp/distcc-smoke.cpp /tmp/distcc-smoke.o'"; then
+      distcc_active=1
+      log "enabled loopback distcc cross-compilation on 127.0.0.1:${THORCH_DISTCC_PORT} (${THORCH_PACKAGE_JOBS} jobs, GCC ${host_gcc_major})"
+    else
+      run_base_chroot "rm -rf /tmp/distcc-smoke /tmp/distcc-smoke.cpp /tmp/distcc-smoke.o" || true
+      distcc_fail_or_fallback "loopback distcc smoke test failed (see ${distcc_log})"
+    fi
+  fi
+fi
+
 update_local_repo || true
 for pkg in "${packages[@]}"; do
   log "building ${pkg} in an isolated package root"
@@ -757,7 +856,11 @@ for pkg in "${packages[@]}"; do
   install -d "${work_dir}/${pkg}" "${pkgdest}"
   rsync -a "${root}/packages/${pkg}/" "${work_dir}/${pkg}/"
   run_chroot "chown -R builder:builder /thorch-work/${pkg} /thorch-pkgdest"
-  package_env="env MAKEFLAGS=-j${THORCH_PACKAGE_JOBS} CMAKE_BUILD_PARALLEL_LEVEL=${THORCH_PACKAGE_JOBS} PKGDEST=/thorch-pkgdest THORCH_ROCKNIX_DIR=/thorch-input/${THORCH_ROCKNIX_DIR} THORCH_FIRMWARE_DIR=/thorch-input/${THORCH_FIRMWARE_DIR} THORCH_ROCKNIX_KERNEL_DIR=/thorch-input/${THORCH_ROCKNIX_KERNEL_DIR} THORCH_ROCKNIX_RUNTIME_DIR=/thorch-input/${THORCH_ROCKNIX_RUNTIME_DIR}"
+  package_env="env QEMU_CPU=${QEMU_CPU:-cortex-a76} MAKEFLAGS=-j${THORCH_PACKAGE_JOBS} CMAKE_BUILD_PARALLEL_LEVEL=${THORCH_PACKAGE_JOBS} FEX_NINJA_JOBS=${FEX_NINJA_JOBS:-4} PKGDEST=/thorch-pkgdest THORCH_KERNEL_OUT_DIR=/thorch-input/${THORCH_KERNEL_OUT_DIR} THORCH_ROCKNIX_DIR=/thorch-input/${THORCH_ROCKNIX_DIR}"
+  if [[ "${distcc_active}" -eq 1 ]]; then
+    run_chroot "install -d -o builder -g builder /tmp/distcc-builder"
+    package_env+=" DISTCC_DIR=/tmp/distcc-builder DISTCC_HOSTS=${distcc_hosts_spec}"
+  fi
   run_chroot "cd /thorch-work/${pkg} && su builder -c '${package_env} makepkg --printsrcinfo > .SRCINFO'"
   run_chroot "test -s /thorch-work/${pkg}/.SRCINFO && grep -Eq '^[[:space:]]*pkgname = ${pkg}$' /thorch-work/${pkg}/.SRCINFO" || \
     die "makepkg generated invalid .SRCINFO for ${pkg}"
@@ -795,6 +898,4 @@ done
 log "validating local package repository"
 validate_local_repo --require "${selected_packages[@]}"
 validate_selected_repo_versions
-retained_repo="$("${script_dir}/archive-package-repo.sh" "${repo_dir}")"
-[[ -z "${retained_repo}" ]] || log "retained local repository bytes at ${retained_repo}"
 log "packages available in ${repo_dir}"

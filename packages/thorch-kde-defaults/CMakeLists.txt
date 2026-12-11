@@ -12,10 +12,14 @@ include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick DBus)
 find_package(KF6 REQUIRED COMPONENTS CoreAddons KCMUtils)
+find_package(LayerShellQt REQUIRED)
+
+include(ECMQmlModule)
 
 qt_policy(SET QTP0001 NEW)
+qt_policy(SET QTP0004 NEW)
 
 add_subdirectory(kcm)
-add_subdirectory(actiondrawer)
+add_subdirectory(controlcenter)

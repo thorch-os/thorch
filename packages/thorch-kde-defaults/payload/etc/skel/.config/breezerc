@@ -1,0 +1,6 @@
+[Windeco]
+ButtonSize=ButtonVeryLarge
+DrawTitleBarSeparator=false
+
+[Style]
+ScrollBarWidth=16

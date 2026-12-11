@@ -1,0 +1,15 @@
+_run_depmod() {
+  local mod_dir
+  for mod_dir in /usr/lib/modules/*-thorch*; do
+    [[ -d "${mod_dir}" ]] || continue
+    depmod -a "$(basename "${mod_dir}")" || true
+  done
+}
+
+post_install() {
+  _run_depmod
+}
+
+post_upgrade() {
+  _run_depmod
+}

@@ -15,6 +15,9 @@ location=0
 plugin=org.kde.plasma.folder
 wallpaperplugin=org.kde.image
 
+[Containments][1][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/ThorchCobalt/
+
 [Containments][2]
 ItemGeometries-620x540=
 ItemGeometries-960x540=
@@ -26,6 +29,9 @@ lastScreen=1
 location=0
 plugin=org.kde.plasma.folder
 wallpaperplugin=org.kde.image
+
+[Containments][2][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/ThorchCobalt/
 
 [Containments][3]
 activityId=
@@ -129,15 +135,6 @@ plugin=org.kde.plasma.showdesktop
 
 [Containments][3][General]
 AppletOrder=4;5;6;7;8;18;19
-
-[Containments][23]
-activityId=
-formfactor=2
-immutability=1
-lastScreen=1
-location=3
-plugin=org.kde.plasma.mobile.panel
-wallpaperplugin=org.kde.image
 
 [ScreenMapping]
 itemsOnDisabledScreens=

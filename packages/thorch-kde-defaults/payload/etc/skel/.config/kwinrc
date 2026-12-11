@@ -1,14 +1,23 @@
+[Compositing]
+LatencyPolicy=ExtremelyLow
+
 [Effect-overview]
 TouchBorderActivate=6
 
+[Input]
+TabletMode=on
+
 [Plugins]
-gamecontrollerEnabled=true
+gamecontrollerEnabled=false
+screentransformEnabled=false
 
 [TouchEdges]
 Right=KRunner
 
 [Wayland]
 InputMethod=/usr/share/applications/thorch-plasma-keyboard.desktop
-InputPanelPlacement=Auto
 VirtualKeyboardEnabled=true
 VirtualKeyboardMode=2
+
+[Windows]
+Placement=Maximizing

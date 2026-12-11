@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Thorch First-Boot Setup
+Exec=/usr/bin/thorch-firstboot --autostart
+Icon=preferences-system
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-after=panel

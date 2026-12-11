@@ -1,0 +1,11 @@
+[Unit]
+Description=Expand Thorch root partition and filesystem once on first boot
+After=local-fs.target
+ConditionPathExists=!/var/lib/thorch/root-expanded
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/thorch-expand-root --yes --once
+
+[Install]
+WantedBy=multi-user.target

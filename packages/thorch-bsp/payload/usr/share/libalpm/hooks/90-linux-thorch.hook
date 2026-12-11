@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/thorch/kernel/*
+
+[Action]
+Description = Deploying Thorch kernel, SM8550 DTBs, and OpenABL BLS entries...
+When = PostTransaction
+Exec = /usr/bin/thorch-bls-deploy

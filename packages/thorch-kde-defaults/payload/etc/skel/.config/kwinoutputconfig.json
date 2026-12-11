@@ -20,7 +20,7 @@
         "mode": {"flags": 1, "height": 1240, "refreshRate": 59999, "width": 1080},
         "overscan": 0,
         "rgbRange": "Automatic",
-        "scale": 2.5,
+        "scale": 2,
         "sdrBrightness": 200,
         "sdrGamutWideness": 0,
         "sharpness": 0,
@@ -48,7 +48,7 @@
         "mode": {"flags": 1, "height": 1920, "refreshRate": 120000, "width": 1080},
         "overscan": 0,
         "rgbRange": "Automatic",
-        "scale": 2.5,
+        "scale": 2,
         "sdrBrightness": 200,
         "sdrGamutWideness": 0,
         "sharpness": 0,
@@ -68,7 +68,7 @@
           {
             "enabled": true,
             "outputIndex": 0,
-            "position": {"x": 1920, "y": 0},
+            "position": {"x": 170, "y": 540},
             "priority": 2,
             "replicationSource": ""
           },

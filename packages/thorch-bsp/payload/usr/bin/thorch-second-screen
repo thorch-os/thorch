@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_dir="${THORCH_SECOND_SCREEN_RUN_DIR:-/run/thorch}"
+state_file="${state_dir}/second-screen"
+sys_input_root="${THORCH_SECOND_SCREEN_INPUT_ROOT:-/sys/class/input}"
+udevadm_cmd="${THORCH_SECOND_SCREEN_UDEVADM:-udevadm}"
+
+retrigger_bottom_touch() {
+  local action="$1" dev event name_file name triggered=0
+
+  command -v "${udevadm_cmd}" >/dev/null 2>&1 || return 0
+  shopt -s nullglob
+  for dev in "${sys_input_root}"/input*; do
+    name_file="${dev}/name"
+    [[ -r "${name_file}" ]] || continue
+    name="$(< "${name_file}")"
+    if [[ "${name}" == "bottom_touchscreen" ]]; then
+      triggered=0
+      for event in "${dev}"/event*; do
+        "${udevadm_cmd}" trigger --action="${action}" "${event}" >/dev/null 2>&1 || true
+        triggered=1
+      done
+      if [[ "${triggered}" -eq 0 ]]; then
+        "${udevadm_cmd}" trigger --action="${action}" "${dev}" >/dev/null 2>&1 || true
+      fi
+    fi
+  done
+  shopt -u nullglob
+  "${udevadm_cmd}" settle --timeout=5 >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+  on)
+    if [[ ! -d "${state_dir}" ]]; then
+      install -d -m 0755 "${state_dir}"
+    fi
+    [[ ! -L "${state_file}" ]] || rm -f -- "${state_file}"
+    printf '1\n' > "${state_file}"
+    retrigger_bottom_touch add
+    ;;
+  off)
+    rm -f -- "${state_file}"
+    retrigger_bottom_touch remove
+    ;;
+  status)
+    if [[ -e "${state_file}" ]]; then
+      printf 'on\n'
+    else
+      printf 'off\n'
+    fi
+    ;;
+  *)
+    printf 'usage: thorch-second-screen on|off|status\n' >&2
+    exit 2
+    ;;
+esac

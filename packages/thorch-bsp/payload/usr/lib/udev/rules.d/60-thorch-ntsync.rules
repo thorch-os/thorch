@@ -1,0 +1,2 @@
+# Allow wheel users to access /dev/ntsync for Proton/Wine NT synchronization.
+SUBSYSTEM=="misc", KERNEL=="ntsync", GROUP="wheel", MODE="0660"

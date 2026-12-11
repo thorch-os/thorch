@@ -1,0 +1,3 @@
+# KDE/KWin maps absolute touch devices to a single output via WL_OUTPUT.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{ID_PATH}=="platform-a90000.i2c", ENV{WL_OUTPUT}="DSI-2"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{ID_PATH}=="platform-98c000.i2c", ENV{WL_OUTPUT}="DSI-1"

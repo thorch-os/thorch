@@ -33,8 +33,10 @@ ini_value() {
   ' "${file}"
 }
 
-[[ "$(ini_value "${defaults}" '[Plugins]' gamecontrollerEnabled)" == true ]] ||
-  fail "game-controller pointer and keyboard navigation is not enabled by default"
+[[ "$(ini_value "${defaults}" '[Plugins]' gamecontrollerEnabled)" == false ]] ||
+  fail "KWin built-in gamecontroller plugin should be disabled in favor of thorch-inputd mouse"
+grep -Fq "0004-inputmethod-keep-osk-open-for-text-input-v3.patch" "${root}/packages/thorch-kwin/PKGBUILD" ||
+  fail "thorch-kwin PKGBUILD does not apply the text-input-v3 OSK keep-open patch"
 [[ "$(ini_value "${defaults}" '[TouchEdges]' Right)" == KRunner ]] ||
   fail "right-edge touchscreen swipe does not open KRunner"
 [[ "$(ini_value "${defaults}" '[Effect-overview]' TouchBorderActivate)" == 6 ]] ||
@@ -56,7 +58,7 @@ EOF
 
 cat >"${custom_config}" <<'EOF'
 [Plugins]
-gamecontrollerEnabled=false
+gamecontrollerEnabled=true
 
 [TouchEdges]
 Left=LockScreen
@@ -64,7 +66,7 @@ EOF
 
 cat >"${effect_config}" <<'EOF'
 [Effect-overview]
-TouchBorderActivate=2
+TouchBorderActivate=0,6
 EOF
 
 cat >"${disabled_config}" <<'EOF'
@@ -84,8 +86,8 @@ THORCH_INSTALL_ROOT="${fake_root}" \
 THORCH_HOME_ROOT="${fake_root}/home" \
   bash -c 'source "$1"; post_upgrade' _ "${install_script}"
 
-[[ "$(ini_value "${unset_config}" '[Plugins]' gamecontrollerEnabled)" == true ]] ||
-  fail "upgrade did not enable game-controller navigation when unset"
+[[ "$(ini_value "${unset_config}" '[Plugins]' gamecontrollerEnabled)" == false ]] ||
+  fail "upgrade did not disable legacy KWin game-controller plugin when unset"
 [[ "$(ini_value "${unset_config}" '[TouchEdges]' Right)" == KRunner ]] ||
   fail "upgrade did not add the right-edge KRunner gesture when gestures were unset"
 [[ "$(ini_value "${unset_config}" '[Effect-overview]' TouchBorderActivate)" == 6 ]] ||
@@ -93,7 +95,7 @@ THORCH_HOME_ROOT="${fake_root}/home" \
 [[ "$(ini_value "${unset_config}" '[Wayland]' VirtualKeyboardMode)" == 2 ]] ||
   fail "upgrade did not migrate the legacy enabled keyboard default to mouse activation"
 
-[[ "$(ini_value "${custom_config}" '[Plugins]' gamecontrollerEnabled)" == false ]] ||
+[[ "$(ini_value "${custom_config}" '[Plugins]' gamecontrollerEnabled)" == true ]] ||
   fail "upgrade overwrote an explicit game-controller setting"
 [[ "$(ini_value "${custom_config}" '[TouchEdges]' Left)" == LockScreen ]] ||
   fail "upgrade overwrote a custom touchscreen gesture"
@@ -102,10 +104,10 @@ THORCH_HOME_ROOT="${fake_root}/home" \
 [[ -z "$(ini_value "${custom_config}" '[Effect-overview]' TouchBorderActivate)" ]] ||
   fail "upgrade added Overview alongside custom touchscreen gestures"
 
-[[ "$(ini_value "${effect_config}" '[Plugins]' gamecontrollerEnabled)" == true ]] ||
+[[ "$(ini_value "${effect_config}" '[Plugins]' gamecontrollerEnabled)" == false ]] ||
   fail "upgrade did not independently add the game-controller default"
-[[ "$(ini_value "${effect_config}" '[Effect-overview]' TouchBorderActivate)" == 2 ]] ||
-  fail "upgrade overwrote an existing effect gesture"
+[[ "$(ini_value "${effect_config}" '[Effect-overview]' TouchBorderActivate)" == 6 ]] ||
+  fail "upgrade did not strip top edge 0 from TouchBorderActivate=0,6"
 [[ -z "$(ini_value "${effect_config}" '[TouchEdges]' Right)" ]] ||
   fail "upgrade added a default alongside an existing effect gesture"
 
