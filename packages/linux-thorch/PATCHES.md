@@ -42,8 +42,10 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
 - **1066, 1076, 1077, 1078** Command-mode DPU vblank pacing & Adreno GMU HFI fixes.
 - **1080, 1306, 1307** `pm8941-pwrkey` drop wake press within 1 s of resume and ignore
   power button presses while the Thor Hall lid is closed (`gpio_keys_get_gpiod`).
-- **1081, 1117** `qcom-hv-haptics` DT LRA resonance window & cancel `set_gain_work`
-  on suspend (complementing ROCKNIX `1005` atomic playback deferral).
+- **1081, 1117, 1118** `qcom-hv-haptics` DT LRA resonance window, cancel `set_gain_work`
+  on suspend, and PR #40 (@lurenjiamax) fixes for atomic `global_set_gain`,
+  `haptics_erase` `stop_work` deadlock, remove cleanup, and Vmax log level
+  (complementing ROCKNIX `1005` atomic playback deferral).
 - **1082, 1083** `qcom-battmgr` mAh charge units and `CHARGE_NOW` reporting.
 - **1095, 1096, 1099** Keep IPCC doorbells alive in s2idle (mask for s2ram only),
   clear UCSI USB role on non-data unplug, reset `smp2p` inbound state on restart only.
