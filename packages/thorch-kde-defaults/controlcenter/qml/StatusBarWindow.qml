@@ -73,7 +73,7 @@ Window {
             anchors.rightMargin: 10
             spacing: 8
 
-            // Left: Time + Perf Badge + Mouse badge
+            // Left: Time + Perf Badge + Compact live vitals
             Row {
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 6
@@ -82,15 +82,15 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     text: barWindow.backend.clockText
                     color: barWindow.backend.textPrimary
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     font.bold: true
                 }
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    height: 17
+                    height: 18
                     width: perfBadgeText.implicitWidth + 12
-                    radius: 8.5
+                    radius: 9
                     color: barWindow.backend.accentSoftColor
                     border.color: barWindow.backend.accentColor
                     border.width: 1
@@ -100,17 +100,25 @@ Window {
                         anchors.centerIn: parent
                         text: barWindow.perfShort(barWindow.backend.perfProfile)
                         color: barWindow.backend.isLightTheme ? barWindow.backend.accentColor : barWindow.backend.textPrimary
-                        font.pixelSize: 9
+                        font.pixelSize: 10
                         font.bold: true
                     }
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: barWindow.backend.tempCelsius + "°C · " + barWindow.backend.ramUsedGb.toFixed(1) + "G"
+                    color: barWindow.backend.textMuted
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
                 }
 
                 Rectangle {
                     visible: barWindow.backend.controllerMouseEnabled
                     anchors.verticalCenter: parent.verticalCenter
-                    height: 17
+                    height: 18
                     width: mouseText.implicitWidth + 10
-                    radius: 8.5
+                    radius: 9
                     color: barWindow.backend.surfaceElevated
                     border.color: barWindow.backend.borderHairline
                     border.width: 1

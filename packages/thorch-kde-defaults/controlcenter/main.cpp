@@ -229,6 +229,7 @@ public Q_SLOTS:
     void open() { openOverlay(); }
     void close() { closeOverlay(); }
     void toggle() { toggleOverlay(); }
+    void updateWindowList(const QString &json) { m_backend.setWindowListJson(json); }
 
 Q_SIGNALS:
     void overlayOpenChanged();
@@ -247,6 +248,10 @@ int main(int argc, char *argv[])
     LayerShellQt::Shell::useLayerShell();
 
     QGuiApplication app(argc, argv);
+    // LayerShellQt::Shell::useLayerShell() sets QT_WAYLAND_SHELL_INTEGRATION=layer-shell
+    // for this process; clear it immediately after Qt initializes so child Qt apps
+    // (Konsole, Thorch Tools, System Settings, Dolphin, etc.) never inherit layer-shell.
+    qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     app.setApplicationName(QStringLiteral("thorch-bottom-shell"));
     app.setDesktopFileName(QStringLiteral("org.thorch.BottomShell"));
     app.setQuitOnLastWindowClosed(false);

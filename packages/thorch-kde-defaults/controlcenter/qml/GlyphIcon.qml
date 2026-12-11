@@ -324,6 +324,68 @@ Canvas {
             ctx.closePath();
             ctx.stroke();
             break;
+        case "deck":
+            ctx.beginPath();
+            ctx.roundedRect(3, 6.5, 18, 11, 3.0, 3.0);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(7.5, 10);
+            ctx.lineTo(7.5, 14);
+            ctx.moveTo(5.5, 12);
+            ctx.lineTo(9.5, 12);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(15.5, 10.6, 1.1, 0, Math.PI * 2);
+            ctx.arc(17.7, 13.0, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        case "vitals":
+            ctx.beginPath();
+            ctx.moveTo(3, 12.5);
+            ctx.lineTo(7.5, 12.5);
+            ctx.lineTo(10, 6);
+            ctx.lineTo(13.8, 18);
+            ctx.lineTo(16.5, 11);
+            ctx.lineTo(21, 11);
+            ctx.stroke();
+            break;
+        case "theme":
+            ctx.beginPath();
+            ctx.arc(12, 12, 8, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 12, 8, -Math.PI / 2, Math.PI / 2);
+            ctx.closePath();
+            ctx.fill();
+            break;
+        case "power":
+            ctx.beginPath();
+            ctx.arc(12, 13, 6.8, -Math.PI * 0.28, Math.PI * 1.28);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(12, 4.5);
+            ctx.lineTo(12, 12);
+            ctx.stroke();
+            break;
+        case "reboot":
+            ctx.beginPath();
+            ctx.arc(12, 12, 6.8, Math.PI * 0.2, Math.PI * 1.82);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(16.5, 5.2);
+            ctx.lineTo(19.2, 8.2);
+            ctx.lineTo(15.2, 9.2);
+            ctx.stroke();
+            break;
+        case "search":
+            ctx.beginPath();
+            ctx.arc(10.5, 10.5, 5.8, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(15, 15);
+            ctx.lineTo(19.5, 19.5);
+            ctx.stroke();
+            break;
         }
     }
 }

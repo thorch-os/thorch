@@ -9,6 +9,7 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QTimer>
+#include <QVariantList>
 
 class ControlBackend : public QObject
 {
@@ -37,6 +38,7 @@ class ControlBackend : public QObject
     Q_PROPERTY(bool lavdEnabled READ lavdEnabled NOTIFY controlsChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY controlsChanged)
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY controlsChanged)
+    Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY controlsChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY controlsChanged)
     Q_PROPERTY(bool controllerMouseEnabled READ controllerMouseEnabled NOTIFY controlsChanged)
     Q_PROPERTY(int topBrightnessPercent READ topBrightnessPercent NOTIFY controlsChanged)
@@ -56,12 +58,16 @@ class ControlBackend : public QObject
     Q_PROPERTY(QColor accentSoftColor READ accentSoftColor NOTIFY themeChanged)
     Q_PROPERTY(QColor accentTextColor READ accentTextColor NOTIFY themeChanged)
 
+    Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY appsChanged)
+    Q_PROPERTY(QVariantList openWindows READ openWindows NOTIFY windowsChanged)
+
 public:
     explicit ControlBackend(QObject *parent = nullptr);
 
     bool active() const { return m_active; }
     void setActive(bool active);
     void setIdleIntervalMs(int ms);
+    void setWindowListJson(const QString &json);
 
     QString clockText() const { return m_clockText; }
     QString netRateText() const { return m_netRateText; }
@@ -84,6 +90,7 @@ public:
     bool lavdEnabled() const { return m_lavdEnabled; }
     bool wifiEnabled() const { return m_wifiEnabled; }
     bool wifiConnected() const { return m_wifiConnected; }
+    QString wifiSsid() const { return m_wifiSsid; }
     bool bluetoothEnabled() const { return m_bluetoothEnabled; }
     bool controllerMouseEnabled() const { return m_controllerMouseEnabled; }
     int topBrightnessPercent() const { return m_topBrightnessPercent; }
@@ -103,10 +110,14 @@ public:
     QColor accentSoftColor() const { return m_accentSoftColor; }
     QColor accentTextColor() const { return m_accentTextColor; }
 
+    QVariantList installedApps() const { return m_installedApps; }
+    QVariantList openWindows() const { return m_openWindows; }
+
     Q_INVOKABLE void refreshNow();
     Q_INVOKABLE void cyclePerfProfile();
     Q_INVOKABLE void setPerfProfile(const QString &profile);
     Q_INVOKABLE void cycleFanProfile();
+    Q_INVOKABLE void setFanProfile(const QString &profile);
     Q_INVOKABLE void toggleWifi();
     Q_INVOKABLE void toggleBluetooth();
     Q_INVOKABLE void toggleRgb();
@@ -120,15 +131,27 @@ public:
     Q_INVOKABLE void windowAction(const QString &cmd);
     Q_INVOKABLE void openOverview();
     Q_INVOKABLE void launchApp(const QString &appId);
+    Q_INVOKABLE void launchAppOnScreen(const QString &appIdOrExec, bool onBottom = true);
+    Q_INVOKABLE void openToggleSettings(const QString &target);
+    Q_INVOKABLE void refreshApps();
+    Q_INVOKABLE void refreshWindows();
+    Q_INVOKABLE void focusWindow(const QString &id);
+    Q_INVOKABLE void moveWindow(const QString &id);
+    Q_INVOKABLE void closeWindow(const QString &id);
     Q_INVOKABLE void toggleBottomOverlay();
     Q_INVOKABLE void cycleTheme();
+    Q_INVOKABLE void setTheme(const QString &themeId);
     Q_INVOKABLE void suspendSystem();
+    Q_INVOKABLE void rebootSystem();
+    Q_INVOKABLE void poweroffSystem();
 
 Q_SIGNALS:
     void activeChanged();
     void telemetryChanged();
     void controlsChanged();
     void themeChanged();
+    void appsChanged();
+    void windowsChanged();
 
 private:
     void updateTimer();
@@ -137,6 +160,7 @@ private:
     void setupThemeWatcher();
     void reloadThemeFromKdeglobals();
     void runDetached(const QString &program, const QStringList &args, bool refreshAfter = true);
+    void launchRouted(const QString &program, const QStringList &args, bool onBottom);
     void scheduleDelayedRefresh(int ms = 350);
 
     bool m_active = true;
@@ -168,6 +192,7 @@ private:
     bool m_lavdEnabled = true;
     bool m_wifiEnabled = true;
     bool m_wifiConnected = false;
+    QString m_wifiSsid;
     bool m_bluetoothEnabled = false;
     bool m_controllerMouseEnabled = true;
     int m_topBrightnessPercent = 100;
@@ -187,10 +212,14 @@ private:
     QColor m_accentSoftColor = QColor(59, 130, 246, 46);
     QColor m_accentTextColor = QColor(QStringLiteral("#FFFFFF"));
 
+    QVariantList m_installedApps;
+    QVariantList m_openWindows;
+
     quint64 m_prevCpuTotal = 0;
     quint64 m_prevCpuIdle = 0;
     quint64 m_prevNetBytes = 0;
     qint64 m_prevNetMs = 0;
     bool m_volumeQueryInFlight = false;
     bool m_lavdQueryInFlight = false;
+    bool m_ssidQueryInFlight = false;
 };

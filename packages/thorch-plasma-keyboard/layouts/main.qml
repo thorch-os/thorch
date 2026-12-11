@@ -371,30 +371,6 @@ KeyboardLayout {
                 }
             }
 
-            KeyboardRow {
-                ThorchPageKey {
-                    objectName: "thorchSymbolsPageKey"
-                    targetPage: "symbols"
-                    weight: 18
-                }
-                ThorchKey {
-                    objectName: "thorchSpaceKey"
-                    key: Qt.Key_Space
-                    baseText: " "
-                    displayText: "Space"
-                    repeat: true
-                    weight: 62
-                }
-                ThorchKey {
-                    objectName: "thorchEnterKey"
-                    key: Qt.Key_Return
-                    displayText: "Enter"
-                    functionKey: true
-                    weight: 20
-                    thorchAccent: 2
-                }
-            }
-
             ThorchUtilityRow {}
         }
 
@@ -558,29 +534,10 @@ KeyboardLayout {
                 }
             }
 
-            KeyboardRow {
-                ThorchPageKey {
-                    objectName: "thorchSymbolsMainPageKey"
-                    targetPage: "main"
-                    weight: 18
-                }
-                ThorchKey {
-                    key: Qt.Key_Space
-                    baseText: " "
-                    displayText: "Space"
-                    repeat: true
-                    weight: 62
-                }
-                ThorchKey {
-                    key: Qt.Key_Return
-                    displayText: "Enter"
-                    functionKey: true
-                    weight: 20
-                    thorchAccent: 2
-                }
+            ThorchUtilityRow {
+                leftPageTarget: "symbols"
+                leftPageObjectName: "thorchSymbolsMainPageKey"
             }
-
-            ThorchUtilityRow {}
         }
 
         KeyboardLayout {
@@ -742,29 +699,10 @@ KeyboardLayout {
                 }
             }
 
-            KeyboardRow {
-                ThorchPageKey {
-                    objectName: "thorchSymbolsMoreMainPageKey"
-                    targetPage: "main"
-                    weight: 18
-                }
-                ThorchKey {
-                    key: Qt.Key_Space
-                    baseText: " "
-                    displayText: "Space"
-                    repeat: true
-                    weight: 62
-                }
-                ThorchKey {
-                    key: Qt.Key_Return
-                    displayText: "Enter"
-                    functionKey: true
-                    weight: 20
-                    thorchAccent: 2
-                }
+            ThorchUtilityRow {
+                leftPageTarget: "main"
+                leftPageObjectName: "thorchSymbolsMoreMainPageKey"
             }
-
-            ThorchUtilityRow {}
         }
 
         KeyboardLayout {
@@ -774,15 +712,16 @@ KeyboardLayout {
             keyWeight: 14
 
             KeyboardRow {
-                ThorchPageKey {
-                    objectName: "thorchMainPageKey"
-                    targetPage: "main"
-                    weight: 16
-                }
                 ThorchKey {
                     objectName: "thorchNavigationEscapeKey"
                     key: Qt.Key_Escape
                     displayText: "Esc"
+                    functionKey: true
+                    weight: 16
+                }
+                ThorchKey {
+                    key: Qt.Key_Tab
+                    displayText: "Tab"
                     functionKey: true
                     weight: 12
                 }

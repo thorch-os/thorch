@@ -15,7 +15,7 @@ index 09177e7..f9bc2aa 100644
  
          const QSize surfaceSize = inputPanelSurfaceSize();
 -        const qreal keyboardHeight = std::max(surfaceSize.height() * 0.3, 150.0);
-+        const qreal keyboardHeight = surfaceSize.height();
++        const qreal keyboardHeight = std::min(static_cast<qreal>(surfaceSize.height()), std::max(surfaceSize.height() * 0.65, 200.0));
          constexpr int keysPerRow = 10, numberOfRows = 4;
          const qreal keyWidth = static_cast<qreal>(surfaceSize.width()) / keysPerRow;
          const QPointF qKeyCenter(keyWidth / 2, surfaceSize.height() - keyboardHeight + keyboardHeight / (numberOfRows * 2));

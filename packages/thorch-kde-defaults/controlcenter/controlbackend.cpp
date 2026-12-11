@@ -13,15 +13,38 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTime>
+#include <QUrl>
 
+#include <algorithm>
 #include <cmath>
 
 namespace
 {
+QProcessEnvironment cleanChildEnvironment()
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
+    return env;
+}
+
+bool startCleanDetached(const QString &program, const QStringList &args)
+{
+    QProcess proc;
+    proc.setProgram(program);
+    proc.setArguments(args);
+    proc.setProcessEnvironment(cleanChildEnvironment());
+    return proc.startDetached();
+}
+
 QString readFirstLine(const QString &path)
 {
     QFile file(path);
@@ -100,11 +123,102 @@ void writeBacklightPercent(const QString &targetName, int percent)
     const int max = readIntFile(sysfsPath + QStringLiteral("/max_brightness"), 0);
     if (max > 0) {
         const int raw = qBound(1, static_cast<int>(std::lround((max * bounded) / 100.0)), max);
-        if (QProcess::startDetached(QStringLiteral("/usr/bin/thorch-backlight"),
-                                    {QStringLiteral("set"), targetName, QString::number(raw)})) {
-            return;
+        startCleanDetached(QStringLiteral("/usr/bin/thorch-backlight"),
+                           {QStringLiteral("set"), targetName, QString::number(raw)});
+    }
+}
+
+QString resolveIconUrl(const QString &iconName, bool isLightTheme)
+{
+    if (iconName.isEmpty()) {
+        return {};
+    }
+    if (iconName.startsWith(QLatin1Char('/'))) {
+        return QFileInfo::exists(iconName) ? QUrl::fromLocalFile(iconName).toString() : QString{};
+    }
+
+    const QString home = QDir::homePath();
+    const QString breezeTheme = isLightTheme ? QStringLiteral("breeze") : QStringLiteral("breeze-dark");
+    const QString breezeAlt = isLightTheme ? QStringLiteral("breeze-dark") : QStringLiteral("breeze");
+    const QStringList searchDirs = {
+        home + QStringLiteral("/.local/share/icons/hicolor/256x256/apps"),
+        home + QStringLiteral("/.local/share/icons/hicolor/128x128/apps"),
+        home + QStringLiteral("/.local/share/icons/hicolor/scalable/apps"),
+        home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/scalable/apps"),
+        home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/scalable/apps"),
+        QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/256x256/apps"),
+        QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/apps/48"),
+        QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/apps/64"),
+        QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/preferences/32"),
+        QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/devices/64"),
+        QStringLiteral("/usr/share/icons/") + breezeAlt + QStringLiteral("/apps/48"),
+        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+        QStringLiteral("/usr/share/pixmaps"),
+    };
+    static const QStringList exts = {
+        QStringLiteral(".svg"),
+        QStringLiteral(".png"),
+        QStringLiteral(".svgz"),
+    };
+    for (const QString &dir : searchDirs) {
+        for (const QString &ext : exts) {
+            const QString candidate = dir + QLatin1Char('/') + iconName + ext;
+            if (QFileInfo::exists(candidate)) {
+                return QUrl::fromLocalFile(candidate).toString();
+            }
         }
     }
+    return {};
+}
+
+QStringList parseDesktopExec(const QString &execLine)
+{
+    QStringList tokens = QProcess::splitCommand(execLine);
+    QStringList out;
+    out.reserve(tokens.size());
+    for (const QString &tok : tokens) {
+        if (tok.size() == 2 && tok.startsWith(QLatin1Char('%'))) {
+            continue;
+        }
+        out.append(tok);
+    }
+    return out;
+}
+
+int pinnedRankForId(const QString &id)
+{
+    const QString low = id.toLower();
+    if (low == QLatin1String("firefox")) return 1;
+    if (low == QLatin1String("org.kde.konsole") || low == QLatin1String("konsole")) return 2;
+    if (low == QLatin1String("org.kde.dolphin") || low == QLatin1String("dolphin")) return 3;
+    if (low == QLatin1String("thorch-steam-arm64") || low == QLatin1String("steam")) return 4;
+    if (low == QLatin1String("io.github.kolunmi.bazaar") || low == QLatin1String("bazaar")) return 5;
+    if (low == QLatin1String("thorch-tools")) return 6;
+    if (low == QLatin1String("thorch-heroic") || low == QLatin1String("heroic")) return 7;
+    if (low == QLatin1String("systemsettings")) return 8;
+    if (low == QLatin1String("kcm_thorch_hardware")) return 9;
+    return 999;
+}
+
+QString classifyCategory(const QString &categories)
+{
+    const QString low = categories.toLower();
+    if (low.contains(QLatin1String("game"))) {
+        return QStringLiteral("Games");
+    }
+    if (low.contains(QLatin1String("network")) || low.contains(QLatin1String("webbrowser"))) {
+        return QStringLiteral("Web");
+    }
+    if (low.contains(QLatin1String("system")) || low.contains(QLatin1String("settings"))) {
+        return QStringLiteral("System");
+    }
+    return QStringLiteral("Apps");
 }
 } // namespace
 
@@ -124,6 +238,7 @@ ControlBackend::ControlBackend(QObject *parent)
     reloadThemeFromKdeglobals();
     pollFastTelemetry();
     pollSlowStatus();
+    refreshApps();
     updateTimer();
 }
 
@@ -257,8 +372,9 @@ void ControlBackend::reloadThemeFromKdeglobals()
     nextSoft.setAlpha(nextLight ? 36 : 48);
     const QColor nextAccentText = contrastingTextFor(nextAccent);
 
+    const bool lightChanged = (m_isLightTheme != nextLight);
     if (m_themeId != nextThemeId
-        || m_isLightTheme != nextLight
+        || lightChanged
         || m_surfaceCanvas != nextCanvas
         || m_surfaceCard != nextCard
         || m_surfaceElevated != nextElevated
@@ -280,6 +396,9 @@ void ControlBackend::reloadThemeFromKdeglobals()
         m_accentSoftColor = nextSoft;
         m_accentTextColor = nextAccentText;
         Q_EMIT themeChanged();
+        if (lightChanged) {
+            refreshApps();
+        }
     }
 }
 
@@ -323,6 +442,31 @@ void ControlBackend::setIdleIntervalMs(int ms)
     updateTimer();
 }
 
+void ControlBackend::setWindowListJson(const QString &json)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isArray()) {
+        return;
+    }
+    QVariantList next;
+    for (const QJsonValue &val : doc.array()) {
+        if (!val.isObject()) {
+            continue;
+        }
+        const QJsonObject obj = val.toObject();
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), obj.value(QStringLiteral("id")).toString());
+        item.insert(QStringLiteral("title"), obj.value(QStringLiteral("title")).toString());
+        item.insert(QStringLiteral("app"), obj.value(QStringLiteral("app")).toString());
+        item.insert(QStringLiteral("output"), obj.value(QStringLiteral("output")).toString());
+        item.insert(QStringLiteral("minimized"), obj.value(QStringLiteral("minimized")).toBool());
+        item.insert(QStringLiteral("active"), obj.value(QStringLiteral("active")).toBool());
+        next.append(item);
+    }
+    m_openWindows = next;
+    Q_EMIT windowsChanged();
+}
+
 void ControlBackend::refreshNow()
 {
     pollFastTelemetry();
@@ -339,9 +483,29 @@ void ControlBackend::scheduleDelayedRefresh(int ms)
 
 void ControlBackend::runDetached(const QString &program, const QStringList &args, bool refreshAfter)
 {
-    if (QProcess::startDetached(program, args) && refreshAfter) {
+    if (startCleanDetached(program, args) && refreshAfter) {
         scheduleDelayedRefresh(250);
     }
+}
+
+void ControlBackend::launchRouted(const QString &program, const QStringList &args, bool onBottom)
+{
+    auto *routeProc = new QProcess(this);
+    routeProc->setProcessEnvironment(cleanChildEnvironment());
+    const QString routeCmd = onBottom ? QStringLiteral("watch-next-bottom") : QStringLiteral("watch-next-top");
+
+    auto launchTarget = [program, args]() {
+        startCleanDetached(program, args);
+    };
+    connect(routeProc, &QProcess::errorOccurred, this, [routeProc, launchTarget](QProcess::ProcessError) {
+        routeProc->deleteLater();
+        launchTarget();
+    });
+    connect(routeProc, &QProcess::finished, this, [routeProc, launchTarget](int, QProcess::ExitStatus) {
+        routeProc->deleteLater();
+        launchTarget();
+    });
+    routeProc->start(QStringLiteral("/usr/bin/thorch-windowctl"), {routeCmd});
 }
 
 void ControlBackend::pollFastTelemetry()
@@ -578,7 +742,7 @@ void ControlBackend::pollSlowStatus()
         }
     }
 
-    // Actual Wi-Fi link association state via sysfs operstate/carrier (not just rfkill)
+    // Actual Wi-Fi link association state via sysfs operstate/carrier
     {
         QDir netDir(QStringLiteral("/sys/class/net"));
         const QStringList ifaces = netDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
@@ -603,16 +767,49 @@ void ControlBackend::pollSlowStatus()
             m_wifiConnected = linked;
             changed = true;
         }
+        if (!linked && !m_wifiSsid.isEmpty()) {
+            m_wifiSsid.clear();
+            changed = true;
+        }
     }
 
     if (changed) {
         Q_EMIT controlsChanged();
     }
 
+    // Async active Wi-Fi SSID lookup
+    if (m_wifiConnected && !m_ssidQueryInFlight) {
+        m_ssidQueryInFlight = true;
+        auto *proc = new QProcess(this);
+        proc->setProcessEnvironment(cleanChildEnvironment());
+        connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+            m_ssidQueryInFlight = false;
+            const QString out = QString::fromUtf8(proc->readAllStandardOutput());
+            proc->deleteLater();
+            if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+                return;
+            }
+            QString found;
+            const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &line : lines) {
+                if (line.startsWith(QLatin1String("802-11-wireless:"))) {
+                    found = line.mid(16).trimmed();
+                    break;
+                }
+            }
+            if (m_wifiSsid != found) {
+                m_wifiSsid = found;
+                Q_EMIT controlsChanged();
+            }
+        });
+        proc->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("TYPE,NAME"), QStringLiteral("con"), QStringLiteral("show"), QStringLiteral("--active")});
+    }
+
     // Async LAVD check
     if (!m_lavdQueryInFlight) {
         m_lavdQueryInFlight = true;
         auto *proc = new QProcess(this);
+        proc->setProcessEnvironment(cleanChildEnvironment());
         connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
             m_lavdQueryInFlight = false;
             proc->deleteLater();
@@ -629,6 +826,7 @@ void ControlBackend::pollSlowStatus()
     if (!m_volumeQueryInFlight) {
         m_volumeQueryInFlight = true;
         auto *proc = new QProcess(this);
+        proc->setProcessEnvironment(cleanChildEnvironment());
         connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
             m_volumeQueryInFlight = false;
             const QString out = QString::fromUtf8(proc->readAllStandardOutput());
@@ -648,6 +846,151 @@ void ControlBackend::pollSlowStatus()
         });
         proc->start(QStringLiteral("pactl"), {QStringLiteral("get-sink-volume"), QStringLiteral("@DEFAULT_SINK@")});
     }
+}
+
+void ControlBackend::refreshApps()
+{
+    const QString home = QDir::homePath();
+    const QStringList appDirs = {
+        home + QStringLiteral("/.local/share/applications"),
+        home + QStringLiteral("/.local/share/flatpak/exports/share/applications"),
+        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+        QStringLiteral("/usr/share/applications"),
+    };
+
+    QSet<QString> seenIds;
+    struct AppEntry {
+        QString id;
+        QString name;
+        QString exec;
+        QString iconUrl;
+        QString category;
+        int rank = 999;
+    };
+    QList<AppEntry> entries;
+
+    for (const QString &dirPath : appDirs) {
+        QDir dir(dirPath);
+        if (!dir.exists()) {
+            continue;
+        }
+        const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name);
+        for (const QFileInfo &fi : files) {
+            const QString id = fi.completeBaseName();
+            if (seenIds.contains(id)) {
+                continue;
+            }
+            const QString lowId = id.toLower();
+            if (lowId.contains(QLatin1String("plasma-keyboard"))
+                || lowId.contains(QLatin1String("bottomshell"))
+                || lowId.contains(QLatin1String("thorch-firstboot"))) {
+                continue;
+            }
+            QFile f(fi.absoluteFilePath());
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                continue;
+            }
+            bool inMain = false;
+            bool noDisplay = false;
+            bool hidden = false;
+            bool isApp = false;
+            QString name;
+            QString exec;
+            QString icon;
+            QString categories;
+            while (!f.atEnd()) {
+                const QString line = QString::fromUtf8(f.readLine()).trimmed();
+                if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
+                    continue;
+                }
+                if (line.startsWith(QLatin1Char('['))) {
+                    inMain = (line == QLatin1String("[Desktop Entry]"));
+                    continue;
+                }
+                if (!inMain) {
+                    continue;
+                }
+                const int eq = line.indexOf(QLatin1Char('='));
+                if (eq <= 0) {
+                    continue;
+                }
+                const QString k = line.left(eq).trimmed();
+                const QString v = line.mid(eq + 1).trimmed();
+                if (k == QLatin1String("Type")) {
+                    isApp = (v == QLatin1String("Application"));
+                } else if (k == QLatin1String("NoDisplay")) {
+                    noDisplay = (v.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+                } else if (k == QLatin1String("Hidden")) {
+                    hidden = (v.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+                } else if (k == QLatin1String("Name") && name.isEmpty()) {
+                    name = v;
+                } else if (k == QLatin1String("Exec")) {
+                    exec = v;
+                } else if (k == QLatin1String("Icon")) {
+                    icon = v;
+                } else if (k == QLatin1String("Categories")) {
+                    categories = v;
+                }
+            }
+            if (!isApp || noDisplay || hidden || name.isEmpty() || exec.isEmpty()) {
+                continue;
+            }
+            seenIds.insert(id);
+            AppEntry e;
+            e.id = id;
+            e.name = name;
+            e.exec = exec;
+            e.iconUrl = resolveIconUrl(icon, m_isLightTheme);
+            e.category = classifyCategory(categories);
+            e.rank = pinnedRankForId(id);
+            entries.append(e);
+        }
+    }
+
+    std::sort(entries.begin(), entries.end(), [](const AppEntry &a, const AppEntry &b) {
+        if (a.rank != b.rank) {
+            return a.rank < b.rank;
+        }
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+
+    QVariantList out;
+    out.reserve(entries.size());
+    for (const AppEntry &e : entries) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), e.id);
+        m.insert(QStringLiteral("name"), e.name);
+        m.insert(QStringLiteral("exec"), e.exec);
+        m.insert(QStringLiteral("iconUrl"), e.iconUrl);
+        m.insert(QStringLiteral("category"), e.category);
+        m.insert(QStringLiteral("pinned"), e.rank < 999);
+        out.append(m);
+    }
+    m_installedApps = out;
+    Q_EMIT appsChanged();
+}
+
+void ControlBackend::refreshWindows()
+{
+    runDetached(QStringLiteral("/usr/bin/thorch-windowctl"), {QStringLiteral("list-windows")}, false);
+}
+
+void ControlBackend::focusWindow(const QString &id)
+{
+    runDetached(QStringLiteral("/usr/bin/thorch-windowctl"), {QStringLiteral("focus-id"), id}, false);
+    QTimer::singleShot(250, this, &ControlBackend::refreshWindows);
+}
+
+void ControlBackend::moveWindow(const QString &id)
+{
+    runDetached(QStringLiteral("/usr/bin/thorch-windowctl"), {QStringLiteral("move-id"), id}, false);
+    QTimer::singleShot(250, this, &ControlBackend::refreshWindows);
+}
+
+void ControlBackend::closeWindow(const QString &id)
+{
+    runDetached(QStringLiteral("/usr/bin/thorch-windowctl"), {QStringLiteral("close-id"), id}, false);
+    QTimer::singleShot(350, this, &ControlBackend::refreshWindows);
 }
 
 void ControlBackend::cyclePerfProfile()
@@ -680,9 +1023,14 @@ void ControlBackend::cycleFanProfile()
     const QString cur = (m_fanProfile == QLatin1String("auto")) ? QStringLiteral("moderate") : m_fanProfile;
     const int idx = order.indexOf(cur);
     const QString next = order[(idx >= 0 ? idx + 1 : 1) % order.size()];
-    m_fanProfile = next;
+    setFanProfile(next);
+}
+
+void ControlBackend::setFanProfile(const QString &profile)
+{
+    m_fanProfile = profile;
     Q_EMIT controlsChanged();
-    runDetached(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-hardwarectl"), QStringLiteral("set"), QStringLiteral("fan-profile"), next});
+    runDetached(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-hardwarectl"), QStringLiteral("set"), QStringLiteral("fan-profile"), profile});
 }
 
 void ControlBackend::toggleWifi()
@@ -691,10 +1039,10 @@ void ControlBackend::toggleWifi()
     m_wifiEnabled = next;
     Q_EMIT controlsChanged();
     if (next) {
-        QProcess::startDetached(QStringLiteral("rfkill"), {QStringLiteral("unblock"), QStringLiteral("wifi")});
+        startCleanDetached(QStringLiteral("rfkill"), {QStringLiteral("unblock"), QStringLiteral("wifi")});
         runDetached(QStringLiteral("nmcli"), {QStringLiteral("radio"), QStringLiteral("wifi"), QStringLiteral("on")});
     } else {
-        QProcess::startDetached(QStringLiteral("nmcli"), {QStringLiteral("radio"), QStringLiteral("wifi"), QStringLiteral("off")});
+        startCleanDetached(QStringLiteral("nmcli"), {QStringLiteral("radio"), QStringLiteral("wifi"), QStringLiteral("off")});
         runDetached(QStringLiteral("rfkill"), {QStringLiteral("block"), QStringLiteral("wifi")});
     }
 }
@@ -705,10 +1053,10 @@ void ControlBackend::toggleBluetooth()
     m_bluetoothEnabled = next;
     Q_EMIT controlsChanged();
     if (next) {
-        QProcess::startDetached(QStringLiteral("rfkill"), {QStringLiteral("unblock"), QStringLiteral("bluetooth")});
+        startCleanDetached(QStringLiteral("rfkill"), {QStringLiteral("unblock"), QStringLiteral("bluetooth")});
         runDetached(QStringLiteral("bluetoothctl"), {QStringLiteral("power"), QStringLiteral("on")});
     } else {
-        QProcess::startDetached(QStringLiteral("bluetoothctl"), {QStringLiteral("power"), QStringLiteral("off")});
+        startCleanDetached(QStringLiteral("bluetoothctl"), {QStringLiteral("power"), QStringLiteral("off")});
         runDetached(QStringLiteral("rfkill"), {QStringLiteral("block"), QStringLiteral("bluetooth")});
     }
 }
@@ -789,7 +1137,7 @@ void ControlBackend::setVolume(int percent)
 {
     m_volumePercent = qBound(0, percent, 100);
     Q_EMIT controlsChanged();
-    QProcess::startDetached(QStringLiteral("pactl"), {QStringLiteral("set-sink-mute"), QStringLiteral("@DEFAULT_SINK@"), QStringLiteral("0")});
+    startCleanDetached(QStringLiteral("pactl"), {QStringLiteral("set-sink-mute"), QStringLiteral("@DEFAULT_SINK@"), QStringLiteral("0")});
     runDetached(QStringLiteral("pactl"), {QStringLiteral("set-sink-volume"), QStringLiteral("@DEFAULT_SINK@"), QString::number(m_volumePercent) + QLatin1Char('%')}, false);
 }
 
@@ -818,22 +1166,57 @@ void ControlBackend::openOverview()
 
 void ControlBackend::launchApp(const QString &appId)
 {
-    if (appId == QLatin1String("thorch-tools")) {
-        runDetached(QStringLiteral("/usr/bin/thorch-tools"), {}, false);
-    } else if (appId == QLatin1String("thorch-hardware-settings")) {
-        runDetached(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_thorch_hardware")}, false);
-    } else if (appId == QLatin1String("bazaar")) {
-        runDetached(QStringLiteral("/usr/bin/bazaar"), {}, false);
-    } else if (appId == QLatin1String("steam")) {
-        runDetached(QStringLiteral("/usr/bin/thorch-start-steam-arm64"), {}, false);
-    } else if (appId == QLatin1String("heroic")) {
-        runDetached(QStringLiteral("/usr/bin/thorch-start-heroic"), {}, false);
-    } else if (appId == QLatin1String("konsole")) {
-        runDetached(QStringLiteral("/usr/bin/konsole"), {}, false);
-    } else if (appId == QLatin1String("dolphin")) {
-        runDetached(QStringLiteral("/usr/bin/dolphin"), {}, false);
-    } else if (appId == QLatin1String("firefox")) {
-        runDetached(QStringLiteral("/usr/bin/firefox"), {}, false);
+    launchAppOnScreen(appId, true);
+}
+
+void ControlBackend::launchAppOnScreen(const QString &appIdOrExec, bool onBottom)
+{
+    if (appIdOrExec == QLatin1String("thorch-tools")) {
+        launchRouted(QStringLiteral("/usr/bin/thorch-tools"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("thorch-hardware-settings")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_thorch_hardware")}, onBottom);
+    } else if (appIdOrExec == QLatin1String("bazaar")) {
+        launchRouted(QStringLiteral("/usr/bin/bazaar"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("steam")) {
+        launchRouted(QStringLiteral("/usr/bin/thorch-start-steam-arm64"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("heroic")) {
+        launchRouted(QStringLiteral("/usr/bin/thorch-start-heroic"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("konsole")) {
+        launchRouted(QStringLiteral("/usr/bin/konsole"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("dolphin")) {
+        launchRouted(QStringLiteral("/usr/bin/dolphin"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("firefox")) {
+        launchRouted(QStringLiteral("/usr/bin/firefox"), {}, onBottom);
+    } else if (appIdOrExec == QLatin1String("systemsettings")) {
+        launchRouted(QStringLiteral("systemsettings"), {}, onBottom);
+    } else {
+        const QStringList cmd = parseDesktopExec(appIdOrExec);
+        if (!cmd.isEmpty()) {
+            launchRouted(cmd.first(), cmd.mid(1), onBottom);
+        }
+    }
+}
+
+void ControlBackend::openToggleSettings(const QString &target)
+{
+    if (target == QLatin1String("wifi")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_networkmanagement")}, true);
+    } else if (target == QLatin1String("bluetooth")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_bluetooth")}, true);
+    } else if (target == QLatin1String("mouse")) {
+        launchRouted(QStringLiteral("/usr/bin/thorch-tools"), {QStringLiteral("--page"), QStringLiteral("controller")}, true);
+    } else if (target == QLatin1String("keyboard")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_plasmakeyboard")}, true);
+    } else if (target == QLatin1String("fan") || target == QLatin1String("perf") || target == QLatin1String("rgb")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_thorch_hardware")}, true);
+    } else if (target == QLatin1String("theme")) {
+        launchRouted(QStringLiteral("/usr/bin/thorch-tools"), {QStringLiteral("--page"), QStringLiteral("overview")}, true);
+    } else if (target == QLatin1String("audio")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_pulseaudio")}, true);
+    } else if (target == QLatin1String("display")) {
+        launchRouted(QStringLiteral("kcmshell6"), {QStringLiteral("kcm_kscreen")}, true);
+    } else {
+        launchRouted(QStringLiteral("systemsettings"), {}, true);
     }
 }
 
@@ -856,10 +1239,25 @@ void ControlBackend::cycleTheme()
     };
     const int idx = order.indexOf(m_themeId);
     const QString next = order[(idx >= 0 ? idx + 1 : 0) % order.size()];
-    runDetached(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-theme"), next}, true);
+    setTheme(next);
+}
+
+void ControlBackend::setTheme(const QString &themeId)
+{
+    runDetached(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-theme"), themeId}, true);
 }
 
 void ControlBackend::suspendSystem()
 {
     runDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")}, false);
+}
+
+void ControlBackend::rebootSystem()
+{
+    runDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")}, false);
+}
+
+void ControlBackend::poweroffSystem()
+{
+    runDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")}, false);
 }

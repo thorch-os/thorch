@@ -48,6 +48,7 @@ for q in \
   layouts/ThorchModifierKey.qml \
   layouts/ThorchPageKey.qml \
   layouts/ThorchSettingsKey.qml \
+  layouts/ThorchSwapScreenKey.qml \
   layouts/ThorchShiftKey.qml \
   layouts/ThorchUtilityRow.qml \
   tests/ThorchLayoutSmoke.qml; do

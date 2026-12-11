@@ -89,19 +89,24 @@ Window {
         const utilityRow = findNamedItem(page, "thorchUtilityRow");
         const ctrlKey = findNamedItem(page, "thorchControlModifierKey");
         const altKey = findNamedItem(page, "thorchAltModifierKey");
+        const spaceKey = findNamedItem(page, "thorchSpaceKey");
         const navigationKey = findNamedItem(page, "thorchNavigationPageKey");
+        const swapKey = findNamedItem(page, "thorchSwapScreenKey");
         const settingsKey = findNamedItem(page, "thorchKeyboardSettingsKey");
+        const hideKey = findNamedItem(page, "thorchHideKey");
+        const enterKey = findNamedItem(page, "thorchEnterKey");
 
-        if (!utilityRow || !ctrlKey || !altKey || !navigationKey || !settingsKey) {
-            fail("Desktop utility row is incomplete");
+        if (!utilityRow || !ctrlKey || !altKey || !spaceKey || !navigationKey || !swapKey || !settingsKey || !hideKey || !enterKey) {
+            fail("Unified bottom utility row is incomplete");
             return false;
         }
-        if (utilityRow.children.length !== 4) {
-            fail("Desktop utility row must contain exactly Ctrl, Alt, Nav, and Settings");
+        if (utilityRow.children.length !== 9) {
+            fail("Unified bottom utility row must contain exactly 9 compact controls");
             return false;
         }
-        if (ctrlKey.modifier !== Qt.ControlModifier || altKey.modifier !== Qt.AltModifier || navigationKey.displayText !== "Nav") {
-            fail("Desktop utility row has incorrect modifier or page bindings");
+        const expectedNavText = layout.thorchNavigationPage ? "ABC" : "Nav";
+        if (ctrlKey.modifier !== Qt.ControlModifier || altKey.modifier !== Qt.AltModifier || navigationKey.displayText !== expectedNavText) {
+            fail("Unified bottom utility row has incorrect modifier or page bindings");
             return false;
         }
         return true;
@@ -165,8 +170,8 @@ Window {
         initialThorchLayout = layout;
         const page = activePage(layout);
         initialMainPage = page;
-        if (layout.thorchPage !== "main" || !page || page.objectName !== "thorchMainLayout" || page.children.length !== 7 || visibleRowCount(page) !== 6) {
-            fail("ABC page does not have the expected six visible touch rows");
+        if (layout.thorchPage !== "main" || !page || page.objectName !== "thorchMainLayout" || page.children.length !== 6 || visibleRowCount(page) !== 5) {
+            fail("ABC page does not have the expected five visible touch rows");
             return;
         }
 
@@ -304,14 +309,14 @@ Window {
         }
         PlasmaKeyboardSettings.showNumberRow = true;
 
-        for (const height of [100, 65, 50]) {
+        for (const height of [100, 80, 65, 50]) {
             PlasmaKeyboardSettings.panelHeightPercent = height;
             if (PlasmaKeyboardSettings.panelHeightPercent !== height) {
                 fail("Keyboard height setting did not preserve " + height + "%");
                 return;
             }
         }
-        PlasmaKeyboardSettings.panelHeightPercent = 100;
+        PlasmaKeyboardSettings.panelHeightPercent = 65;
 
         symbolsKey.clicked();
         if (!layout.thorchSymbolsPage || activePage(layout).objectName !== "thorchSymbolsLayout") {
@@ -324,8 +329,8 @@ Window {
     function checkSymbolsPage() {
         const layout = currentLayout();
         const page = activePage(layout);
-        if (!layout.thorchSymbolsPage || !page || page.children.length !== 5 || findNamedItem(layout, "thorchMainLayout") !== initialMainPage) {
-            fail("123 page did not activate with five touch rows");
+        if (!layout.thorchSymbolsPage || !page || page.children.length !== 4 || findNamedItem(layout, "thorchMainLayout") !== initialMainPage) {
+            fail("123 page did not activate with four touch rows");
             return;
         }
 
@@ -352,8 +357,8 @@ Window {
     function checkSymbolsMorePage() {
         const layout = currentLayout();
         const page = activePage(layout);
-        if (!layout.thorchSymbolsMorePage || !page || page.children.length !== 5) {
-            fail("#+= page did not activate with five touch rows");
+        if (!layout.thorchSymbolsMorePage || !page || page.children.length !== 4) {
+            fail("#+= page did not activate with four touch rows");
             return;
         }
         if (!findBaseText(page, "[") || !findBaseText(page, "}") || !findBaseText(page, "\\") || !findBaseText(page, "|") || !findBaseText(page, "£") || !findBaseText(page, "€") || !findBaseText(page, "¥") || !findBaseText(page, "•")) {
@@ -405,12 +410,12 @@ Window {
             return;
         }
 
-        const mainKey = findNamedItem(page, "thorchMainPageKey");
+        const navToggleKey = findNamedItem(page, "thorchNavigationPageKey");
         const keypadSevenKey = findNamedItem(page, "thorchKeypadSevenKey");
         const escapeKey = findNamedItem(page, "thorchNavigationEscapeKey");
         const f12Key = findNamedItem(page, "thorchNavigationF12Key");
-        if (!mainKey || !keypadSevenKey || !escapeKey || !f12Key || !checkUtilityRow(layout)) {
-            fail("Nav page is missing its ABC, Esc, function, navigation, keypad, or utility controls");
+        if (!navToggleKey || navToggleKey.displayText !== "ABC" || !keypadSevenKey || !escapeKey || !f12Key || !checkUtilityRow(layout)) {
+            fail("Nav page is missing its same-spot ABC toggle, Esc, function, navigation, keypad, or utility controls");
             return;
         }
 
@@ -422,10 +427,10 @@ Window {
             return;
         }
 
-        mainKey.clicked();
+        navToggleKey.clicked();
         Qt.callLater(() => {
             if (layout.thorchPage !== "main") {
-                fail("Navigation page did not return to ABC");
+                fail("Tapping the same-spot Nav/ABC toggle did not return to ABC");
                 return;
             }
             console.log("Thorch keyboard layout smoke test passed");

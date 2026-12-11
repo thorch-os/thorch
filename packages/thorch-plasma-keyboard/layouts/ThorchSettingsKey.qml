@@ -9,7 +9,7 @@ Key {
 
     property int thorchAccent: 1
 
-    displayText: "Settings"
+    displayText: "⚙"
     noKeyEvent: true
     functionKey: true
 

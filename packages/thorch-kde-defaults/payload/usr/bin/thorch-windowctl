@@ -2,17 +2,21 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: thorch-windowctl move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window" >&2
+  echo "usage: thorch-windowctl move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window|watch-next-bottom|watch-next-top|list-windows|focus-id <id>|move-id <id>|close-id <id>" >&2
   exit 2
 }
 
 command_name="${1:-}"
+target_id="${2:-}"
 case "${command_name}" in
   move-top) command_name="move-active-top" ;;
   move-bottom) command_name="move-active-bottom" ;;
 esac
 case "${command_name}" in
-  move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window) ;;
+  move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window|watch-next-bottom|watch-next-top|list-windows) ;;
+  focus-id|move-id|close-id)
+    [[ -n "${target_id}" ]] || usage
+    ;;
   *) usage ;;
 esac
 
@@ -20,8 +24,16 @@ uid="$(id -u)"
 runtime_dir="${XDG_RUNTIME_DIR:-/run/user/${uid}}"
 top_output="${THORCH_TOP_OUTPUT:-DSI-2}"
 bottom_output="${THORCH_BOTTOM_OUTPUT:-DSI-1}"
-script_id="thorch-windowctl-action"
-script_path="${runtime_dir}/thorch-windowctl-action.js"
+if [[ "${command_name}" == watch-next-* ]]; then
+  script_id="thorch-windowctl-route"
+  script_path="${runtime_dir}/thorch-windowctl-route.js"
+elif [[ "${command_name}" == "list-windows" ]]; then
+  script_id="thorch-windowctl-list"
+  script_path="${runtime_dir}/thorch-windowctl-list.js"
+else
+  script_id="thorch-windowctl-action"
+  script_path="${runtime_dir}/thorch-windowctl-action.js"
+fi
 
 export XDG_RUNTIME_DIR="${runtime_dir}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${runtime_dir}/bus}"
@@ -42,6 +54,7 @@ json_string() {
 install -d -m 0700 "${runtime_dir}"
 
 command_json="$(json_string "${command_name}")"
+target_id_json="$(json_string "${target_id}")"
 top_output_json="$(json_string "${top_output}")"
 bottom_output_json="$(json_string "${bottom_output}")"
 
@@ -49,6 +62,7 @@ cat >"${script_path}" <<EOF
 "use strict";
 
 const commandName = ${command_json};
+const targetWindowId = ${target_id_json};
 const topOutputName = ${top_output_json};
 const bottomOutputName = ${bottom_output_json};
 
@@ -93,6 +107,7 @@ function isThorchUtilitySurface(window) {
         identity.indexOf("thorch bottom shell") !== -1 ||
         identity.indexOf("thorch status bar") !== -1 ||
         identity.indexOf("thorch control center") !== -1 ||
+        identity.indexOf("thorch bottom dashboard") !== -1 ||
         identity.indexOf("org.thorch.bottomshell") !== -1 ||
         identity.indexOf("plasma-keyboard") !== -1 ||
         identity.indexOf("org.kde.plasmashell") !== -1;
@@ -106,6 +121,14 @@ function isMovableWindow(window) {
         !isThorchUtilitySurface(window);
 }
 
+function isTrackableWindow(window) {
+    return window &&
+        !window.deleted &&
+        (window.normalWindow || window.dialog) &&
+        !window.skipTaskbar &&
+        !isThorchUtilitySurface(window);
+}
+
 function movableWindowsTopDown() {
     const windows = workspace.stackingOrder || workspace.windowList();
     const result = [];
@@ -115,6 +138,17 @@ function movableWindowsTopDown() {
         }
     }
     return result;
+}
+
+function findWindowById(id) {
+    const windows = workspace.stackingOrder || workspace.windowList();
+    for (let index = windows.length - 1; index >= 0; --index) {
+        const w = windows[index];
+        if (w && !w.deleted && textValue(w.internalId) === id) {
+            return w;
+        }
+    }
+    return null;
 }
 
 function activeMovableWindow() {
@@ -223,7 +257,94 @@ function toggleMaximizeWindow(window) {
     }
 }
 
-if (commandName === "swap-screens") {
+if (commandName === "watch-next-bottom" || commandName === "watch-next-top") {
+    const desiredName = commandName === "watch-next-bottom" ? bottomOutputName : topOutputName;
+    const desiredScreen = namedOutput(desiredName);
+    const expiresAt = Date.now() + 7000;
+    let handled = false;
+
+    const handler = function (win) {
+        if (handled || Date.now() > expiresAt) {
+            try {
+                workspace.windowAdded.disconnect(handler);
+            } catch (e) {}
+            return;
+        }
+        if (!desiredScreen || !isMovableWindow(win)) {
+            return;
+        }
+        handled = true;
+        try {
+            workspace.windowAdded.disconnect(handler);
+        } catch (e) {}
+        try {
+            if (outputName(win.output) !== desiredName) {
+                moveWindowToScreenPreserveFullscreen(win, desiredScreen);
+            }
+            workspace.activeWindow = win;
+        } catch (error) {
+            console.warn("thorch-windowctl: route failed: " + error);
+        }
+    };
+    if (desiredScreen) {
+        workspace.windowAdded.connect(handler);
+    }
+} else if (commandName === "list-windows") {
+    const windows = workspace.stackingOrder || workspace.windowList();
+    const list = [];
+    for (let index = windows.length - 1; index >= 0; --index) {
+        const w = windows[index];
+        if (!isTrackableWindow(w)) {
+            continue;
+        }
+        list.push({
+            id: textValue(w.internalId),
+            title: textValue(w.caption) || textValue(w.resourceClass) || "Window",
+            app: textValue(w.resourceClass) || textValue(w.desktopFileName),
+            output: outputName(w.output),
+            minimized: !!w.minimized,
+            active: w === workspace.activeWindow
+        });
+    }
+    try {
+        callDBus(
+            "org.thorch.BottomShell",
+            "/BottomShell",
+            "org.thorch.BottomShell",
+            "updateWindowList",
+            JSON.stringify(list)
+        );
+    } catch (error) {
+        console.warn("thorch-windowctl: callDBus updateWindowList failed: " + error);
+    }
+} else if (commandName === "focus-id") {
+    const w = findWindowById(targetWindowId);
+    if (w) {
+        if (w.minimized) {
+            w.minimized = false;
+        }
+        workspace.activeWindow = w;
+    }
+} else if (commandName === "move-id") {
+    const w = findWindowById(targetWindowId);
+    if (w) {
+        const dest = outputName(w.output) === topOutputName
+            ? namedOutput(bottomOutputName)
+            : namedOutput(topOutputName);
+        if (dest) {
+            if (w.minimized) {
+                w.minimized = false;
+            }
+            moveWindowToScreenPreserveFullscreen(w, dest);
+            workspace.activeWindow = w;
+        }
+    }
+} else if (commandName === "close-id") {
+    const w = findWindowById(targetWindowId);
+    if (w) {
+        w.closeWindow();
+    }
+} else if (commandName === "swap-screens") {
     const topScreen = namedOutput(topOutputName);
     const bottomScreen = namedOutput(bottomOutputName);
     const topWin = topMovableOnOutput(topOutputName);
@@ -305,4 +426,10 @@ case "${command_name}" in
   toggle-fullscreen) echo "Toggling fullscreen on the active window." ;;
   close-active) echo "Closing the active window." ;;
   cycle-window) echo "Cycling active window." ;;
+  watch-next-bottom) echo "Routing next opened window to ${bottom_output}." ;;
+  watch-next-top) echo "Routing next opened window to ${top_output}." ;;
+  list-windows) ;;
+  focus-id) echo "Focusing window ${target_id}." ;;
+  move-id) echo "Moving window ${target_id} between displays." ;;
+  close-id) echo "Closing window ${target_id}." ;;
 esac

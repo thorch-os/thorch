@@ -166,7 +166,7 @@ index d04e451..86f9ab2 100644
  }
  
 diff --git a/kcm/plasmakeyboardkcm.h b/kcm/plasmakeyboardkcm.h
-index 469bcd6..33b9acd 100644
+index 469bcd6..191291c 100644
 --- a/kcm/plasmakeyboardkcm.h
 +++ b/kcm/plasmakeyboardkcm.h
 @@ -19,6 +19,11 @@ class PlasmaKeyboardKcm : public KQuickManagedConfigModule
@@ -221,14 +221,14 @@ index 469bcd6..33b9acd 100644
      bool m_autoCapitalizationEnabled = true;
 +    QString m_panelOutput = QStringLiteral("DSI-1");
 +    bool m_panelFillScreenWidth = true;
-+    int m_panelHeightPercent = 100;
++    int m_panelHeightPercent = 65;
 +    bool m_showFunctionRow = false;
 +    bool m_showNumberRow = true;
      bool m_diacriticsPopupEnabled = true;
      int m_diacriticsHoldThresholdMs = 600;
  
 diff --git a/kcm/ui/main.qml b/kcm/ui/main.qml
-index 00ae6de..705cdb1 100644
+index 00ae6de..0fbd57b 100644
 --- a/kcm/ui/main.qml
 +++ b/kcm/ui/main.qml
 @@ -74,6 +74,56 @@ KCM.ScrollViewKCM {
@@ -247,10 +247,10 @@ index 00ae6de..705cdb1 100644
 +        QQC2.ComboBox {
 +            id: panelHeight
 +            Kirigami.FormData.label: i18n("Keyboard height:")
-+            model: [i18n("100%"), i18n("65%"), i18n("50%")]
-+            currentIndex: kcm.panelHeightPercent === 65 ? 1 : kcm.panelHeightPercent === 50 ? 2 : 0
++            model: [i18n("65% (Compact)"), i18n("50% (Slim)"), i18n("80% (Tall)"), i18n("100% (Full)")]
++            currentIndex: kcm.panelHeightPercent === 50 ? 1 : kcm.panelHeightPercent === 80 ? 2 : kcm.panelHeightPercent === 100 ? 3 : 0
 +
-+            onActivated: kcm.panelHeightPercent = [100, 65, 50][currentIndex]
++            onActivated: kcm.panelHeightPercent = [65, 50, 80, 100][currentIndex]
 +        }
 +
 +        QQC2.ComboBox {
@@ -288,6 +288,110 @@ index 00ae6de..705cdb1 100644
          QQC2.CheckBox {
              id: diacriticsCheckbox
              Kirigami.FormData.label: i18n("Alternate characters:")
+diff --git a/src/inputpanelwindow.cpp b/src/inputpanelwindow.cpp
+index 098fd69..c26ef5b 100644
+--- a/src/inputpanelwindow.cpp
++++ b/src/inputpanelwindow.cpp
+@@ -8,10 +8,18 @@
+ #include "inputpanelwindow.h"
+ 
+ #include "inputpanelintegration.h"
++#include "plasmakeyboardsettings.h"
+ 
+ #include <KSandbox>
+ #include <QDesktopServices>
++#include <QDBusConnection>
++#include <QDBusMessage>
++#include <QDBusPendingCall>
++#include <QDBusVariant>
++#include <QDir>
++#include <QFile>
+ #include <QProcess>
++#include <QTimer>
+ #include <qnamespace.h>
+ 
+ InputPanelWindow::InputPanelWindow(QWindow *parent)
+@@ -46,6 +54,67 @@ void InputPanelWindow::showSettings()
+     }
+ }
+ 
++void InputPanelWindow::hideKeyboard()
++{
++    QDBusMessage setCall = QDBusMessage::createMethodCall(
++        QStringLiteral("org.kde.KWin"),
++        QStringLiteral("/VirtualKeyboard"),
++        QStringLiteral("org.freedesktop.DBus.Properties"),
++        QStringLiteral("Set"));
++    setCall << QStringLiteral("org.kde.kwin.VirtualKeyboard")
++            << QStringLiteral("active")
++            << QVariant::fromValue(QDBusVariant(false));
++    QDBusConnection::sessionBus().asyncCall(setCall);
++    hide();
++}
++
++void InputPanelWindow::swapPanelOutput()
++{
++    QString current = PlasmaKeyboardSettings::self()->panelOutput().trimmed();
++    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++    if (!runtimeDir.isEmpty()) {
++        QFile file(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
++        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
++            const QString runtimeVal = QString::fromUtf8(file.readAll()).trimmed();
++            if (!runtimeVal.isEmpty()) {
++                current = runtimeVal;
++            }
++        }
++    }
++    const QString next = (current == QLatin1StringView("DSI-2"))
++        ? QStringLiteral("DSI-1")
++        : QStringLiteral("DSI-2");
++
++    if (!runtimeDir.isEmpty()) {
++        QDir().mkpath(runtimeDir);
++        QFile out(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
++        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
++            out.write(next.toUtf8() + '\n');
++        }
++    }
++    PlasmaKeyboardSettings::self()->setPanelOutput(next);
++    PlasmaKeyboardSettings::self()->save();
++
++    QDBusMessage hideCall = QDBusMessage::createMethodCall(
++        QStringLiteral("org.kde.KWin"),
++        QStringLiteral("/VirtualKeyboard"),
++        QStringLiteral("org.freedesktop.DBus.Properties"),
++        QStringLiteral("Set"));
++    hideCall << QStringLiteral("org.kde.kwin.VirtualKeyboard")
++             << QStringLiteral("active")
++             << QVariant::fromValue(QDBusVariant(false));
++    QDBusConnection::sessionBus().asyncCall(hideCall);
++
++    QTimer::singleShot(140, this, []() {
++        QDBusMessage showCall = QDBusMessage::createMethodCall(
++            QStringLiteral("org.kde.KWin"),
++            QStringLiteral("/VirtualKeyboard"),
++            QStringLiteral("org.kde.kwin.VirtualKeyboard"),
++            QStringLiteral("forceActivate"));
++        QDBusConnection::sessionBus().asyncCall(showCall);
++    });
++}
++
+ bool InputPanelWindow::initInputPanel(InputPanelRole::Role role)
+ {
+     return initInputPanelIntegration(this, role);
+diff --git a/src/inputpanelwindow.h b/src/inputpanelwindow.h
+index 79cc5ce..4dc0e04 100644
+--- a/src/inputpanelwindow.h
++++ b/src/inputpanelwindow.h
+@@ -30,6 +30,8 @@ public:
+     void setInteractiveRegion(QRect interactiveRegion);
+ 
+     Q_INVOKABLE void showSettings();
++    Q_INVOKABLE void hideKeyboard();
++    Q_INVOKABLE void swapPanelOutput();
+ 
+     /**
+      * Initialize this window as an input panel for the compositor.
 diff --git a/src/main.cpp b/src/main.cpp
 index 7f51c24..dda7a02 100644
 --- a/src/main.cpp
@@ -343,7 +447,7 @@ index 7f51c24..dda7a02 100644
      // clang-format on
  
 diff --git a/src/plasmakeyboardsettings.kcfg b/src/plasmakeyboardsettings.kcfg
-index 74a5b3b..7738109 100644
+index 74a5b3b..923569a 100644
 --- a/src/plasmakeyboardsettings.kcfg
 +++ b/src/plasmakeyboardsettings.kcfg
 @@ -33,6 +33,24 @@
@@ -358,7 +462,7 @@ index 74a5b3b..7738109 100644
 +            <label>Percentage of the output height occupied by the keyboard panel.</label>
 +            <min>50</min>
 +            <max>100</max>
-+            <default>100</default>
++            <default>65</default>
 +        </entry>
 +        <entry key="showFunctionRow" type="Bool">
 +            <label>Whether the function-key row is shown.</label>
@@ -372,7 +476,7 @@ index 74a5b3b..7738109 100644
              <label>Whether holding a physical key shows diacritic options.</label>
              <default>true</default>
 diff --git a/src/qmlplugin/BreezeConstants.qml b/src/qmlplugin/BreezeConstants.qml
-index 5385d62..36c1efc 100644
+index 5385d62..3cf1ec6 100644
 --- a/src/qmlplugin/BreezeConstants.qml
 +++ b/src/qmlplugin/BreezeConstants.qml
 @@ -12,39 +12,50 @@ QtObject {
@@ -388,22 +492,20 @@ index 5385d62..36c1efc 100644
 -    property color primaryColor: Kirigami.Theme.backgroundColor
 -    property color primaryLightColor: Qt.lighter(primaryColor, 1.3)
 -    property color primaryDarkColor: Qt.darker(primaryColor, 1.3)
--    property color textOnPrimaryColor: Kirigami.Theme.textColor
--    property color secondaryColor: Kirigami.Theme.backgroundColor
--    property color secondaryLightColor: Qt.lighter(secondaryColor, 1.3)
--    property color secondaryDarkColor: Qt.darker(secondaryColor, 1.3)
--    property color textOnSecondaryColor: Kirigami.Theme.textColor
 +    readonly property bool isLightTheme: (Kirigami.Theme.backgroundColor.r * 0.299 + Kirigami.Theme.backgroundColor.g * 0.587 + Kirigami.Theme.backgroundColor.b * 0.114) > 0.55
 +    readonly property bool isOledTheme: !isLightTheme && Math.max(Kirigami.Theme.backgroundColor.r, Kirigami.Theme.backgroundColor.g, Kirigami.Theme.backgroundColor.b) <= 0.03
 +    readonly property color accentColor: Kirigami.Theme.highlightColor
 +    property color primaryColor: isLightTheme ? "#E8EDF4" : (isOledTheme ? "#000000" : "#13161B")
 +    property color primaryLightColor: isLightTheme ? "#FFFFFF" : (isOledTheme ? "#12161B" : "#1E242E")
 +    property color primaryDarkColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.24 : 0.34)
-+    property color textOnPrimaryColor: Kirigami.Theme.textColor
+     property color textOnPrimaryColor: Kirigami.Theme.textColor
+-    property color secondaryColor: Kirigami.Theme.backgroundColor
+-    property color secondaryLightColor: Qt.lighter(secondaryColor, 1.3)
+-    property color secondaryDarkColor: Qt.darker(secondaryColor, 1.3)
 +    property color secondaryColor: isLightTheme ? "#DCE3EC" : (isOledTheme ? "#181E25" : "#252D38")
 +    property color secondaryLightColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isLightTheme ? 0.22 : 0.30)
 +    property color secondaryDarkColor: isLightTheme ? "#CFD8E3" : (isOledTheme ? "#0C1014" : "#181D24")
-+    property color textOnSecondaryColor: Kirigami.Theme.textColor
+     property color textOnSecondaryColor: Kirigami.Theme.textColor
  
      property color keyboardBackgroundColor: primaryColor
      property color normalKeyBackgroundColor: primaryLightColor
@@ -443,7 +545,7 @@ index 5385d62..36c1efc 100644
      readonly property real popupRadius: Kirigami.Units.cornerRadius
  }
 diff --git a/src/qmlplugin/BreezeKeyPanel.qml b/src/qmlplugin/BreezeKeyPanel.qml
-index 0078f80..15fe798 100644
+index 0078f80..9021aa2 100644
 --- a/src/qmlplugin/BreezeKeyPanel.qml
 +++ b/src/qmlplugin/BreezeKeyPanel.qml
 @@ -20,11 +20,33 @@ KeyPanel {
@@ -523,10 +625,10 @@ index 0078f80..15fe798 100644
      }
  
 diff --git a/src/styles/breeze/style.qml b/src/styles/breeze/style.qml
-index 3c31aef..3d21ab6 100644
+index 3c31aef..47c543b 100644
 --- a/src/styles/breeze/style.qml
 +++ b/src/styles/breeze/style.qml
-@@ -50,8 +50,16 @@ KeyboardStyle {
+@@ -50,8 +50,19 @@ KeyboardStyle {
          }
      }
  
@@ -538,14 +640,17 @@ index 3c31aef..3d21ab6 100644
 +    readonly property real thorchAvailableScreenHeight: Screen.name === "DSI-2"
 +        ? Screen.desktopAvailableHeight
 +        : Screen.height
++    readonly property real thorchHeightCap: Screen.name === "DSI-2"
++        ? thorchAvailableScreenHeight * 0.45
++        : thorchAvailableScreenHeight
 +    readonly property real targetKeyboardHeight: Math.min(
-+        thorchAvailableScreenHeight,
++        thorchHeightCap,
 +        Math.max(thorchAvailableScreenHeight * PlasmaKeyboardSettings.panelHeightPercent / 100.0, 200)
 +    )
  
      // The value to multiply the height by to get the width
      readonly property real aspectRatio: {
-@@ -61,8 +69,8 @@ KeyboardStyle {
+@@ -61,8 +72,8 @@ KeyboardStyle {
              return fillScreenWidth;
          }
  
@@ -556,7 +661,7 @@ index 3c31aef..3d21ab6 100644
      }
  
      // Calculate width based on the height so that the keyboard height is always targetKeyboardHeight
-@@ -130,12 +138,15 @@ KeyboardStyle {
+@@ -130,12 +141,15 @@ KeyboardStyle {
                  text: control.displayText
                  color: theme.keyTextColor
                  horizontalAlignment: Text.AlignHCenter

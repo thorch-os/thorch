@@ -5,26 +5,57 @@ import QtQuick.VirtualKeyboard.Components
 
 KeyboardRow {
     objectName: "thorchUtilityRow"
+    property string leftPageTarget: "symbols"
+    property string leftPageObjectName: "thorchSymbolsPageKey"
 
+    ThorchPageKey {
+        objectName: parent.leftPageObjectName
+        targetPage: parent.leftPageTarget
+        weight: 11
+    }
     ThorchModifierKey {
         objectName: "thorchControlModifierKey"
         modifier: Qt.ControlModifier
         displayText: "Ctrl"
-        weight: 24
+        weight: 9
     }
     ThorchModifierKey {
         objectName: "thorchAltModifierKey"
         modifier: Qt.AltModifier
         displayText: "Alt"
-        weight: 20
+        weight: 8
+    }
+    ThorchKey {
+        objectName: "thorchSpaceKey"
+        key: Qt.Key_Space
+        baseText: " "
+        displayText: "Space"
+        repeat: true
+        weight: 29
     }
     ThorchPageKey {
         objectName: "thorchNavigationPageKey"
         targetPage: "navigation"
-        weight: 28
+        weight: 9
+    }
+    ThorchSwapScreenKey {
+        objectName: "thorchSwapScreenKey"
+        weight: 8
     }
     ThorchSettingsKey {
         objectName: "thorchKeyboardSettingsKey"
-        weight: 28
+        weight: 7
+    }
+    ThorchHideKey {
+        objectName: "thorchHideKey"
+        weight: 8
+    }
+    ThorchKey {
+        objectName: "thorchEnterKey"
+        key: Qt.Key_Return
+        displayText: "Enter"
+        functionKey: true
+        weight: 11
+        thorchAccent: 2
     }
 }

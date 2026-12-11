@@ -17,9 +17,14 @@ Key {
         return null;
     }
 
-    property int thorchAccent: pageController && pageController.thorchPage === targetPage ? 2 : 1
+    readonly property bool isOnTargetPage: pageController !== null && targetPage !== "main" && pageController.thorchPage === targetPage
+
+    property int thorchAccent: isOnTargetPage ? 2 : 1
 
     displayText: {
+        if (isOnTargetPage) {
+            return "ABC";
+        }
         switch (targetPage) {
         case "main":
             return "ABC";
@@ -38,7 +43,7 @@ Key {
 
     onClicked: {
         if (pageController) {
-            pageController.showThorchPage(targetPage);
+            pageController.showThorchPage(isOnTargetPage ? "main" : targetPage);
         }
     }
 }
