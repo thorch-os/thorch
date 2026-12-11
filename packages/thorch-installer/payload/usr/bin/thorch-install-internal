@@ -239,7 +239,7 @@ configure_root_filesystem() {
     btrfs)
       need mkfs.btrfs
       need btrfs
-      root_mount_options="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,relatime,compress=zstd:1}"
+      root_mount_options="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,noatime,compress=zstd:1}"
       root_fstab_pass=0
       ;;
   esac
@@ -553,7 +553,7 @@ scan_existing_internal_candidates() {
           candidate_reason="${name} is currently mounted; unmount it before installing"
           return 0
         fi
-        reject_android_boot_partition "${name}" 2>/dev/null || continue
+        ( reject_android_boot_partition "${name}" ) 2>/dev/null || continue
       else
         reject_android_boot_partition "${name}"
         require_unmounted "${name}"
@@ -570,7 +570,7 @@ scan_existing_internal_candidates() {
           candidate_reason="${name} is currently mounted; unmount it before installing"
           return 0
         fi
-        reject_android_partition "${name}" 2>/dev/null || continue
+        ( reject_android_partition "${name}" ) 2>/dev/null || continue
       else
         reject_android_partition "${name}"
         require_unmounted "${name}"
@@ -920,6 +920,8 @@ rsync -aAXH --numeric-ids \
 
 mkdir -p "${target}"/{dev,proc,sys,run,tmp,mnt,media}
 chmod 1777 "${target}/tmp"
+install -d -m 0755 "${target}/var/lib/thorch"
+: > "${target}/var/lib/thorch/root-expanded"
 ensure_cache_tmpfs_mountpoints "${cache_tmpfs_fstab_entries}"
 echo ":: thorch-install phase=copy-boot"
 rsync -a "${rsync_progress_args[@]}" /boot/ "${target}/boot/"

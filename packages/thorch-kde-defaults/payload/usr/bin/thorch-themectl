@@ -252,6 +252,13 @@ def sync_gtk_theme(is_dark: bool, icon_theme: str) -> None:
         )
 
 
+def qt_env() -> dict[str, str]:
+    env = os.environ.copy()
+    if not env.get("WAYLAND_DISPLAY") and not env.get("DISPLAY") and not env.get("QT_QPA_PLATFORM"):
+        env["QT_QPA_PLATFORM"] = "offscreen"
+    return env
+
+
 def ensure_adaptive_plasma_theme() -> None:
     pm = plasmarc_path()
     cfg = parse_ini(pm)
@@ -266,6 +273,7 @@ def ensure_adaptive_plasma_theme() -> None:
         ):
             subprocess.run(
                 ["plasma-apply-desktoptheme", "default"],
+                env=qt_env(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
@@ -307,12 +315,21 @@ def notify_plasma_change() -> None:
         return
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         return
-    qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
-    if not qdbus:
+    dbus_send = shutil.which("dbus-send")
+    if not dbus_send:
         return
+    # Broadcast KGlobalSettings::notifyChange(PaletteChanged=0, IconChanged=4) signals.
     for sig_arg in ("0", "4"):
         subprocess.run(
-            [qdbus, "org.kde.KGlobalSettings", "/KGlobalSettings", "org.kde.KGlobalSettings.notifyChange", sig_arg, "0"],
+            [
+                dbus_send,
+                "--session",
+                "--type=signal",
+                "/KGlobalSettings",
+                "org.kde.KGlobalSettings.notifyChange",
+                f"int32:{sig_arg}",
+                "int32:0",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -373,6 +390,7 @@ def run_plasma_apply_split(scheme: str | None, accent_hex: str) -> bool:
                 write_ini_atomic(kdeglobals_path(), cfg)
         res_scheme = subprocess.run(
             [exe, scheme],
+            env=qt_env(),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -381,6 +399,7 @@ def run_plasma_apply_split(scheme: str | None, accent_hex: str) -> bool:
 
     res_accent = subprocess.run(
         [exe, "--accent-color", accent_hex],
+        env=qt_env(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,

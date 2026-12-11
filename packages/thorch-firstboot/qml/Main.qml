@@ -24,7 +24,18 @@ ApplicationWindow {
     property int step: 0
     property string selectedSsid: ""
     property string selectedSecurity: ""
-    property bool selectedActive: false
+    readonly property bool selectedActive: {
+        if (win.selectedSsid.length === 0) {
+            return false;
+        }
+        const nets = win.backend.wifiNetworks;
+        for (let i = 0; i < nets.length; ++i) {
+            if (nets[i].ssid === win.selectedSsid) {
+                return !!nets[i].active;
+            }
+        }
+        return false;
+    }
     property bool showWifiPassword: false
     property bool showAccountPassword: false
     property string selectedTimezone: backend.currentTimezone
@@ -489,8 +500,7 @@ ApplicationWindow {
                             }
                             win.selectedSsid = wifiDelegate.modelData.ssid;
                             win.selectedSecurity = wifiDelegate.modelData.security || "";
-                            win.selectedActive = !!wifiDelegate.modelData.active;
-                            if (!win.selectedActive && win.selectedSecurity.length > 0 && win.selectedSecurity !== "--") {
+                            if (!wifiDelegate.modelData.active && win.selectedSecurity.length > 0 && win.selectedSecurity !== "--") {
                                 wifiPass.forceActiveFocus();
                             }
                         }

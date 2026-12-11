@@ -500,7 +500,6 @@ Item {
                                                 root.closeRequested();
                                         }
                                         onHeld: {
-                                            root.currentTab = 2;
                                             root.tabSelected(2);
                                         }
                                     }
@@ -528,7 +527,6 @@ Item {
                                                 root.backend.suspendSystem();
                                         }
                                         onHeld: {
-                                            root.currentTab = 4;
                                             root.tabSelected(4);
                                         }
                                     }
@@ -688,7 +686,6 @@ Item {
                                                     if (root.isOverlay)
                                                         root.closeRequested();
                                                 } else if (hc === "windows-tab") {
-                                                    root.currentTab = 2;
                                                     root.tabSelected(2);
                                                 } else {
                                                     root.runWindowCommand(hc);
@@ -965,7 +962,6 @@ Item {
                                                 root.closeRequested();
                                         } else {
                                             root.backend.windowAction(winQuickBtn.modelData.cmd);
-                                            root.backend.refreshWindows();
                                         }
                                     }
                                 }
@@ -1782,10 +1778,7 @@ Item {
 
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: {
-                                root.currentTab = tabItem.modelData.idx;
-                                root.tabSelected(tabItem.modelData.idx);
-                            }
+                            onClicked: root.tabSelected(tabItem.modelData.idx)
                         }
                     }
                 }
@@ -2272,14 +2265,20 @@ Item {
                     }
 
                     MouseArea {
+                        property bool didHold: false
+
                         anchors.fill: parent
                         enabled: vslider.footerInteractive || vslider.hasFooterHold
                         pressAndHoldInterval: 500
+                        onPressed: didHold = false
                         onClicked: {
-                            if (vslider.footerInteractive)
+                            if (!didHold && vslider.footerInteractive)
                                 vslider.footerClicked();
                         }
-                        onPressAndHold: vslider.footerHeld()
+                        onPressAndHold: {
+                            didHold = true;
+                            vslider.footerHeld();
+                        }
                     }
                 }
             }

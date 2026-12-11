@@ -7,7 +7,7 @@
 pkgname=thorch-mesa
 epoch=2
 pkgver=26.3.1
-pkgrel=2
+pkgrel=3
 pkgdesc='Mesa 26.3.1 trimmed and tuned for AYN Thor / Qualcomm SM8550'
 arch=(aarch64)
 url='https://www.mesa3d.org/'
@@ -59,13 +59,19 @@ source=(
   "https://archive.mesa3d.org/mesa-${pkgver}.tar.xz"
   '0011-tu-z-mutable-ubwc.patch'
   '0012-tu-z-mutable-ubwc-copy-format.patch'
+  '0019-tu-ir3-assume-speculatable-loads.patch'
+  '0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch'
   '0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch'
+  '0027-ir3-dp4acc-const-src.patch'
 )
 sha256sums=(
   '4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
   '8e1d91bcc60459079a59964b27f3c14c5eb1e2950359a00a1375c5a4f95244cf'
   'f17a188f8068344add40eca7622fdc4a9010fcd9bd4ec02675ee9f2ec211fbb3'
+  'cab272c9c385e7c7b8b4492ce5d38ce64675bbf30a51f782b1c6e9fb4371f008'
+  '91cf6842eae1be165c9358fdb95121f75ea0b8d3531bc890b97446968f7111e0'
   '88f6d7fa3894508e8f75abdf045773a5423777e05042e79c67bf951e43a3aeef'
+  'af6d0e88022eff20cf48c4858bc03c26cb9e2394181ef7433d94180a81f7dd72'
 )
 
 prepare() {
@@ -73,7 +79,10 @@ prepare() {
 
   patch -p1 < "${srcdir}/0011-tu-z-mutable-ubwc.patch"
   patch -p1 < "${srcdir}/0012-tu-z-mutable-ubwc-copy-format.patch"
+  patch -p1 < "${srcdir}/0019-tu-ir3-assume-speculatable-loads.patch"
+  patch -p1 < "${srcdir}/0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch"
   patch -p1 < "${srcdir}/0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch"
+  patch -p1 < "${srcdir}/0027-ir3-dp4acc-const-src.patch"
 
   # Invalidate Chromium/CEF GPU shader caches across driver updates.
   printf '%s\n' "${pkgver}-thorch${epoch}.${pkgrel}" > VERSION

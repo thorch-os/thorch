@@ -76,7 +76,7 @@ fi
 
 profile="$(wait_for_profile || true)"
 case "${profile}" in
-	"${preferred_profile}"|"${fallback_profile}")
+	"${preferred_profile}"|"${fallback_profile}"|"HiFi (DisplayPort, Mic, Speaker)"|"HiFi (DisplayPort, Speaker)")
 		;;
 	*)
 		# WirePlumber owns the UCM state. Select a profile once through its

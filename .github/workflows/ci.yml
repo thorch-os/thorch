@@ -37,7 +37,6 @@ jobs:
           set -euo pipefail
           pacman -Syu --noconfirm --needed \
             actionlint \
-            android-tools \
             desktop-file-utils \
             dosfstools \
             dtc \

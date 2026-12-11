@@ -34,8 +34,15 @@ pid_file="${runtime_dir}/thorch-steamos-mode.pid"
 autostart_dir="${HOME}/.config/autostart"
 autostart_file="${autostart_dir}/thorch-steamos-mode.desktop"
 kwin_script="${runtime_dir}/thorch-steamos-mode-kwin.js"
-launcher="${THORCH_STEAMOS_LAUNCHER:-${HOME}/.local/bin/thorch-start-steam-arm64}"
+if [[ -n "${THORCH_STEAMOS_LAUNCHER:-}" ]]; then
+  launcher="${THORCH_STEAMOS_LAUNCHER}"
+elif [[ -x /usr/bin/thorch-start-steam-arm64 ]]; then
+  launcher="/usr/bin/thorch-start-steam-arm64"
+else
+  launcher="${HOME}/.local/bin/thorch-start-steam-arm64"
+fi
 self_command="${THORCH_STEAMOS_SELF:-/usr/bin/thorch-steamos-mode}"
+mouse_restore_file="${runtime_dir}/thorch-steamos-mouse-restore"
 
 detect_display() {
   local sock last
@@ -68,14 +75,26 @@ detect_xauthority() {
 ensure_session_env() {
   export XDG_RUNTIME_DIR="${runtime_dir}"
   export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${runtime_dir}/bus}"
-  if [[ -z "${WAYLAND_DISPLAY:-}" && -S "${runtime_dir}/wayland-0" ]]; then
-    export WAYLAND_DISPLAY=wayland-0
+  if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+    local wsock
+    for wsock in "${runtime_dir}"/wayland-*; do
+      [[ -S "${wsock}" ]] || continue
+      WAYLAND_DISPLAY="$(basename "${wsock}")"
+      export WAYLAND_DISPLAY
+      break
+    done
   fi
   detect_display
   detect_xauthority
   export XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-wayland}"
-  export LANG="${LANG:-C.UTF-8}"
-  export LC_ALL="${LC_ALL:-C.UTF-8}"
+  if [[ -z "${LANG:-}" ]]; then
+    if grep -qiE '^en_US\.utf-?8$' < <(locale -a 2>/dev/null); then
+      export LANG="en_US.UTF-8"
+    else
+      export LANG="C.UTF-8"
+    fi
+  fi
+  export LC_ALL="${LC_ALL:-${LANG}}"
 }
 
 json_string() {
@@ -307,14 +326,30 @@ set_second_screen_for_mode() {
   thorch-second-screen "${desired}" >/dev/null 2>&1 || true
 }
 
+suspend_controller_mouse_for_mode() {
+  command -v thorch-mousectl >/dev/null 2>&1 || return 0
+  if thorch-mousectl is-enabled >/dev/null 2>&1; then
+    printf 'on\n' > "${mouse_restore_file}" 2>/dev/null || true
+    thorch-mousectl off >/dev/null 2>&1 || true
+  fi
+}
+
+restore_controller_mouse_for_mode() {
+  if [[ -f "${mouse_restore_file}" ]]; then
+    rm -f "${mouse_restore_file}"
+    command -v thorch-mousectl >/dev/null 2>&1 && thorch-mousectl on >/dev/null 2>&1 || true
+  fi
+}
+
 run_mode() {
   local attempt elapsed rc started_at
 
   ensure_session_env
   install -d -m 0755 "${log_dir}"
   echo "$$" > "${pid_file}"
-  trap 'unload_kwin_mode_script; set_second_screen_for_mode on; rm -f "${pid_file}"' EXIT
+  trap 'pkill -TERM -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true; unload_kwin_mode_script; set_second_screen_for_mode on; restore_controller_mouse_for_mode; rm -f "${pid_file}"' EXIT
   set_second_screen_for_mode off
+  suspend_controller_mouse_for_mode
 
   for attempt in 1 2 3; do
     echo "Starting SteamOS mode attempt ${attempt} on ${steam_output}..."
@@ -367,9 +402,19 @@ start_mode() {
   ensure_session_env
   install -d -m 0755 "${log_dir}"
 
-  if running; then
+  if supervisor_running || pgrep -u "${uid}" -x gamescope-wl >/dev/null 2>&1 || pgrep -u "${uid}" -x gamescope >/dev/null 2>&1; then
     echo "SteamOS mode already appears to be running."
     return 0
+  fi
+
+  # If a non-gamescope desktop/Big Picture Steam instance (or orphan gamescopereaper)
+  # is running, stop it cleanly before handing off to nested gamescope Steam Deck mode.
+  if pgrep -u "${uid}" -x steam >/dev/null 2>&1 || pgrep -u "${uid}" -x gamescopereaper >/dev/null 2>&1; then
+    pkill -TERM -u "${uid}" -x steam >/dev/null 2>&1 || true
+    pkill -TERM -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
+    sleep 2
+    pkill -KILL -u "${uid}" -x steam >/dev/null 2>&1 || true
+    pkill -KILL -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
   fi
 
   ensure_launcher
@@ -426,7 +471,7 @@ stop_mode() {
   pkill -TERM -u "${uid}" -x gamescope-wl >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -x gamescope >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
-  pkill -TERM -u "${uid}" -f '[t]horch-start-steam-arm64' >/dev/null 2>&1 || true
+  pkill -TERM -u "${uid}" -x thorch-start-steam-arm64 >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -f '[s]team-runtime-launcher-service --alongside-steam' >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -f '/usr/bin/FEX .*/\.local/share/Steam/steamapps/common/' >/dev/null 2>&1 || true
   sleep 2
@@ -435,12 +480,13 @@ stop_mode() {
   pkill -KILL -u "${uid}" -x gamescope-wl >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -x gamescope >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
-  pkill -KILL -u "${uid}" -f '[t]horch-start-steam-arm64' >/dev/null 2>&1 || true
+  pkill -KILL -u "${uid}" -x thorch-start-steam-arm64 >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -f '[s]team-runtime-launcher-service --alongside-steam' >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -f '/usr/bin/FEX .*/\.local/share/Steam/steamapps/common/' >/dev/null 2>&1 || true
   rm -f "${pid_file}"
   unload_kwin_mode_script
   set_second_screen_for_mode on
+  restore_controller_mouse_for_mode
   if [[ -x /usr/bin/thorch-fex-binfmt ]]; then
     if [[ "${EUID}" -eq 0 ]]; then
       /usr/bin/thorch-fex-binfmt enable >/dev/null 2>&1 || true

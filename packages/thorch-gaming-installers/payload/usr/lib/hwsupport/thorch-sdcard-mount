@@ -44,7 +44,7 @@ configured_user() {
     done <"${sddm_conf}"
   fi
   if [[ -z "${user}" ]]; then
-    user="$(getent passwd 1001 | cut -d: -f1 || true)"
+    user="$(getent passwd 1000 | cut -d: -f1 || true)"
   fi
   printf '%s\n' "${user:-thorch}"
 }
@@ -112,10 +112,20 @@ idmap_for() {
 }
 
 mounted_at="$(findmnt -rn -S "${device}" -o TARGET | head -n1 || true)"
+root_devno="$(findmnt -rn -o MAJ:MIN / | head -n1 || true)"
+card_devno="$(lsblk -dnro MAJ:MIN -- "${device}" 2>/dev/null | head -n1 || true)"
 
 if [[ "${action}" = remove ]]; then
+  if [[ -n "${root_devno}" && "${card_devno}" = "${root_devno}" ]]; then
+    echo "thorch-sdcard-mount: refusing to unmount root device ${device}" >&2
+    exit 0
+  fi
   if [[ -z "${mounted_at}" ]]; then
     echo "thorch-sdcard-mount: ${device} is not mounted"
+    exit 0
+  fi
+  if [[ "${mounted_at}" != "${media_root%/}/"* ]]; then
+    echo "thorch-sdcard-mount: refusing to unmount unmanaged mount ${mounted_at}" >&2
     exit 0
   fi
   umount -l -- "${device}"
@@ -133,8 +143,6 @@ fi
   exit 1
 }
 
-root_devno="$(findmnt -rn -o MAJ:MIN / | head -n1 || true)"
-card_devno="$(lsblk -dnro MAJ:MIN -- "${device}" | head -n1 || true)"
 if [[ -n "${root_devno}" && "${card_devno}" = "${root_devno}" ]]; then
   echo "thorch-sdcard-mount: refusing to remount root device ${device}" >&2
   exit 0

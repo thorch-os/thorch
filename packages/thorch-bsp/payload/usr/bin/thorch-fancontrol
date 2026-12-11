@@ -203,7 +203,7 @@ detect_temp_sensors() {
     [[ -r "${zone}/temp" ]] || continue
     type="$(read_first_line "${zone}/type")"
     case "${type}" in
-      pm*-thermal|battery)
+      pm*-thermal|battery|qcom-battmgr-*)
         continue
         ;;
     esac
@@ -372,6 +372,9 @@ run_once() {
 }
 
 cleanup_daemon() {
+  if [[ -n "${sleep_pid:-}" ]]; then
+    kill "${sleep_pid}" >/dev/null 2>&1 || true
+  fi
   # Leave pwm-fan enabled in mode 3 (idle off) instead of mode 0 (hard-disabled)
   write_pwm 0 >/dev/null 2>&1 || true
   set_control 3 >/dev/null 2>&1 || true
@@ -382,13 +385,17 @@ run_daemon() {
   prepare_runtime_with_wait || die "fan PWM or thermal sensors not available"
   set_control 3 || set_control 1 || die "failed to enable manual fan control"
   set_sleep_charging_pwm
+  sleep_pid=""
   trap cleanup_daemon EXIT
   trap 'exit 0' HUP INT QUIT ABRT TERM
 
   log "starting ${profile} fan profile"
   while true; do
     apply_current_pwm 0 0
-    sleep "${poll_seconds}"
+    sleep "${poll_seconds}" &
+    sleep_pid=$!
+    wait "${sleep_pid}" || true
+    sleep_pid=""
   done
 }
 

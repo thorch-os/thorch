@@ -1,3 +1,6 @@
+[Compositing]
+LatencyPolicy=ExtremelyLow
+
 [Effect-overview]
 TouchBorderActivate=6
 
@@ -6,6 +9,7 @@ TabletMode=on
 
 [Plugins]
 gamecontrollerEnabled=false
+screentransformEnabled=false
 
 [TouchEdges]
 Right=KRunner

@@ -304,12 +304,15 @@ void FirstBootBackend::setAccentColor(const QString &hexColor)
 
 bool FirstBootBackend::isCompleted()
 {
-    return QFileInfo::exists(systemDoneFile()) || QFileInfo::exists(userDoneFile());
+    return QFileInfo::exists(systemDoneFile())
+        || QFileInfo::exists(QStringLiteral("/var/lib/thorch/firstboot/done"))
+        || QFileInfo::exists(userDoneFile());
 }
 
 bool FirstBootBackend::passwordRequired() const
 {
-    return !QFileInfo::exists(systemDoneFile());
+    return !QFileInfo::exists(systemDoneFile())
+        && !QFileInfo::exists(QStringLiteral("/var/lib/thorch/firstboot/done"));
 }
 
 bool FirstBootBackend::toolsAvailable() const

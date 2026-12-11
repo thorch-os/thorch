@@ -109,7 +109,7 @@ configure_mangohud() {
 
 gamescope_supports_option() {
   local option="$1"
-  gamescope --help 2>&1 | grep -q -- "${option}"
+  grep -q -- "${option}" < <(gamescope --help 2>&1)
 }
 
 repair_steam_install() {
@@ -238,13 +238,29 @@ if [[ -z "${DISPLAY:-}" ]]; then
 fi
 touch "${steam_root}/.cef-enable-remote-debugging" || true
 export STEAM_BASE_FOLDER="${steam_root}"
-export LANG="${LANG:-C.UTF-8}"
-export LC_ALL="${LC_ALL:-C.UTF-8}"
-export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-8:0,1,2,3,4,5,6,7}"
-export PROTON_CPU_TOPOLOGY="${PROTON_CPU_TOPOLOGY:-8:0,1,2,3,4,5,6,7}"
-export STEAM_LAUNCH_WRAPPER_AFFINITY_LIST="${STEAM_LAUNCH_WRAPPER_AFFINITY_LIST:-3-7}"
+if [[ -z "${LANG:-}" ]]; then
+  if grep -qiE '^en_US\.utf-?8$' < <(locale -a 2>/dev/null); then
+    export LANG="en_US.UTF-8"
+  else
+    export LANG="C.UTF-8"
+  fi
+fi
+export LC_ALL="${LC_ALL:-${LANG}}"
+export SYSTEM_PATH="${SYSTEM_PATH:-/usr/local/sbin:/usr/local/bin:/usr/bin:/bin}"
+export SYSTEM_LD_LIBRARY_PATH="${SYSTEM_LD_LIBRARY_PATH:-/usr/lib}"
+# Pin games to SM8550 big+prime cores 3-7 (0xf8 hex bitmask for steam-launch-wrapper),
+# prime core 7 first, while leaving the Steam client unpinned so scx_lavd puts
+# downloads and CEF UI work onto little cores 0-2.
+export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-5:7,3,4,5,6}"
+export PROTON_CPU_TOPOLOGY="${PROTON_CPU_TOPOLOGY:-5:7,3,4,5,6}"
+export STEAM_LAUNCH_WRAPPER_AFFINITY_LIST="${STEAM_LAUNCH_WRAPPER_AFFINITY_LIST:-0xf8}"
+export PROTON_USE_XALIA="${PROTON_USE_XALIA:-0}"
+export DXVK_HUD="${DXVK_HUD:-none}"
 export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF="${STEAMLINK_V4L2_RESET_AFTER_LAST_BUF:-1}"
 export GAMESCOPE_INTERNAL_DEVICE_ID="${GAMESCOPE_INTERNAL_DEVICE_ID:-thor}"
+if [[ -f /usr/lib/libXrandr.so.2 && "${LD_PRELOAD:-}" != *"libXrandr.so.2"* ]]; then
+  export LD_PRELOAD="${LD_PRELOAD:+${LD_PRELOAD}:}/usr/lib/libXrandr.so.2"
+fi
 cd "${steam_root}/steamrtarm64"
 
 case "${preflight,,}" in
@@ -267,14 +283,16 @@ case "${mode}" in
     steam_args=("${steam_bootstrap_args[@]}")
     ;;
   deck|gamepadui)
-    steam_args=(-steamdeck -steamos3 -gamepadui "${steam_bootstrap_args[@]}")
+    steam_args=(-steamdeck -steamos3 -gamepadui -steampal "${steam_bootstrap_args[@]}")
     ;;
   bigpicture|*)
     steam_args=(-bigpicture "${steam_bootstrap_args[@]}")
     ;;
 esac
 
-if [[ "${THORCH_STEAM_PIN_CORES:-1}" != "0" ]] && command -v taskset >/dev/null 2>&1; then
+# Leave the Steam client unpinned by default so scx_lavd keeps downloads and
+# CEF on little cores 0-2 while games inherit STEAM_LAUNCH_WRAPPER_AFFINITY_LIST=0xf8.
+if [[ "${THORCH_STEAM_PIN_CORES:-0}" == "1" ]] && command -v taskset >/dev/null 2>&1; then
   cpu_count="$(nproc 2>/dev/null || echo 0)"
   if [[ "${cpu_count}" =~ ^[0-9]+$ ]] && (( cpu_count >= 8 )); then
     steam_affinity_prefix=(taskset -c "${THORCH_STEAM_CPU_AFFINITY:-3-7}")
@@ -285,12 +303,39 @@ else
   steam_affinity_prefix=()
 fi
 
+# Switch InputPlumber out of Desktop Mouse mode when launching gamepad-centric
+# Steam UI directly so the virtual deck-uhid gamepad is present immediately.
+restore_mouse_on_exit=0
+if [[ "${mode}" == "deck" || "${mode}" == "gamepadui" || "${mode}" == "bigpicture" ]] &&
+    command -v thorch-mousectl >/dev/null 2>&1 &&
+    thorch-mousectl is-enabled >/dev/null 2>&1; then
+  if thorch-mousectl off >/dev/null 2>&1; then
+    restore_mouse_on_exit=1
+    trap '[[ "${restore_mouse_on_exit}" -eq 1 ]] && thorch-mousectl on >/dev/null 2>&1 || true' EXIT
+  fi
+fi
+
 if command -v gamescope >/dev/null 2>&1 && [[ "${use_gamescope}" == 1 ]]; then
+  export GAMESCOPE_FAKE_OUTPUT_MM="${GAMESCOPE_FAKE_OUTPUT_MM:-177x100}"
+  export STEAM_GAMESCOPE_TEARING_SUPPORTED="${STEAM_GAMESCOPE_TEARING_SUPPORTED:-1}"
+  export STEAM_GAMESCOPE_HAS_TEARING_SUPPORT="${STEAM_GAMESCOPE_HAS_TEARING_SUPPORT:-1}"
+  export STEAM_GAMESCOPE_DYNAMIC_FPSLIMITER="${STEAM_GAMESCOPE_DYNAMIC_FPSLIMITER:-1}"
+  export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT="${STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT:-1}"
+  export STEAM_MANGOAPP_PRESETS_SUPPORTED="${STEAM_MANGOAPP_PRESETS_SUPPORTED:-1}"
+  export STEAM_USE_MANGOAPP="${STEAM_USE_MANGOAPP:-1}"
+  export STEAM_MANGOAPP_HORIZONTAL_SUPPORTED="${STEAM_MANGOAPP_HORIZONTAL_SUPPORTED:-1}"
+  export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND="${STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND:-1}"
+  export STEAM_MULTIPLE_XWAYLANDS="${STEAM_MULTIPLE_XWAYLANDS:-1}"
+  export STEAM_ALLOW_DRIVE_UNMOUNT="${STEAM_ALLOW_DRIVE_UNMOUNT:-1}"
+  export STEAM_ALLOW_DRIVE_ADOPT="${STEAM_ALLOW_DRIVE_ADOPT:-1}"
   gamescope_args=(
+    -w "${gamescope_width}"
+    -h "${gamescope_height}"
     -W "${gamescope_width}"
     -H "${gamescope_height}"
     -r "${gamescope_refresh}"
     --xwayland-count 2
+    --rt
     -b
     -f
     "${mangoapp_args[@]}"

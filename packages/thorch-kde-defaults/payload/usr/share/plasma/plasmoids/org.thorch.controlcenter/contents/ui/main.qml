@@ -26,9 +26,13 @@ PlasmoidItem {
         implicitHeight: 512
 
         ControlDashboard {
+            id: dashboard
             anchors.fill: parent
             isOverlay: false
             backend: widgetBackend
+            onTabSelected: idx => {
+                dashboard.currentTab = idx;
+            }
         }
     }
 }

@@ -128,11 +128,11 @@ mapping:
     target_event:
       gamepad: {button: DPadRight}
 
-  # AYN key doubles the Steam/QuickAccess button.
+  # AYN key triggers Thorch's Bottom-Screen Control Center via thorch-inputd.
   - name: AYN Key
     source_events:
       - evdev: {event_type: KEY, event_code: KEY_F24, value_type: button}
     target_event:
-      gamepad: {button: QuickAccess}
+      keyboard: KeyF24
 
 filtered_events: []

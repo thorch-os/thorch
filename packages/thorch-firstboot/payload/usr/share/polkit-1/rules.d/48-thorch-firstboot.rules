@@ -1,13 +1,21 @@
 polkit.addRule(function(action, subject) {
-    if (action.id === "org.thorch.firstboot.apply" &&
-        subject.active &&
-        subject.local &&
-        subject.isInGroup("wheel")) {
+    if (!subject.active || !subject.local || !subject.isInGroup("wheel")) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id === "org.thorch.firstboot.apply") {
         try {
             polkit.spawn(["/bin/test", "!", "-e", "/var/lib/thorch/firstboot.done"]);
+            polkit.spawn(["/bin/test", "!", "-e", "/var/lib/thorch/firstboot/done"]);
             return polkit.Result.YES;
         } catch (err) {
             return polkit.Result.NOT_HANDLED;
+        }
+    }
+    if (action.id === "org.freedesktop.policykit.exec") {
+        var command_line = action.lookup("command_line");
+        if (command_line === "/usr/bin/thorch-update-abl --status" ||
+            command_line === "/usr/bin/thorch-check-boot") {
+            return polkit.Result.YES;
         }
     }
 });

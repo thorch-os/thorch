@@ -163,7 +163,11 @@ QString resolveIconUrl(const QString &iconName, bool isLightTheme)
         QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/apps/64"),
         QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/preferences/32"),
         QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/devices/64"),
+        QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/actions/32"),
+        QStringLiteral("/usr/share/icons/") + breezeTheme + QStringLiteral("/actions/24"),
         QStringLiteral("/usr/share/icons/") + breezeAlt + QStringLiteral("/apps/48"),
+        QStringLiteral("/usr/share/icons/") + breezeAlt + QStringLiteral("/actions/32"),
+        QStringLiteral("/usr/share/icons/") + breezeAlt + QStringLiteral("/actions/24"),
         QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
         QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
         QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
@@ -745,6 +749,7 @@ void ControlBackend::pollFastTelemetry()
         for (const QString &zone : zones) {
             const QString type = readFirstLine(thermalDir.filePath(zone + QStringLiteral("/type")));
             if (type == QLatin1String("battery")
+                || type.startsWith(QLatin1String("qcom-battmgr-"))
                 || (type.startsWith(QLatin1String("pm")) && type.endsWith(QLatin1String("-thermal")))) {
                 continue;
             }
@@ -1148,7 +1153,7 @@ void ControlBackend::pollSlowStatus()
             QString mode60;
             int activeHz = m_topRefreshHz;
             static const QRegularExpression outRe(QStringLiteral("^Output:\\s+(\\S+)\\s+(\\S+)"));
-            static const QRegularExpression modeRe(QStringLiteral("(\\d+):(\\d+)x(\\d+)@(\\d+)(\\*?)"));
+            static const QRegularExpression modeRe(QStringLiteral("(\\d+):(\\d+)x(\\d+)@(\\d+(?:\\.\\d+)?)(\\*?)"));
 
             const QStringList lines = out.split(QLatin1Char('\n'));
             for (const QString &rawLine : lines) {
@@ -1168,7 +1173,7 @@ void ControlBackend::pollSlowStatus()
                 while (it.hasNext()) {
                     const auto mm = it.next();
                     const QString id = mm.captured(1);
-                    const int hz = mm.captured(4).toInt();
+                    const int hz = qRound(mm.captured(4).toDouble());
                     const bool isCur = !mm.captured(5).isEmpty();
                     if (hz >= 100 && mode120.isEmpty()) {
                         mode120 = id;
@@ -1577,8 +1582,8 @@ void ControlBackend::toggleTopRefreshRate()
     const int targetHz = want60 ? 60 : 120;
     const QString outSel = m_topOutputId.isEmpty() ? QStringLiteral("DSI-2") : m_topOutputId;
     const QString modeSel = want60
-        ? (m_topMode60.isEmpty() ? QStringLiteral("1920x1080@60") : m_topMode60)
-        : (m_topMode120.isEmpty() ? QStringLiteral("1920x1080@120") : m_topMode120);
+        ? (m_topMode60.isEmpty() ? QStringLiteral("1080x1920@60") : m_topMode60)
+        : (m_topMode120.isEmpty() ? QStringLiteral("1080x1920@120") : m_topMode120);
 
     m_topRefreshHz = targetHz;
     Q_EMIT controlsChanged();
@@ -1610,8 +1615,8 @@ void ControlBackend::toggleNightLight()
     Q_EMIT controlsChanged();
 
     const QString cmd = next
-        ? QStringLiteral("kwriteconfig6 --file kwinrc --group NightColor --key Active true && kwriteconfig6 --file kwinrc --group NightColor --key Mode Constant && kwriteconfig6 --file kwinrc --group NightColor --key NightTemperature 3800 && qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1")
-        : QStringLiteral("kwriteconfig6 --file kwinrc --group NightColor --key Active false && qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1");
+        ? QStringLiteral("kwriteconfig6 --file kwinrc --group NightColor --key Mode Constant && kwriteconfig6 --file kwinrc --group NightColor --key NightTemperature 3800 && kwriteconfig6 --notify --file kwinrc --group NightColor --key Active true")
+        : QStringLiteral("kwriteconfig6 --notify --file kwinrc --group NightColor --key Active false");
     runCommandAndRefresh(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
 }
 
@@ -1648,7 +1653,9 @@ void ControlBackend::toggleAirplaneMode()
 
 void ControlBackend::takeScreenshot()
 {
-    startCleanDetached(QStringLiteral("/usr/bin/thorch-screenshot"), {QStringLiteral("DSI-2")});
+    // Pass no explicit connector so thorch-screenshot captures DSI-2 by default
+    // and automatically falls back to the active screen when docked.
+    startCleanDetached(QStringLiteral("/usr/bin/thorch-screenshot"), {});
 }
 
 void ControlBackend::toggleKeyboard()
@@ -1722,6 +1729,7 @@ void ControlBackend::toggleMute()
 void ControlBackend::windowAction(const QString &cmd)
 {
     runDetached(QStringLiteral("/usr/bin/thorch-windowctl"), {cmd}, false);
+    QTimer::singleShot(280, this, &ControlBackend::refreshWindows);
 }
 
 void ControlBackend::openOverview()

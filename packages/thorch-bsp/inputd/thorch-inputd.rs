@@ -1434,24 +1434,26 @@ fn main() {
                 .any(|pressed_code| config.window_modifiers.contains(pressed_code));
 
             if value == 1 && !is_controller {
+                let any_chord_modifier =
+                    has_window_modifier || has_brightness_modifier || has_led_modifier;
                 match code {
-                    KEY_F14 => {
+                    KEY_F14 if !any_chord_modifier => {
                         spawn_user_action(&config.windowctl, &["snap-left"]);
                         continue;
                     }
-                    KEY_F15 => {
+                    KEY_F15 if !any_chord_modifier => {
                         spawn_user_action(&config.windowctl, &["snap-right"]);
                         continue;
                     }
-                    KEY_F16 => {
+                    KEY_F16 if !any_chord_modifier => {
                         spawn_user_action(&config.windowctl, &["swap-screens"]);
                         continue;
                     }
-                    KEY_F17 => {
+                    KEY_F17 if !any_chord_modifier => {
                         spawn_user_action(&config.windowctl, &["toggle-maximize"]);
                         continue;
                     }
-                    KEY_F18 => {
+                    KEY_F18 if !has_brightness_modifier => {
                         cached_mouse_enabled = !cached_mouse_enabled;
                         spawn_user_action(&config.mousectl, &["toggle"]);
                         continue;
@@ -1478,15 +1480,9 @@ fn main() {
                         _ => {}
                     }
                 }
-                if is_controller {
-                    match code {
-                        BTN_THUMBR => {
-                            cached_mouse_enabled = !cached_mouse_enabled;
-                            spawn_user_action(&config.mousectl, &["toggle"]);
-                        }
-                        BTN_SOUTH => spawn_user_action(&config.bottom_shell_ctl, &["toggle"]),
-                        _ => {}
-                    }
+                if is_controller && code == BTN_THUMBR {
+                    cached_mouse_enabled = !cached_mouse_enabled;
+                    spawn_user_action(&config.mousectl, &["toggle"]);
                 }
             } else if value == 1 && has_window_modifier && is_controller {
                 match code {

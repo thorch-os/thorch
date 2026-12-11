@@ -1,6 +1,6 @@
 # Building Thorch
 
-Thorch builds a Linux `7.3.5` SM8550 kernel, compiles 17 Arch Linux ARM (`aarch64`) packages under QEMU/native chroot, and assembles a dual-partition GPT raw image (FAT32 `THORCH` boot + default `btrfs` `THORCH_ROOT`).
+Thorch builds a Linux `7.3.5` SM8550 kernel, compiles 18 Arch Linux ARM (`aarch64`) packages under QEMU/native chroot (with loopback `distcc` cross-compilation on x86_64), and assembles a dual-partition GPT raw image (FAT32 `THORCH` boot + default `btrfs` `THORCH_ROOT`).
 
 ## Quick Start
 
@@ -9,7 +9,7 @@ On an Arch Linux host with `base-devel`, `aarch64-linux-gnu-gcc`, `btrfs-progs`,
 ```bash
 make sync          # Fetch pinned ROCKNIX SM8550 patches, DTS, and configs
 make kernel        # Build Image, DTBs, and modules into build/kernel-out
-make packages      # Build all 17 manifest packages into output/repo
+make packages      # Build all 18 manifest packages into output/repo
 make build         # Assemble output/thorch-arch-aarch64.img
 make check         # Validate GPT layout, FAT32 boot, BLS entries, and OpenABL kit
 ```
@@ -49,6 +49,6 @@ THORCH_CI_BASE_REF=origin/main make ci
 
 `manifests/packages.json` defines package build/image/release order (`scripts/package-manifest.py`):
 
-- `build` / `release` (17 packages): adds `thorch-waydroid-installer` alongside the 16 base packages.
-- `image` (16 packages): `linux-thorch`, `thorch-openabl`, `thorch-firmware-sm8550`, `thorch-bsp`, `thorch-kwin`, `thorch-plasma-keyboard`, `thorch-kde-defaults`, `thorch-firstboot`, `thorch-installer`, `thorch-inputplumber`, `thorch-mesa`, `thorch-fex`, `thorch-gamescope`, `thorch-mangohud`, `thorch-gamepadcalibration`, `thorch-gaming-installers`.
+- `build` / `release` (18 packages): adds `thorch-waydroid-installer` alongside the 17 base packages.
+- `image` (17 packages): `linux-thorch`, `thorch-openabl`, `thorch-firmware-sm8550`, `thorch-bsp`, `thorch-kwin`, `thorch-plasma-keyboard`, `thorch-kde-defaults`, `thorch-firstboot`, `thorch-installer`, `thorch-inputplumber`, `thorch-mesa`, `thorch-fex`, `thorch-gamescope`, `thorch-mangohud`, `thorch-gamepadcalibration`, `thorch-gaming-installers`, `thorch-tools`.
 - `make packages-userspace` skips rebuilding `linux-thorch`; `make fast` reuses fresh cached packages and regenerates the image.

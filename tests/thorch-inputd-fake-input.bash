@@ -143,6 +143,8 @@ events = [
     (EV_KEY, BTN_DPAD_DOWN, 1),
     (EV_KEY, BTN_DPAD_RIGHT, 1),
     (EV_KEY, BTN_DPAD_LEFT, 1),
+    (EV_KEY, BTN_SOUTH, 1),
+    (EV_KEY, BTN_SOUTH, 0),
     (EV_KEY, BTN_THUMBR, 1),
     (EV_KEY, BTN_MODE, 0),
     (EV_KEY, BTN_SELECT, 1),
@@ -200,6 +202,9 @@ for wanted in \
   "bottomshell toggle-keyboard"; do
   grep -Fqx "${wanted}" <<< "${window_actual}" || fail "missing expected chord call '${wanted}': ${window_actual}"
 done
+toggle_count="$(grep -Fxc 'bottomshell toggle' <<< "${window_actual}")"
+[[ "${toggle_count}" -eq 1 ]] ||
+  fail "expected BTN_MODE+BTN_SOUTH not to toggle bottom shell (wanted 1 toggle from BTN_SELECT+BTN_SOUTH, got ${toggle_count}): ${window_actual}"
 
 # Bare KEY_VOLUMEUP on InputPlumber Keyboard must NOT invoke pactl (Plasma handles ungrabbed volume),
 # while multi-word comma-separated THORCH_INPUTD_DEVICE_NAMES must still load.
@@ -210,6 +215,7 @@ daemon_pid=""
 rm -rf "${tmp}/sys/class/input/event0" "${tmp}/dev/input/event0"
 : > "${tmp}/volume.log"
 : > "${tmp}/backlight.log"
+: > "${tmp}/window.log"
 
 THORCH_INPUTD_DEVICE_NAMES="pmic_resin, AYN Odin2 Gamepad, InputPlumber Keyboard" \
 PATH="${tmp}:${PATH}" \
@@ -220,6 +226,7 @@ THORCH_INPUTD_RGB="${tmp}/rgb" \
 THORCH_INPUTD_NMCLI="${tmp}/nmcli" \
 THORCH_INPUTD_RFKILL="${tmp}/rfkill" \
 THORCH_INPUTD_VOLUME="${tmp}/volume" \
+THORCH_INPUTD_BOTTOM_SHELL="${tmp}/bottomshell" \
 THORCH_INPUTD_BRIGHTNESS_STEP_PERCENT=7 \
 THORCH_INPUTD_MOUSE_ENABLE=0 \
 THORCH_INPUTD_REPEAT_SECONDS=0 \
@@ -227,6 +234,7 @@ THORCH_FAKE_BACKLIGHT_LOG="${tmp}/backlight.log" \
 THORCH_FAKE_RGB_LOG="${tmp}/rgb.log" \
 THORCH_FAKE_WIFI_LOG="${tmp}/wifi.log" \
 THORCH_FAKE_VOLUME_LOG="${tmp}/volume.log" \
+THORCH_FAKE_WINDOW_LOG="${tmp}/window.log" \
   "${script}" &
 daemon_pid="$!"
 
@@ -247,6 +255,7 @@ import time
 
 EV_KEY = 1
 KEY_VOLUMEUP = 115
+KEY_F24 = 194
 BTN_MODE = 316
 
 # Open event1 before event2 to match input_devices() lexical scan order on FIFOs,
@@ -255,6 +264,9 @@ BTN_MODE = 316
 with open(os.environ["EVENT_KB"], "wb", buffering=0) as kb, open(os.environ["EVENT_GP"], "wb", buffering=0) as gp:
     kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_VOLUMEUP, 1))
     kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_VOLUMEUP, 0))
+    time.sleep(0.05)
+    kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_F24, 1))
+    kb.write(struct.pack("llHHi", 0, 0, EV_KEY, KEY_F24, 0))
     time.sleep(0.05)
     gp.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_MODE, 1))
     time.sleep(0.05)
@@ -265,7 +277,8 @@ with open(os.environ["EVENT_KB"], "wb", buffering=0) as kb, open(os.environ["EVE
 PY
 
 for _ in {1..50}; do
-  if [[ -r "${tmp}/backlight.log" ]] && [[ "$(wc -l < "${tmp}/backlight.log")" -ge 1 ]]; then
+  if [[ -r "${tmp}/backlight.log" ]] && [[ "$(wc -l < "${tmp}/backlight.log")" -ge 1 ]] &&
+    [[ -r "${tmp}/window.log" ]] && [[ "$(wc -l < "${tmp}/window.log")" -ge 1 ]]; then
     break
   fi
   sleep 0.1
@@ -275,5 +288,32 @@ done
   fail "InputPlumber Keyboard unexpectedly called pactl on bare KEY_VOLUMEUP: $(cat "${tmp}/volume.log")"
 [[ "$(cat "${tmp}/backlight.log" 2>/dev/null || true)" == "up all 7" ]] ||
   fail "hidden gamepad + InputPlumber Keyboard combo failed: $(cat "${tmp}/backlight.log" 2>/dev/null || true)"
+[[ "$(cat "${tmp}/window.log" 2>/dev/null || true)" == "bottomshell toggle" ]] ||
+  fail "KEY_F24 on InputPlumber Keyboard did not toggle bottom shell: $(cat "${tmp}/window.log" 2>/dev/null || true)"
+
+# Verify InputPlumber keeps BTN_BACK on Steam QuickAccess and decouples AYN KEY_F24.
+python3 - "${root}" <<'PY'
+import pathlib
+import sys
+import yaml
+
+root = pathlib.Path(sys.argv[1])
+ip_root = root / "packages/thorch-inputplumber/payload/usr/share/inputplumber"
+
+cap = yaml.safe_load((ip_root / "capability_maps/thor-gamepad.yaml").read_text())
+by_code = {
+    entry["source_events"][0]["evdev"]["event_code"]: entry["target_event"]
+    for entry in cap["mapping"]
+    if len(entry.get("source_events", [])) == 1 and "evdev" in entry["source_events"][0]
+}
+assert by_code.get("BTN_BACK") == {"gamepad": {"button": "QuickAccess"}}, f"BTN_BACK mapping wrong: {by_code.get('BTN_BACK')}"
+assert by_code.get("KEY_F24") == {"keyboard": "KeyF24"}, f"KEY_F24 mapping wrong: {by_code.get('KEY_F24')}"
+
+for profile_name in ("thorch-gamepad.yaml", "thorch-desktop-mouse.yaml"):
+    prof = yaml.safe_load((ip_root / "profiles" / profile_name).read_text())
+    for item in prof.get("mapping", []):
+        targets = item.get("target_events", [])
+        assert {"keyboard": "KeyF24"} not in targets, f"{profile_name} still remaps to KeyF24: {item}"
+PY
 
 printf 'ok\n'

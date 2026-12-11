@@ -650,7 +650,7 @@ index 3c31aef..47c543b 100644
 +    // Respect desktopAvailableHeight on every display so full-height mode does
 +    // not collide with the top desktop panel or bottom status bar.
 +    readonly property real thorchAvailableScreenHeight: Screen.desktopAvailableHeight > 0
-+        ? Screen.desktopAvailableHeight
++        ? Math.min(Screen.height, Screen.desktopAvailableHeight)
 +        : Screen.height
 +    readonly property real thorchHeightCap: Screen.name === "DSI-2"
 +        ? thorchAvailableScreenHeight * 0.45

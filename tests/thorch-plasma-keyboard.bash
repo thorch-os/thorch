@@ -85,4 +85,7 @@ if not (names.index("thorch-kwin") < names.index("thorch-plasma-keyboard") < nam
     raise SystemExit(1)
 PY
 
+grep -Fq 'Math.min(Screen.height, Screen.desktopAvailableHeight)' "${kbd_dir}/0002-thorch-settings-layout-and-oled-style.patch" ||
+  fail "keyboard style does not clamp desktopAvailableHeight to Screen.height for stacked dual displays"
+
 printf 'ok\n'

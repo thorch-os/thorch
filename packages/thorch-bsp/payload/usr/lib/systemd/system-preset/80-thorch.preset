@@ -6,6 +6,8 @@ enable thorch-lavd.service
 enable thorch-rgb.service
 enable thorch-rgb-battery.service
 enable thorch-rgb-poweroff.service
+enable thorch-rt-ladder.service
+enable fstrim.timer
 disable iwd.service
 disable systemd-networkd.service
 disable systemd-networkd-wait-online.service
@@ -14,4 +16,5 @@ disable systemd-networkd-varlink.socket
 disable systemd-networkd-varlink-metrics.socket
 disable systemd-networkd-resolve-hook.socket
 disable systemd-homed.service
+disable systemd-homed-activate.service
 disable systemd-boot-update.service

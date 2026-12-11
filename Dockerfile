@@ -13,7 +13,6 @@ SHELL ["/bin/bash", "-c"]
 # disposable container, so disable that nested sandbox before synchronizing.
 RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \
     && packages=( \
-      android-tools \
       arch-install-scripts \
       base-devel \
       bc \

@@ -155,12 +155,12 @@ mapping:
     target_events:
       - keyboard: KeyEnter
 
-  - name: QuickAccess Control Center
+  - name: Back Escape
     source_event:
       gamepad:
         button: QuickAccess
     target_events:
-      - keyboard: KeyF24
+      - keyboard: KeyEsc
 
   - name: DPad Up
     source_event:

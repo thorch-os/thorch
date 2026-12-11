@@ -155,4 +155,15 @@ if grep -q '^set-source-volume ' "${missing_source_log}"; then
   fail "audio init adjusted a microphone source that never appeared"
 fi
 
+run_case displayport 'HiFi (DisplayPort, Mic, Speaker)'
+dp_log="${tmp}/cases/displayport/pactl.log"
+if grep -q '^set-card-profile ' "${dp_log}"; then
+  fail "audio init overrode an active DisplayPort HiFi profile"
+fi
+
+hifi_conf="${root}/packages/thorch-bsp/payload/usr/share/alsa/ucm2/AYN/Thor/HiFi.conf"
+if awk '/SectionDevice\."DisplayPort"/,/^}/' "${hifi_conf}" | grep -Eq "PRIMARY_MI2S_RX Audio Mixer MultiMedia1|JackHWMute"; then
+  fail "DisplayPort UCM2 device still disables internal Speaker MultiMedia1 or hardware-mutes Speaker"
+fi
+
 printf 'thorch audio init checks passed\n'

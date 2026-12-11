@@ -3,7 +3,7 @@
 pkgname=thorch-inputplumber
 epoch=1
 pkgver=0.86.0
-pkgrel=5
+pkgrel=6
 pkgdesc='Input router and Steam Deck virtual gamepad mapping for AYN Thor'
 arch=(aarch64)
 url='https://github.com/ShadowBlip/InputPlumber'
@@ -19,8 +19,10 @@ package() {
   cp -a "${srcdir}/inputplumber/." "${pkgdir}/"
   chmod 755 "${pkgdir}/usr/bin/inputplumber"
 
-  # Remove upstream generic AYN device definitions that conflict with Thor mapping.
-  rm -f "${pkgdir}/usr/share/inputplumber/devices/50-ayn_"*.yaml
+  # Remove upstream generic AYN device definitions that conflict with Thor mapping,
+  # and remove inputplumber-hrtimer.conf (iio_trig_hrtimer is unused on SM8550/Thor).
+  rm -f "${pkgdir}/usr/share/inputplumber/devices/50-ayn_"*.yaml \
+        "${pkgdir}/usr/lib/modules-load.d/inputplumber-hrtimer.conf"
 
   cp -a "${startdir}/payload/." "${pkgdir}/"
 }

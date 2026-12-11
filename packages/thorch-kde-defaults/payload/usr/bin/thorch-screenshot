@@ -57,23 +57,23 @@ def show_osd(icon: str, text: str) -> None:
     )
 
 
-def main(argv: list[str]) -> int:
-    connector = argv[1] if len(argv) > 1 else os.environ.get("THORCH_TOP_OUTPUT", "DSI-2")
-    out_arg = argv[2] if len(argv) > 2 else ""
-    if out_arg:
-        out_path = Path(out_arg)
-    else:
-        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        out_path = Path.home() / "Pictures" / "Screenshots" / f"thorch-{ts}.png"
-
-    gdbus = shutil.which("gdbus")
-    if not gdbus:
-        print("thorch-screenshot: gdbus is required", file=sys.stderr)
-        return 1
-
+def capture_via_kwin(gdbus: str, connector: str) -> tuple[int, str, str, bytes]:
     r_fd, w_fd = os.pipe()
     os.set_inheritable(w_fd, True)
     try:
+        if connector:
+            method = "org.kde.KWin.ScreenShot2.CaptureScreen"
+            args = [
+                connector,
+                "{'include-cursor': <false>, 'native-resolution': <true>}",
+                str(w_fd),
+            ]
+        else:
+            method = "org.kde.KWin.ScreenShot2.CaptureActiveScreen"
+            args = [
+                "{'include-cursor': <false>, 'native-resolution': <true>}",
+                str(w_fd),
+            ]
         proc = subprocess.Popen(
             [
                 gdbus,
@@ -84,10 +84,8 @@ def main(argv: list[str]) -> int:
                 "--object-path",
                 "/org/kde/KWin/ScreenShot2",
                 "--method",
-                "org.kde.KWin.ScreenShot2.CaptureScreen",
-                connector,
-                "{'include-cursor': <false>, 'native-resolution': <true>}",
-                str(w_fd),
+                method,
+                *args,
             ],
             pass_fds=(w_fd,),
             stdout=subprocess.PIPE,
@@ -104,17 +102,40 @@ def main(argv: list[str]) -> int:
                 break
             chunks.append(buf)
         stdout, stderr = proc.communicate(timeout=10)
+        return proc.returncode, stdout, stderr, b"".join(chunks)
     finally:
         if r_fd >= 0:
             os.close(r_fd)
         if w_fd >= 0:
             os.close(w_fd)
 
-    if proc.returncode != 0:
-        print(f"thorch-screenshot: capture failed: {stderr.strip()}", file=sys.stderr)
+
+def main(argv: list[str]) -> int:
+    explicit_connector = argv[1] if len(argv) > 1 else ""
+    connector = explicit_connector or os.environ.get("THORCH_TOP_OUTPUT", "DSI-2")
+    out_arg = argv[2] if len(argv) > 2 else ""
+    if out_arg:
+        out_path = Path(out_arg)
+    else:
+        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        out_path = Path.home() / "Pictures" / "Screenshots" / f"thorch-{ts}.png"
+
+    gdbus = shutil.which("gdbus")
+    if not gdbus:
+        print("thorch-screenshot: gdbus is required", file=sys.stderr)
         return 1
 
-    raw = b"".join(chunks)
+    if connector == "active":
+        rc, stdout, stderr, raw = capture_via_kwin(gdbus, "")
+    else:
+        rc, stdout, stderr, raw = capture_via_kwin(gdbus, connector)
+        # Fall back to active screen when docked (e.g. external DP-1 with DSI-2 off).
+        if rc != 0 and not explicit_connector:
+            rc, stdout, stderr, raw = capture_via_kwin(gdbus, "")
+
+    if rc != 0:
+        print(f"thorch-screenshot: capture failed: {stderr.strip()}", file=sys.stderr)
+        return 1
     m_w = re.search(r"'width': <uint32 (\d+)>", stdout)
     m_h = re.search(r"'height': <uint32 (\d+)>", stdout)
     m_s = re.search(r"'stride': <uint32 (\d+)>", stdout)

@@ -7,8 +7,8 @@ Thorch is experimental bring-up software. Back up important data on your device 
 Decompress and write the release image, or use `make write` directly:
 
 ```bash
-zstd -d thorch-sm8550-20261210.img.zst
-make write DEVICE=/dev/sdX IMAGE=thorch-sm8550-20261210.img
+zstd -d thorch-arch-aarch64-nightly-YYYYMMDD-<sha>.img.zst
+make write DEVICE=/dev/sdX IMAGE=thorch-arch-aarch64-nightly-YYYYMMDD-<sha>.img
 ```
 
 (`IMAGE` defaults to `output/thorch-arch-aarch64.img` when flashing a local build.)
@@ -39,21 +39,25 @@ sudo thorch-update-abl         # Backs up abl_a/abl_b to /boot/openabl/ before d
 
 ## 3. First Boot Setup
 
-On first login, the OLED-dark `thorch-firstboot` wizard prompts for:
+On first login, the compact `thorch-firstboot` wizard guides you through:
 
-1. Upper/lower panel brightness calibration
+1. Appearance (Slate Dark, Paper Light, or OLED Black + accent color) and Top/Bottom panel brightness
 2. Wi-Fi connection (via NetworkManager)
-3. Account password (`thorch`) and hostname
-4. Timezone and boot health review (`thorch-check-boot` + OpenABL kit version)
+3. Account password (`thorch`, UID `1000`), hostname, and timezone (automatically configuring wireless regulatory domain)
+4. Boot health check (`thorch-check-boot` + OpenABL status) with optional 1-click handoff to **Thorch Tools** to install to internal storage
 
 You can relaunch it later via `thorch-firstboot` (`Thorch Setup Wizard` in Application Menu).
 
-## 4. Install to Internal Storage
+## 4. Install to Internal Storage, Apps & Gaming
 
-From a microSD-booted Thorch system, run:
+From **Thorch Tools** (`thorch-tools`) or the CLI on a microSD-booted Thorch system:
 
 ```bash
-sudo thorch-install-internal
+sudo thorch-install-internal                     # Reuse existing Linux partitions or free post-userdata space
+sudo thorch-install-internal --create-from-userdata # First-time dual-boot resize of Android userdata
 ```
 
-`thorch-install-internal` validates target partitions (refusing Android system/vendor/userdata mistakes), formats boot (`THORCH`, FAT32) and root (`THORCH_ROOT`, default `btrfs`), copies `/` using `rsync`, writes `PARTUUID=` `/etc/fstab`, deploys BLS + OpenABL kit, and runs `thorch-check-boot`. It never flashes ABL automatically. On next boot, `thorch-expand-root.service` grows the root filesystem once to fill the partition.
+`thorch-install-internal` validates target partitions (refusing Android system/vendor/userdata mistakes), formats boot (`THORCH`, FAT32) and root (`THORCH_ROOT`, default `btrfs` with `noatime,compress=zstd:1`), copies `/` using `rsync`, writes `PARTUUID=` `/etc/fstab`, deploys BLS + OpenABL kit, and runs `thorch-check-boot`. It never flashes ABL automatically.
+
+- **Apps**: **Bazaar** ships pre-installed with Flathub pre-configured for browsing and installing Flatpak apps.
+- **Steam & Gaming**: Tapping **Steam** automatically bootstraps the ARM64 Steam client, SquashFS FEX RootFS, and Community ARM64 Proton builds (`armada-proton`, `GE-Proton`, `proton-cachyos`) via `thorch-tools` on first launch, then starts Steam Deck Gaming Mode inside nested `gamescope` at 1080p120 on the top screen while keeping the bottom screen available. **Heroic Games Launcher** bootstraps on first tap as well.

@@ -2,13 +2,14 @@
 
 pkgname=thorch-firstboot
 pkgver=2.0.0
-pkgrel=6
+pkgrel=7
 pkgdesc='Unified first-boot setup wizard for Thorch on AYN Thor'
 arch=(aarch64)
 url='https://github.com/thorch-os/thorch'
 license=(GPL-2.0-or-later)
 depends=(bash coreutils networkmanager polkit qt6-base qt6-declarative sudo systemd thorch-bsp util-linux)
 makedepends=(cmake extra-cmake-modules)
+install=thorch-firstboot.install
 source=()
 sha256sums=()
 

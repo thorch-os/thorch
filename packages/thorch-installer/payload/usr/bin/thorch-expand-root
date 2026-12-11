@@ -127,6 +127,12 @@ disk="/dev/${parent_name}"
 
 removable="$(lsblk -dnro RM "${disk}" | head -n1 | tr -d '[:space:]')"
 if [[ "${removable}" != "1" && "${force}" -ne 1 ]] && ! is_thorch_sd_root "${root_dev}" "${parent_name}" "${disk}"; then
+  if [[ "${once}" -eq 1 ]]; then
+    install -d -m 0755 "$(dirname "${stamp_file}")"
+    : > "${stamp_file}"
+    echo "Root device ${root_dev} is on internal storage (${disk}); skipping SD expansion."
+    exit 0
+  fi
   die "${disk} is not marked removable and does not match the expected Thorch SD root layout; pass --force only if this is the intended SD root device"
 fi
 

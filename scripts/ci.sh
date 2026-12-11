@@ -2,6 +2,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -d /usr/lib/qt6/bin && ":${PATH}:" != *":/usr/lib/qt6/bin:"* ]]; then
+  export PATH="/usr/lib/qt6/bin:${PATH}"
+fi
 
 usage() {
   cat <<'EOF'
@@ -37,7 +40,6 @@ makepkg
 mcopy
 mdir
 mkfs.vfat
-mkbootimg
 pacman
 python3
 qmlformat

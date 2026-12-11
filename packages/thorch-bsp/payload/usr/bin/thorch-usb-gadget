@@ -21,7 +21,9 @@ set_usb_role() {
 
 stop_gadget() {
   [[ -d "${gadget}" ]] || return 0
-  [[ -e "${gadget}/UDC" ]] && printf '' > "${gadget}/UDC" 2>/dev/null || true
+  # configfs_write_iter() only flushes when len > 0; write a single newline so
+  # gadget_dev_desc_UDC_store() receives an empty string after stripping '\n'.
+  [[ -e "${gadget}/UDC" ]] && printf '\n' > "${gadget}/UDC" 2>/dev/null || true
 
   find "${config}" -maxdepth 1 -type l -exec rm -f {} + 2>/dev/null || true
   [[ -d "${gadget}/os_desc" ]] && find "${gadget}/os_desc" -maxdepth 1 -type l -exec rm -f {} + 2>/dev/null || true

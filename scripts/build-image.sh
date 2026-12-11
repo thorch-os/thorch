@@ -433,10 +433,10 @@ ensure_btrfs_root_support() {
 create_root_filesystem_image() {
   case "${root_fstype}" in
     ext4)
-      mkfs.ext4 -F -L THORCH_ROOT -U "${root_uuid}" -d "${rootfs_dir}" "${root_img}" >/dev/null
+      mkfs.ext4 -F -L "${THORCH_ROOT_LABEL}" -U "${root_uuid}" -d "${rootfs_dir}" "${root_img}" >/dev/null
       ;;
     btrfs)
-      mkfs.btrfs -f -L THORCH_ROOT -U "${root_uuid}" \
+      mkfs.btrfs -f -L "${THORCH_ROOT_LABEL}" -U "${root_uuid}" \
         --byte-count "${root_bytes}" \
         "${root_img}" >/dev/null
       populate_btrfs_image
@@ -638,8 +638,16 @@ fi
 
 log "configuring Thorch user and services"
 printf 'thorch\n' > "${rootfs_dir}/etc/hostname"
+if [[ -f "${rootfs_dir}/etc/locale.gen" ]]; then
+  if grep -Eq '^#?en_US\.UTF-8 UTF-8' "${rootfs_dir}/etc/locale.gen"; then
+    sed -i 's/^#en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' "${rootfs_dir}/etc/locale.gen"
+  else
+    printf 'en_US.UTF-8 UTF-8\n' >> "${rootfs_dir}/etc/locale.gen"
+  fi
+  run_rootfs "locale-gen"
+fi
 cat > "${rootfs_dir}/etc/locale.conf" <<'EOF'
-LANG=C.UTF-8
+LANG=en_US.UTF-8
 EOF
 run_rootfs "for g in wheel adm video input audio storage render; do getent group \$g >/dev/null || groupadd -r \$g; done"
 if [[ "${THORCH_USER}" != "alarm" ]]; then
@@ -727,7 +735,7 @@ rm -f \
 rm -f "${ssh_build_preset}"
 # Pre-initialize Flathub so Bazaar and Flatpak work out-of-the-box on first boot.
 if [[ -x "${rootfs_dir}/usr/bin/flatpak" ]]; then
-  run_rootfs "flatpak remote-add --if-not-exists --no-enumerate flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true"
+  run_rootfs "flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true"
 fi
 # An empty build-time password leaves both accounts locked; firstboot provisions
 # the owner's password before password authentication can succeed. Builds may

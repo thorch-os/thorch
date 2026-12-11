@@ -2,12 +2,12 @@
 
 pkgname=thorch-kde-defaults
 pkgver=1
-pkgrel=52
+pkgrel=53
 pkgdesc='KDE Plasma Mobile/Desktop defaults for Thorch on AYN Thor'
 arch=(aarch64)
 url='https://github.com/thorch-os/thorch'
 license=(GPL-2.0-or-later)
-depends=(alsa-utils ark bazaar bluez bluez-utils bluedevil breeze-gtk dolphin firefox flatpak kcmutils kcoreaddons kde-gtk-config kirigami konsole kscreen layer-shell-qt libpulse pipewire plasma-desktop plasma-mobile plasma-nm plasma-pa plasma-settings plasma-workspace plasma5support python qt6-base qt6-declarative qt6-tools qt6-virtualkeyboard rtkit sddm systemd thorch-bsp thorch-kwin thorch-plasma-keyboard util-linux wireplumber wqy-zenhei xdg-desktop-portal-kde xorg-xrandr)
+depends=(alsa-utils ark bazaar bluez bluez-utils bluedevil breeze-gtk dolphin firefox flatpak kcmutils kcoreaddons kde-gtk-config kirigami konsole kscreen layer-shell-qt libpulse pipewire pipewire-alsa plasma-desktop plasma-mobile plasma-nm plasma-pa plasma-settings plasma-workspace plasma5support python qt6-base qt6-declarative qt6-tools qt6-virtualkeyboard rtkit sddm systemd thorch-bsp thorch-kwin thorch-plasma-keyboard util-linux wireplumber wqy-zenhei xdg-desktop-portal-kde xorg-xrandr)
 makedepends=(extra-cmake-modules)
 optdepends=(
   'discover: KDE Discover graphical app/Flatpak manager'

@@ -31,8 +31,9 @@ for legacy in thorch-powerkey-wake-guard thorch-rgb thorch-sleep-powersave thorc
     fail "legacy sleep hook still present: ${legacy}"
 done
 
-grep -q 'KERNEL=="a600000.usb"' "${usb_rule}" ||
-  fail "USB autosuspend rule does not target the primary SM8550 controller"
+grep -q 'KERNEL=="\*\.usb"' "${usb_rule}" &&
+  grep -q 'DRIVERS=="dwc3-qcom"' "${usb_rule}" ||
+  fail "USB autosuspend rule does not target the SM8550 DWC3 controller"
 grep -q 'ATTR{power/control}="auto"' "${usb_rule}" ||
   fail "USB autosuspend rule does not enable runtime PM"
 

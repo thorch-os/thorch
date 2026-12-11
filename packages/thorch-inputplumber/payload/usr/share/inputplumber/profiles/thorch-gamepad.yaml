@@ -2,15 +2,9 @@
 version: 1
 kind: DeviceProfile
 name: Thorch Gamepad
-description: Native Steam Deck gamepad profile with AYN button routed to Thorch Control Center (KeyF24)
+description: Native Steam Deck gamepad profile (BTN_BACK -> QuickAccess, AYN key passes through as KeyF24)
 target_devices:
   - deck-uhid
   - keyboard
 
-mapping:
-  - name: QuickAccess Control Center
-    source_event:
-      gamepad:
-        button: QuickAccess
-    target_events:
-      - keyboard: KeyF24
+mapping: []

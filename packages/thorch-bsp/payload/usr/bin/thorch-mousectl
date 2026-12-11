@@ -85,6 +85,7 @@ emit_osd() {
     for candidate in /run/user/*/bus; do
       [[ -S "${candidate}" ]] || continue
       cand_uid="$(basename "$(dirname "${candidate}")")"
+      [[ "${cand_uid}" =~ ^[0-9]+$ ]] && (( cand_uid >= 1000 )) || continue
       target_user="$(id -nu "${cand_uid}" 2>/dev/null || true)"
       if [[ -n "${target_user}" ]]; then
         runuser -u "${target_user}" -- env \

@@ -95,6 +95,7 @@ post_install() {
   rm -f /etc/systemd/logind.conf.d/50-thorch-fake-suspend.conf \
     /etc/systemd/sleep.conf.d/50-thorch-disable-hw-suspend.conf
   if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl disable --now thorch-hwcontrold.service thorch-powerkeyd.service thorch-powerd.service thorch-boot-confirm.service thorch-debug-report.service >/dev/null 2>&1 || true
     if systemctl is-enabled --quiet iwd.service 2>/dev/null || systemctl is-active --quiet iwd.service 2>/dev/null; then
       systemctl disable --now iwd.service >/dev/null 2>&1 || true
@@ -103,10 +104,9 @@ post_install() {
     else
       systemctl enable --now wpa_supplicant.service >/dev/null 2>&1 || true
     fi
-    systemctl preset thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rgb.service thorch-rgb-battery.service thorch-rgb-poweroff.service >/dev/null 2>&1 || true
-    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service >/dev/null 2>&1 || true
+    systemctl preset thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rgb.service thorch-rgb-battery.service thorch-rgb-poweroff.service thorch-rt-ladder.service fstrim.timer >/dev/null 2>&1 || true
+    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rt-ladder.service fstrim.timer >/dev/null 2>&1 || true
     systemctl try-restart thorch-inputd.service thorch-fancontrol.service >/dev/null 2>&1 || true
-    systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl is-active --quiet dev-zram0.swap || systemctl start dev-zram0.swap >/dev/null 2>&1 || true
   fi
 }
@@ -121,6 +121,7 @@ post_upgrade() {
   rm -f /etc/systemd/logind.conf.d/50-thorch-fake-suspend.conf \
     /etc/systemd/sleep.conf.d/50-thorch-disable-hw-suspend.conf
   if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl disable --now thorch-hwcontrold.service thorch-powerkeyd.service thorch-powerd.service thorch-boot-confirm.service thorch-debug-report.service >/dev/null 2>&1 || true
     if systemctl is-enabled --quiet iwd.service 2>/dev/null || systemctl is-active --quiet iwd.service 2>/dev/null; then
       systemctl disable --now iwd.service >/dev/null 2>&1 || true
@@ -129,10 +130,9 @@ post_upgrade() {
     else
       systemctl enable --now wpa_supplicant.service >/dev/null 2>&1 || true
     fi
-    systemctl preset thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rgb.service thorch-rgb-battery.service thorch-rgb-poweroff.service >/dev/null 2>&1 || true
-    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service >/dev/null 2>&1 || true
+    systemctl preset thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rgb.service thorch-rgb-battery.service thorch-rgb-poweroff.service thorch-rt-ladder.service fstrim.timer >/dev/null 2>&1 || true
+    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rt-ladder.service fstrim.timer >/dev/null 2>&1 || true
     systemctl try-restart thorch-inputd.service thorch-fancontrol.service >/dev/null 2>&1 || true
-    systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl is-active --quiet dev-zram0.swap || systemctl start dev-zram0.swap >/dev/null 2>&1 || true
   fi
 }
