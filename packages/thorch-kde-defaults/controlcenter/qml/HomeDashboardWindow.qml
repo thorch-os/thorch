@@ -11,11 +11,15 @@ Window {
     visible: false
     color: thorchShell.backend.surfaceCanvas
     title: "Thorch Bottom Dashboard"
-    flags: Qt.FramelessWindowHint
+    flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
 
     ControlDashboard {
         anchors.fill: parent
         isOverlay: false
         backend: thorchShell.backend
+        currentTab: thorchShell.currentTab
+        onTabSelected: function (idx) {
+            thorchShell.currentTab = idx;
+        }
     }
 }

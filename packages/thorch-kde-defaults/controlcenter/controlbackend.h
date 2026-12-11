@@ -134,6 +134,7 @@ public:
     Q_INVOKABLE void launchAppOnScreen(const QString &appIdOrExec, bool onBottom = true);
     Q_INVOKABLE void openToggleSettings(const QString &target);
     Q_INVOKABLE void refreshApps();
+    Q_INVOKABLE void togglePinApp(const QString &appId);
     Q_INVOKABLE void refreshWindows();
     Q_INVOKABLE void focusWindow(const QString &id);
     Q_INVOKABLE void moveWindow(const QString &id);
@@ -141,6 +142,7 @@ public:
     Q_INVOKABLE void toggleBottomOverlay();
     Q_INVOKABLE void cycleTheme();
     Q_INVOKABLE void setTheme(const QString &themeId);
+    Q_INVOKABLE void reloadTheme();
     Q_INVOKABLE void suspendSystem();
     Q_INVOKABLE void rebootSystem();
     Q_INVOKABLE void poweroffSystem();

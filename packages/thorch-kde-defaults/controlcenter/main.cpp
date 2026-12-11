@@ -78,7 +78,7 @@ void configureHomeDashboardLayer(QQuickWindow *win, QScreen *screen)
             | LayerShellQt::Window::AnchorRight));
         ls->setExclusiveZone(0);
         ls->setLayer(LayerShellQt::Window::LayerBottom);
-        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
         ls->setActivateOnShow(false);
         ls->setCloseOnDismissed(false);
         ls->setScope(QStringLiteral("thorch-home-dashboard"));
@@ -101,8 +101,8 @@ void configureOverlayLayer(QQuickWindow *win, QScreen *screen)
             | LayerShellQt::Window::AnchorRight));
         ls->setExclusiveZone(-1);
         ls->setLayer(LayerShellQt::Window::LayerOverlay);
-        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-        ls->setActivateOnShow(true);
+        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+        ls->setActivateOnShow(false);
         ls->setCloseOnDismissed(false);
         ls->setScope(QStringLiteral("thorch-control-center"));
     }
@@ -115,6 +115,7 @@ class ShellController : public QObject
     Q_CLASSINFO("D-Bus Interface", "org.thorch.BottomShell")
     Q_PROPERTY(ControlBackend *backend READ backend CONSTANT)
     Q_PROPERTY(bool overlayOpen READ overlayOpen NOTIFY overlayOpenChanged)
+    Q_PROPERTY(int currentTab READ currentTab WRITE setCurrentTab NOTIFY currentTabChanged)
 
 public:
     explicit ShellController(const QString &targetConnector, QObject *parent = nullptr)
@@ -126,6 +127,17 @@ public:
 
     ControlBackend *backend() { return &m_backend; }
     bool overlayOpen() const { return m_overlayOpen; }
+    int currentTab() const { return m_currentTab; }
+
+    void setCurrentTab(int tab)
+    {
+        const int bounded = qBound(0, tab, 4);
+        if (m_currentTab == bounded) {
+            return;
+        }
+        m_currentTab = bounded;
+        Q_EMIT currentTabChanged();
+    }
 
     void attachWindows(QQuickWindow *barWindow, QQuickWindow *homeWindow, QQuickWindow *overlayWindow)
     {
@@ -187,8 +199,8 @@ public:
             m_overlayWindow->show();
         }
         m_overlayWindow->raise();
-        m_overlayWindow->requestActivate();
         m_backend.setActive(true);
+        m_backend.refreshWindows();
         if (!m_overlayOpen) {
             m_overlayOpen = true;
             Q_EMIT overlayOpenChanged();
@@ -230,9 +242,11 @@ public Q_SLOTS:
     void close() { closeOverlay(); }
     void toggle() { toggleOverlay(); }
     void updateWindowList(const QString &json) { m_backend.setWindowListJson(json); }
+    void reloadTheme() { m_backend.reloadTheme(); }
 
 Q_SIGNALS:
     void overlayOpenChanged();
+    void currentTabChanged();
 
 private:
     QString m_targetConnector;
@@ -241,6 +255,7 @@ private:
     QQuickWindow *m_homeWindow = nullptr;
     QQuickWindow *m_overlayWindow = nullptr;
     bool m_overlayOpen = false;
+    int m_currentTab = 0;
 };
 
 int main(int argc, char *argv[])

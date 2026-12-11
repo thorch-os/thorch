@@ -81,6 +81,20 @@ grep -Fq 'LayerShellQt::Window::LayerBottom' "${main_cpp}" ||
   fail "persistent bottom dashboard must use LayerBottom"
 grep -Fq 'LayerShellQt::Window::LayerOverlay' "${main_cpp}" ||
   fail "control center overlay must use LayerOverlay"
+if grep -Fq 'KeyboardInteractivityOnDemand' "${main_cpp}"; then
+  fail "thorch-bottom-shell surfaces must use KeyboardInteractivityNone so taps never steal focus from open apps"
+fi
+
+windowctl_script="${kde_dir}/payload/usr/bin/thorch-windowctl"
+[[ -x "${windowctl_script}" ]] || fail "thorch-windowctl must be executable"
+bash -n "${windowctl_script}" || fail "thorch-windowctl has bash syntax errors"
+gen_js="$(XDG_RUNTIME_DIR="${tmp}/wctl-rt" THORCH_WINDOWCTL_GENERATE_ONLY=1 "${windowctl_script}" swap-screens)"
+grep -Fq 'thorch-bottom-shell' "${gen_js}" ||
+  fail "thorch-windowctl must exclude hyphenated thorch-bottom-shell utility surfaces"
+grep -Fq 'steam_app_' "${gen_js}" ||
+  fail "thorch-windowctl must never hijack steam_app_ game windows onto bottom screen"
+XDG_RUNTIME_DIR="${tmp}/wctl-rt" THORCH_WINDOWCTL_GENERATE_ONLY=1 "${windowctl_script}" minimize-bottom >/dev/null ||
+  fail "thorch-windowctl minimize-bottom generation failed"
 
 if command -v qmlscene6 >/dev/null 2>&1; then
   qml_out="$(QT_QPA_PLATFORM=offscreen timeout 5 qmlscene6 "${kde_dir}/controlcenter/qml/RingGauge.qml" --quit 2>&1 || true)"
@@ -117,6 +131,24 @@ printf '%s\n' "${status_json}" | grep -Fq '"theme": "paper-light"' ||
   fail "thorch-themectl status-json missing theme: ${status_json}"
 printf '%s\n' "${status_json}" | grep -Fq '"accent": "#F45D48"' ||
   fail "thorch-themectl status-json missing accent: ${status_json}"
+
+# Also verify the plasma-apply-colorscheme branch (used_plasma=True) writes Name/ColorScheme cleanly
+fake_bin="${tmp}/fake-bin"
+mkdir -p "${fake_bin}"
+cat >"${fake_bin}/plasma-apply-colorscheme" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod 0755 "${fake_bin}/plasma-apply-colorscheme"
+PATH="${fake_bin}:${PATH}" \
+DBUS_SESSION_BUS_ADDRESS="unix:path=${tmp}/nonexistent-bus" \
+THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+XDG_CONFIG_HOME="${theme_cfg}" \
+  "${themectl_script}" set-theme slate-dark
+grep -Fqx 'ColorScheme=ThorchSlateDark' "${theme_cfg}/kdeglobals" ||
+  fail "thorch-themectl plasma branch did not update ColorScheme"
+grep -Fqx 'Name=Thorch Slate Dark' "${theme_cfg}/kdeglobals" ||
+  fail "thorch-themectl plasma branch did not update Name"
 
 # Verify legacy mobile panel + 1-44 floating org.thorch.controlcenter cleanup + touch defaults
 fake_root="${tmp}/root"

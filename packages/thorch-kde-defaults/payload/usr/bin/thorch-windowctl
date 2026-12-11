@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: thorch-windowctl move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window|watch-next-bottom|watch-next-top|list-windows|focus-id <id>|move-id <id>|close-id <id>" >&2
+  echo "usage: thorch-windowctl move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window|minimize-bottom|watch-next-bottom|watch-next-top|list-windows|focus-id <id>|move-id <id>|close-id <id>" >&2
   exit 2
 }
 
@@ -13,7 +13,7 @@ case "${command_name}" in
   move-bottom) command_name="move-active-bottom" ;;
 esac
 case "${command_name}" in
-  move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window|watch-next-bottom|watch-next-top|list-windows) ;;
+  move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window|minimize-bottom|watch-next-bottom|watch-next-top|list-windows) ;;
   focus-id|move-id|close-id)
     [[ -n "${target_id}" ]] || usage
     ;;
@@ -92,25 +92,52 @@ function namedOutput(name) {
 }
 
 function isThorchUtilitySurface(window) {
+    if (!window) {
+        return true;
+    }
+    if (window.specialWindow || window.dock || window.desktopWindow ||
+        window.popupWindow || window.notification || window.onScreenDisplay ||
+        window.tooltip || window.splash) {
+        return true;
+    }
+
+    const identity = [
+        window.resourceClass,
+        window.resourceName,
+        window.windowClass,
+        window.desktopFileName,
+        window.caption,
+        window.captionNormal
+    ].map(textValue).join(" ").toLowerCase();
+
+    return identity.indexOf("thorch-bottom-shell") !== -1 ||
+        identity.indexOf("thorch bottom shell") !== -1 ||
+        identity.indexOf("org.thorch.bottomshell") !== -1 ||
+        identity.indexOf("thorch-status-bar") !== -1 ||
+        identity.indexOf("thorch status bar") !== -1 ||
+        identity.indexOf("thorch-home-dashboard") !== -1 ||
+        identity.indexOf("thorch bottom dashboard") !== -1 ||
+        identity.indexOf("thorch-control-center") !== -1 ||
+        identity.indexOf("thorch control center") !== -1 ||
+        identity.indexOf("thorch-vkbd") !== -1 ||
+        identity.indexOf("thorch companion") !== -1 ||
+        identity.indexOf("org.thorch.companionpanel") !== -1 ||
+        identity.indexOf("thorch action drawer") !== -1 ||
+        identity.indexOf("plasma-keyboard") !== -1 ||
+        identity.indexOf("plasmashell") !== -1 ||
+        identity.indexOf("org.kde.plasmashell") !== -1;
+}
+
+function isFullscreenGameWindow(window) {
     const identity = [
         window && window.resourceClass,
         window && window.resourceName,
         window && window.windowClass,
-        window && window.desktopFileName,
-        window && window.caption,
-        window && window.captionNormal
+        window && window.desktopFileName
     ].map(textValue).join(" ").toLowerCase();
 
-    return identity.indexOf("thorch companion") !== -1 ||
-        identity.indexOf("org.thorch.companionpanel") !== -1 ||
-        identity.indexOf("thorch action drawer") !== -1 ||
-        identity.indexOf("thorch bottom shell") !== -1 ||
-        identity.indexOf("thorch status bar") !== -1 ||
-        identity.indexOf("thorch control center") !== -1 ||
-        identity.indexOf("thorch bottom dashboard") !== -1 ||
-        identity.indexOf("org.thorch.bottomshell") !== -1 ||
-        identity.indexOf("plasma-keyboard") !== -1 ||
-        identity.indexOf("org.kde.plasmashell") !== -1;
+    return identity.indexOf("steam_app_") !== -1 ||
+        identity.indexOf("gamescope") !== -1;
 }
 
 function isMovableWindow(window) {
@@ -169,15 +196,67 @@ function topMovableOnOutput(name) {
     return null;
 }
 
+function fitWindowToOutput(window, wasMaximized) {
+    if (!window || window.fullScreen) {
+        return;
+    }
+    try {
+        if (wasMaximized && typeof window.setMaximize === "function") {
+            window.setMaximize(true, true);
+            return;
+        }
+        const area = workspace.clientArea(KWin.MaximizeArea, window);
+        const geo = window.frameGeometry;
+        if (!area || !geo || area.width <= 0 || area.height <= 0) {
+            return;
+        }
+        if (geo.width > area.width || geo.height > area.height) {
+            if (typeof window.setMaximize === "function") {
+                window.setMaximize(true, true);
+            } else {
+                window.frameGeometry = {
+                    x: area.x,
+                    y: area.y,
+                    width: Math.min(geo.width, area.width),
+                    height: Math.min(geo.height, area.height)
+                };
+            }
+            return;
+        }
+        const clampedX = Math.max(area.x, Math.min(geo.x, area.x + area.width - geo.width));
+        const clampedY = Math.max(area.y, Math.min(geo.y, area.y + area.height - geo.height));
+        if (clampedX !== geo.x || clampedY !== geo.y) {
+            window.frameGeometry = {
+                x: clampedX,
+                y: clampedY,
+                width: geo.width,
+                height: geo.height
+            };
+        }
+    } catch (error) {
+        console.warn("thorch-windowctl: could not fit window: " + error);
+    }
+}
+
 function moveWindowToScreenPreserveFullscreen(window, destination) {
     if (!window || !destination || window.output === destination) {
         return;
     }
     const wasFullScreen = !!window.fullScreen;
+    const wasMaximized = !wasFullScreen && (window.maximizeMode !== undefined && window.maximizeMode !== 0);
     try {
-        window.fullScreen = false;
+        if (wasFullScreen) {
+            window.fullScreen = false;
+        }
+        if (wasMaximized && typeof window.setMaximize === "function") {
+            window.setMaximize(false, false);
+        }
         workspace.sendClientToScreen(window, destination);
-        window.fullScreen = wasFullScreen;
+        if (wasFullScreen) {
+            window.fullScreen = true;
+        } else {
+            fitWindowToOutput(window, wasMaximized);
+        }
     } catch (error) {
         console.warn("thorch-windowctl: could not move window: " + error);
         try {
@@ -273,6 +352,9 @@ if (commandName === "watch-next-bottom" || commandName === "watch-next-top") {
         if (!desiredScreen || !isMovableWindow(win)) {
             return;
         }
+        if (desiredName === bottomOutputName && isFullscreenGameWindow(win)) {
+            return;
+        }
         handled = true;
         try {
             workspace.windowAdded.disconnect(handler);
@@ -280,6 +362,8 @@ if (commandName === "watch-next-bottom" || commandName === "watch-next-top") {
         try {
             if (outputName(win.output) !== desiredName) {
                 moveWindowToScreenPreserveFullscreen(win, desiredScreen);
+            } else if (desiredName === bottomOutputName) {
+                fitWindowToOutput(win, false);
             }
             workspace.activeWindow = win;
         } catch (error) {
@@ -288,6 +372,17 @@ if (commandName === "watch-next-bottom" || commandName === "watch-next-top") {
     };
     if (desiredScreen) {
         workspace.windowAdded.connect(handler);
+    }
+} else if (commandName === "minimize-bottom") {
+    const ordered = movableWindowsTopDown();
+    for (const candidate of ordered) {
+        if (outputName(candidate.output) === bottomOutputName) {
+            try {
+                candidate.minimized = true;
+            } catch (error) {
+                console.warn("thorch-windowctl: could not minimize bottom window: " + error);
+            }
+        }
     }
 } else if (commandName === "list-windows") {
     const windows = workspace.stackingOrder || workspace.windowList();
@@ -352,11 +447,13 @@ if (commandName === "watch-next-bottom" || commandName === "watch-next-top") {
     if (topWin && bottomWin && topWin !== bottomWin && topScreen && bottomScreen) {
         moveWindowToScreenPreserveFullscreen(topWin, bottomScreen);
         moveWindowToScreenPreserveFullscreen(bottomWin, topScreen);
+        workspace.activeWindow = bottomWin;
     } else {
         const active = activeMovableWindow();
         if (active) {
             const dest = outputName(active.output) === topOutputName ? bottomScreen : topScreen;
             moveWindowToScreenPreserveFullscreen(active, dest);
+            workspace.activeWindow = active;
         }
     }
 } else if (commandName === "cycle-window") {
@@ -426,6 +523,7 @@ case "${command_name}" in
   toggle-fullscreen) echo "Toggling fullscreen on the active window." ;;
   close-active) echo "Closing the active window." ;;
   cycle-window) echo "Cycling active window." ;;
+  minimize-bottom) echo "Minimizing bottom screen windows." ;;
   watch-next-bottom) echo "Routing next opened window to ${bottom_output}." ;;
   watch-next-top) echo "Routing next opened window to ${top_output}." ;;
   list-windows) ;;

@@ -12,7 +12,7 @@ Window {
     visible: false
     color: "transparent"
     title: "Thorch Control Center"
-    flags: Qt.FramelessWindowHint
+    flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
 
     property var backend: thorchShell.backend
     readonly property bool panelOpen: thorchShell.overlayOpen
@@ -40,7 +40,6 @@ Window {
         width: parent.width
         height: parent.height
         y: overlayWindow.panelOpen ? 0 : -height
-        focus: overlayWindow.panelOpen
 
         Behavior on y {
             NumberAnimation {
@@ -55,16 +54,14 @@ Window {
             }
         }
 
-        Keys.onEscapePressed: thorchShell.closeOverlay()
-
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
 
-            // Top pull-handle / swipe-up strip inside overlay
+            // Top action & swipe-up header strip inside overlay
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 34
                 color: overlayWindow.backend.surfaceCanvas
 
                 Rectangle {
@@ -96,13 +93,45 @@ Window {
                     }
                 }
 
+                // Left pill: Minimize bottom apps (go straight to bottom Home dashboard)
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 24
+                    width: homeBtnTxt.implicitWidth + 16
+                    radius: 12
+                    color: overlayWindow.backend.surfaceElevated
+                    border.color: homeBtnMouse.pressed ? overlayWindow.backend.accentColor : overlayWindow.backend.borderHairline
+                    border.width: 1
+
+                    Text {
+                        id: homeBtnTxt
+                        anchors.centerIn: parent
+                        text: "Hide Bottom Apps"
+                        color: overlayWindow.backend.textPrimary
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: homeBtnMouse
+                        anchors.fill: parent
+                        onClicked: {
+                            overlayWindow.backend.windowAction("minimize-bottom");
+                            thorchShell.closeOverlay();
+                        }
+                    }
+                }
+
+                // Center pull handle + clock
                 Row {
                     anchors.centerIn: parent
                     spacing: 8
 
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 68
+                        width: 56
                         height: 4
                         radius: 2
                         color: overlayWindow.backend.accentColor
@@ -116,6 +145,33 @@ Window {
                         font.bold: true
                     }
                 }
+
+                // Right pill: Instant Done / Close overlay button
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 24
+                    width: doneBtnTxt.implicitWidth + 18
+                    radius: 12
+                    color: overlayWindow.backend.accentSoftColor
+                    border.color: overlayWindow.backend.accentColor
+                    border.width: 1
+
+                    Text {
+                        id: doneBtnTxt
+                        anchors.centerIn: parent
+                        text: "Done"
+                        color: overlayWindow.backend.isLightTheme ? overlayWindow.backend.accentColor : overlayWindow.backend.textPrimary
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: thorchShell.closeOverlay()
+                    }
+                }
             }
 
             ControlDashboard {
@@ -123,6 +179,10 @@ Window {
                 Layout.fillHeight: true
                 isOverlay: true
                 backend: overlayWindow.backend
+                currentTab: thorchShell.currentTab
+                onTabSelected: function (idx) {
+                    thorchShell.currentTab = idx;
+                }
                 onCloseRequested: thorchShell.closeOverlay()
             }
         }

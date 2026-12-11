@@ -62,7 +62,7 @@ Window {
             }
             onClicked: function (mouse) {
                 if (!triggered) {
-                    thorchShell.openOverlay();
+                    thorchShell.toggleOverlay();
                 }
             }
         }

@@ -12,10 +12,11 @@ Item {
     property var backend
     property bool isOverlay: false
     property int currentTab: 0
-    property bool brightnessTargetBottom: false
     property string appFilter: "Pinned"
+    property var contextApp: null
 
     signal closeRequested
+    signal tabSelected(int idx)
 
     readonly property color bgCanvas: backend ? backend.surfaceCanvas : "#13161B"
     readonly property color bgCard: backend ? backend.surfaceCard : "#1B2028"
@@ -44,6 +45,19 @@ Item {
         return "Dark";
     }
 
+    function perfShortLabel(mode) {
+        if (mode === "eco") {
+            return "Eco";
+        }
+        if (mode === "performance") {
+            return "Perf";
+        }
+        if (mode === "max") {
+            return "Max";
+        }
+        return "Bal";
+    }
+
     function fanShortLabel(mode) {
         if (mode === "quiet") {
             return "Quiet";
@@ -52,6 +66,19 @@ Item {
             return "Max";
         }
         return "Auto";
+    }
+
+    function runWindowCommand(cmd) {
+        if (root.backend) {
+            root.backend.windowAction(cmd);
+        }
+        if (root.isOverlay) {
+            root.closeRequested();
+        }
+    }
+
+    function isGameApp(item) {
+        return item && item.category === "Games";
     }
 
     function filteredApps() {
@@ -105,7 +132,7 @@ Item {
         }
     }
 
-    // Reusable giant iOS-style vertical capsule slider
+    // Reusable iOS-style vertical capsule slider (supports full-height and compact half-height split)
     component VerticalCapsuleSlider: Item {
         id: vslider
         property int value: 50
@@ -114,6 +141,7 @@ Item {
         property string footerText: ""
         property bool footerInteractive: false
         property bool mutedState: false
+        property bool compact: false
 
         signal valueEdited(int nextValue)
         signal topIconClicked
@@ -121,13 +149,13 @@ Item {
         signal footerHeld
 
         readonly property real fraction: Math.max(0.0, Math.min(1.0, value / 100.0))
-        readonly property bool highFill: fraction > 0.62
-        readonly property bool lowFill: fraction > 0.24
+        readonly property bool highFill: fraction > (compact ? 0.84 : 0.88)
+        readonly property bool lowFill: fraction > (compact ? 0.28 : 0.24)
 
         Rectangle {
             id: capsuleTrack
             anchors.fill: parent
-            radius: 26
+            radius: vslider.compact ? 22 : 26
             color: root.bgCard
             border.color: sliderMouse.pressed ? root.accent : root.borderSubtle
             border.width: sliderMouse.pressed ? 2 : 1
@@ -139,7 +167,7 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: Math.round(parent.height * vslider.fraction)
-                radius: 24
+                radius: vslider.compact ? 20 : 24
                 color: vslider.mutedState ? root.bgElevated : root.accent
                 opacity: vslider.mutedState ? 0.85 : (root.isLight ? 0.92 : 0.88)
 
@@ -159,7 +187,7 @@ Item {
                 preventStealing: true
 
                 function updateFromY(mouseY) {
-                    const pad = 16;
+                    const pad = vslider.compact ? 10 : 16;
                     const usable = Math.max(1, height - pad * 2);
                     const norm = 1.0 - Math.max(0.0, Math.min(1.0, (mouseY - pad) / usable));
                     const next = Math.max(vslider.minValue, Math.min(100, Math.round(norm * 100)));
@@ -183,12 +211,12 @@ Item {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 68
+                height: vslider.compact ? 42 : 64
 
                 GlyphIcon {
                     anchors.centerIn: parent
-                    width: 28
-                    height: 28
+                    width: vslider.compact ? 20 : 26
+                    height: vslider.compact ? 20 : 26
                     name: vslider.glyphName
                     iconColor: (vslider.highFill && !vslider.mutedState) ? root.accentText : (root.isLight ? root.accent : root.fgPrimary)
                 }
@@ -202,24 +230,24 @@ Item {
             // Bottom percentage + pill label (Top/Bot or Vol/Muted)
             Column {
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 14
+                anchors.bottomMargin: vslider.compact ? 9 : 14
                 anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 6
+                spacing: vslider.compact ? 4 : 6
 
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: vslider.value + "%"
                     color: (vslider.lowFill && !vslider.mutedState) ? root.accentText : root.fgPrimary
-                    font.pixelSize: 19
+                    font.pixelSize: vslider.compact ? 15 : 18
                     font.bold: true
                 }
 
                 Rectangle {
                     visible: vslider.footerText.length > 0
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.max(58, footerLabel.implicitWidth + 16)
-                    height: 26
-                    radius: 13
+                    width: Math.max(vslider.compact ? 46 : 56, footerLabel.implicitWidth + 14)
+                    height: vslider.compact ? 22 : 26
+                    radius: vslider.compact ? 11 : 13
                     color: (vslider.lowFill && !vslider.mutedState) ? Qt.rgba(0, 0, 0, 0.24) : root.bgElevated
                     border.color: (vslider.lowFill && !vslider.mutedState) ? Qt.rgba(1, 1, 1, 0.28) : root.borderSubtle
                     border.width: 1
@@ -229,7 +257,7 @@ Item {
                         anchors.centerIn: parent
                         text: vslider.footerText
                         color: (vslider.lowFill && !vslider.mutedState) ? root.accentText : root.fgPrimary
-                        font.pixelSize: 12
+                        font.pixelSize: vslider.compact ? 11 : 12
                         font.bold: true
                     }
 
@@ -248,8 +276,8 @@ Item {
         }
     }
 
-    // Reusable giant holdable toggle square (Concept 3 style)
-    component BigToggleTile: Rectangle {
+    // Compact mobile-phone-style quick toggle squircle (half the height of old giant pills)
+    component QuickToggleTile: Rectangle {
         id: tile
         property string glyphName: "wifi"
         property string titleText: ""
@@ -260,7 +288,7 @@ Item {
         signal tapped
         signal held
 
-        radius: 22
+        radius: 18
         color: activeState ? root.accent : root.bgCard
         border.color: activeState ? root.accent : (tileMouse.pressed ? root.accent : root.borderSubtle)
         border.width: tileMouse.pressed ? 2 : 1
@@ -278,17 +306,17 @@ Item {
             visible: tile.showHoldDots
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.topMargin: 11
-            anchors.rightMargin: 12
-            spacing: 3
+            anchors.topMargin: 8
+            anchors.rightMargin: 9
+            spacing: 2.5
             opacity: tile.activeState ? 0.72 : 0.45
 
             Repeater {
                 model: 3
                 Rectangle {
-                    width: 3.5
-                    height: 3.5
-                    radius: 1.75
+                    width: 3
+                    height: 3
+                    radius: 1.5
                     color: tile.activeState ? root.accentText : root.fgMuted
                 }
             }
@@ -296,13 +324,13 @@ Item {
 
         Column {
             anchors.centerIn: parent
-            width: parent.width - 14
-            spacing: 4
+            width: parent.width - 12
+            spacing: 3
 
             GlyphIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 28
-                height: 28
+                width: 22
+                height: 22
                 name: tile.glyphName
                 iconColor: tile.activeState ? root.accentText : root.fgPrimary
             }
@@ -313,7 +341,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: tile.titleText
                 color: tile.activeState ? root.accentText : root.fgPrimary
-                font.pixelSize: 15
+                font.pixelSize: 13
                 font.bold: true
                 elide: Text.ElideRight
             }
@@ -324,8 +352,8 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: tile.subText
-                color: tile.activeState ? Qt.rgba(root.accentText.r, root.accentText.g, root.accentText.b, 0.85) : root.fgMuted
-                font.pixelSize: 11
+                color: tile.activeState ? Qt.rgba(root.accentText.r, root.accentText.g, root.accentText.b, 0.86) : root.fgMuted
+                font.pixelSize: 10
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
@@ -334,7 +362,7 @@ Item {
         MouseArea {
             id: tileMouse
             anchors.fill: parent
-            pressAndHoldInterval: 500
+            pressAndHoldInterval: 480
             property bool didHold: false
             onPressed: didHold = false
             onPressAndHold: {
@@ -367,7 +395,8 @@ Item {
             currentIndex: root.currentTab
 
             // ================================================================
-            // TAB 0: DECK (Concept 3 — Giant Vertical Sliders + Bold Tiles)
+            // TAB 0: DECK (Split Top/Bot Brightness + Volume + Paginated
+            // Mobile Quick Toggles + Single-Row Window Controls Dock)
             // ================================================================
             Item {
                 RowLayout {
@@ -375,39 +404,59 @@ Item {
                     anchors.margins: 10
                     spacing: 10
 
-                    // Column 1: Two Giant iOS Vertical Capsule Sliders (Brightness + Volume)
+                    // Left: Split Top/Bottom Brightness + Full-Height Volume Capsules
                     RowLayout {
                         Layout.fillHeight: true
-                        Layout.preferredWidth: 174
+                        Layout.preferredWidth: 156
                         Layout.fillWidth: false
-                        spacing: 10
+                        spacing: 8
 
-                        VerticalCapsuleSlider {
+                        // Column 1: Split Brightness (Top Screen above, Bottom Screen below)
+                        ColumnLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            minValue: 1
-                            glyphName: "sun"
-                            value: root.backend ? (root.brightnessTargetBottom ? root.backend.bottomBrightnessPercent : root.backend.topBrightnessPercent) : 100
-                            footerText: root.brightnessTargetBottom ? "Bot" : "Top"
-                            footerInteractive: true
-                            onValueEdited: function (nextValue) {
-                                if (!root.backend) {
-                                    return;
+                            spacing: 8
+
+                            VerticalCapsuleSlider {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                compact: true
+                                minValue: 1
+                                glyphName: "sun"
+                                value: root.backend ? root.backend.topBrightnessPercent : 100
+                                footerText: "Top"
+                                footerInteractive: false
+                                onValueEdited: function (nextValue) {
+                                    if (root.backend) {
+                                        root.backend.setTopBrightness(nextValue);
+                                    }
                                 }
-                                if (root.brightnessTargetBottom) {
-                                    root.backend.setBottomBrightness(nextValue);
-                                } else {
-                                    root.backend.setTopBrightness(nextValue);
-                                }
+                                onFooterHeld: root.openSettingsSheet("display")
                             }
-                            onTopIconClicked: root.brightnessTargetBottom = !root.brightnessTargetBottom
-                            onFooterClicked: root.brightnessTargetBottom = !root.brightnessTargetBottom
-                            onFooterHeld: root.openSettingsSheet("display")
+
+                            VerticalCapsuleSlider {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                compact: true
+                                minValue: 1
+                                glyphName: "sun"
+                                value: root.backend ? root.backend.bottomBrightnessPercent : 100
+                                footerText: "Bot"
+                                footerInteractive: false
+                                onValueEdited: function (nextValue) {
+                                    if (root.backend) {
+                                        root.backend.setBottomBrightness(nextValue);
+                                    }
+                                }
+                                onFooterHeld: root.openSettingsSheet("display")
+                            }
                         }
 
+                        // Column 2: Full-Height Volume Capsule
                         VerticalCapsuleSlider {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            compact: false
                             minValue: 0
                             glyphName: (root.backend && root.backend.volumeMuted) ? "mute" : "volume"
                             value: root.backend ? root.backend.volumePercent : 50
@@ -433,445 +482,494 @@ Item {
                         }
                     }
 
-                    // Column 2: 2x2 Giant Toggles (Hold -> Settings) + Performance/Fan Card
+                    // Right: Paginated Mobile Quick Toggles + Bottom Single-Row Window Controls
                     ColumnLayout {
+                        Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.preferredWidth: 244
-                        Layout.fillWidth: false
-                        spacing: 10
+                        spacing: 8
 
-                        GridLayout {
+                        // Paginated 3x3 Mobile Quick Toggles (Swipe left/right or tap page dots)
+                        SwipeView {
+                            id: togglePager
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 236
-                            columns: 2
-                            columnSpacing: 10
-                            rowSpacing: 10
+                            Layout.fillHeight: true
+                            clip: true
+                            currentIndex: 0
 
-                            BigToggleTile {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                glyphName: (root.backend && root.backend.wifiConnected) ? "wifi" : "wifi-off"
-                                titleText: "Wi-Fi"
-                                subText: {
-                                    if (!root.backend || !root.backend.wifiEnabled) {
-                                        return "Off";
+                            // Page 1: Daily Essentials (3x3 compact mobile tiles)
+                            Item {
+                                GridLayout {
+                                    anchors.fill: parent
+                                    columns: 3
+                                    columnSpacing: 8
+                                    rowSpacing: 8
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: (root.backend && root.backend.wifiConnected) ? "wifi" : "wifi-off"
+                                        titleText: "Wi-Fi"
+                                        subText: {
+                                            if (!root.backend || !root.backend.wifiEnabled) {
+                                                return "Off";
+                                            }
+                                            if (root.backend.wifiConnected) {
+                                                return root.backend.wifiSsid.length > 0 ? root.backend.wifiSsid : "Connected";
+                                            }
+                                            return "Not linked";
+                                        }
+                                        activeState: root.backend ? root.backend.wifiConnected : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.toggleWifi();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("wifi")
                                     }
-                                    if (root.backend.wifiConnected) {
-                                        return root.backend.wifiSsid.length > 0 ? root.backend.wifiSsid : "Connected";
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "bluetooth"
+                                        titleText: "Bluetooth"
+                                        subText: (root.backend && root.backend.bluetoothEnabled) ? "On" : "Off"
+                                        activeState: root.backend ? root.backend.bluetoothEnabled : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.toggleBluetooth();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("bluetooth")
                                     }
-                                    return "Not linked";
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "mouse"
+                                        titleText: "Mouse"
+                                        subText: (root.backend && root.backend.controllerMouseEnabled) ? "Cursor" : "Gamepad"
+                                        activeState: root.backend ? root.backend.controllerMouseEnabled : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.toggleControllerMouse();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("mouse")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "keyboard"
+                                        titleText: "Keyboard"
+                                        subText: "Show / Hide"
+                                        activeState: false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.toggleKeyboard();
+                                            }
+                                            if (root.isOverlay) {
+                                                root.closeRequested();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("keyboard")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "perf"
+                                        titleText: "Perf"
+                                        subText: root.perfShortLabel(root.backend ? root.backend.perfProfile : "balanced")
+                                        activeState: root.backend ? (root.backend.perfProfile === "performance" || root.backend.perfProfile === "max") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.cyclePerfProfile();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("perf")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "fan"
+                                        titleText: "Fan"
+                                        subText: root.fanShortLabel(root.backend ? root.backend.fanProfile : "moderate") + " · " + (root.backend ? root.backend.fanPercent : 0) + "%"
+                                        activeState: root.backend ? (root.backend.fanProfile === "aggressive") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.cycleFanProfile();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("fan")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "theme"
+                                        titleText: "Theme"
+                                        subText: root.themeShortLabel(root.backend ? root.backend.themeId : "slate-dark")
+                                        activeState: false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.cycleTheme();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("theme")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "rgb"
+                                        titleText: "Stick LED"
+                                        subText: (root.backend && root.backend.rgbMode !== "off") ? "On" : "Off"
+                                        activeState: root.backend ? (root.backend.rgbMode !== "off") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.toggleRgb();
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("rgb")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "tasks"
+                                        titleText: "Overview"
+                                        subText: "All Apps"
+                                        activeState: false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.openOverview();
+                                            }
+                                            if (root.isOverlay) {
+                                                root.closeRequested();
+                                            }
+                                        }
+                                        onHeld: {
+                                            root.currentTab = 2;
+                                            root.tabSelected(2);
+                                        }
+                                    }
                                 }
-                                activeState: root.backend ? root.backend.wifiConnected : false
-                                onTapped: {
-                                    if (root.backend) {
-                                        root.backend.toggleWifi();
-                                    }
-                                }
-                                onHeld: root.openSettingsSheet("wifi")
                             }
 
-                            BigToggleTile {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                glyphName: "bluetooth"
-                                titleText: "Bluetooth"
-                                subText: (root.backend && root.backend.bluetoothEnabled) ? "On" : "Off"
-                                activeState: root.backend ? root.backend.bluetoothEnabled : false
-                                onTapped: {
-                                    if (root.backend) {
-                                        root.backend.toggleBluetooth();
-                                    }
-                                }
-                                onHeld: root.openSettingsSheet("bluetooth")
-                            }
+                            // Page 2: Direct Performance Presets, Fan Curves & Utilities
+                            Item {
+                                GridLayout {
+                                    anchors.fill: parent
+                                    columns: 3
+                                    columnSpacing: 8
+                                    rowSpacing: 8
 
-                            BigToggleTile {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                glyphName: "mouse"
-                                titleText: "Mouse"
-                                subText: (root.backend && root.backend.controllerMouseEnabled) ? "Cursor" : "Gamepad"
-                                activeState: root.backend ? root.backend.controllerMouseEnabled : false
-                                onTapped: {
-                                    if (root.backend) {
-                                        root.backend.toggleControllerMouse();
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "perf"
+                                        titleText: "Eco"
+                                        subText: "Battery"
+                                        activeState: root.backend ? (root.backend.perfProfile === "eco") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setPerfProfile("eco");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("perf")
                                     }
-                                }
-                                onHeld: root.openSettingsSheet("mouse")
-                            }
 
-                            BigToggleTile {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                glyphName: "keyboard"
-                                titleText: "Keyboard"
-                                subText: "Show / Hide"
-                                activeState: false
-                                onTapped: {
-                                    if (root.backend) {
-                                        root.backend.toggleKeyboard();
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "perf"
+                                        titleText: "Balanced"
+                                        subText: "Default"
+                                        activeState: root.backend ? (root.backend.perfProfile === "balanced") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setPerfProfile("balanced");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("perf")
                                     }
-                                    if (root.isOverlay) {
-                                        root.closeRequested();
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "perf"
+                                        titleText: "Perf"
+                                        subText: "High Clock"
+                                        activeState: root.backend ? (root.backend.perfProfile === "performance") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setPerfProfile("performance");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("perf")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "perf"
+                                        titleText: "Max OC"
+                                        subText: "Full Speed"
+                                        activeState: root.backend ? (root.backend.perfProfile === "max") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setPerfProfile("max");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("perf")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "fan"
+                                        titleText: "Fan Quiet"
+                                        subText: "Low Noise"
+                                        activeState: root.backend ? (root.backend.fanProfile === "quiet") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setFanProfile("quiet");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("fan")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "fan"
+                                        titleText: "Fan Auto"
+                                        subText: "Smart Curve"
+                                        activeState: root.backend ? (root.backend.fanProfile === "moderate" || root.backend.fanProfile === "auto") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setFanProfile("moderate");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("fan")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "fan"
+                                        titleText: "Fan Max"
+                                        subText: (root.backend ? root.backend.tempCelsius : 0) + "°C"
+                                        activeState: root.backend ? (root.backend.fanProfile === "aggressive") : false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.setFanProfile("aggressive");
+                                            }
+                                        }
+                                        onHeld: root.openSettingsSheet("fan")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "tools"
+                                        titleText: "Tools"
+                                        subText: "Thorch Hub"
+                                        showHoldDots: false
+                                        activeState: false
+                                        onTapped: root.openSettingsSheet("theme")
+                                        onHeld: root.openSettingsSheet("systemsettings")
+                                    }
+
+                                    QuickToggleTile {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        glyphName: "sleep"
+                                        titleText: "Sleep"
+                                        subText: "Suspend"
+                                        activeState: false
+                                        onTapped: {
+                                            if (root.backend) {
+                                                root.backend.suspendSystem();
+                                            }
+                                        }
+                                        onHeld: {
+                                            root.currentTab = 4;
+                                            root.tabSelected(4);
+                                        }
                                     }
                                 }
-                                onHeld: root.openSettingsSheet("keyboard")
                             }
                         }
 
-                        // Performance & Fan Card
+                        // Tappable Pagination Indicator Dots
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 14
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 8
+
+                                Repeater {
+                                    model: togglePager.count
+
+                                    Item {
+                                        id: dotWrap
+                                        required property int index
+                                        readonly property bool current: togglePager.currentIndex === index
+                                        width: current ? 24 : 12
+                                        height: 14
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: dotWrap.current ? 20 : 6
+                                            height: 6
+                                            radius: 3
+                                            color: dotWrap.current ? root.accent : root.borderSubtle
+
+                                            Behavior on width {
+                                                NumberAnimation {
+                                                    duration: 140
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: togglePager.currentIndex = dotWrap.index
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Single-Row Screen & Window Control Dock (underneath toggles, next to Volume)
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 22
+                            Layout.preferredHeight: 64
+                            radius: 18
                             color: root.bgCard
                             border.color: root.borderSubtle
                             border.width: 1
 
-                            ColumnLayout {
+                            RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 10
+                                anchors.margins: 6
+                                spacing: 6
 
-                                // Header: Fan speed & Temp + clickable Fan Profile pill (hold -> Hardware KCM)
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-
-                                    GlyphIcon {
-                                        width: 17
-                                        height: 17
-                                        name: "fan"
-                                        iconColor: root.accent
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (root.backend ? root.backend.fanPercent : 0) + "% · " + (root.backend ? root.backend.tempCelsius : 0) + "°C"
-                                        color: root.fgPrimary
-                                        font.pixelSize: 13
-                                        font.bold: true
-                                        elide: Text.ElideRight
-                                    }
+                                Repeater {
+                                    model: [
+                                        {
+                                            cmd: "swap-screens",
+                                            holdCmd: "move-active-bottom",
+                                            glyph: "swap",
+                                            label: "Swap",
+                                            danger: false
+                                        },
+                                        {
+                                            cmd: "snap-left",
+                                            holdCmd: "move-active-top",
+                                            glyph: "snap-left",
+                                            label: "Left",
+                                            danger: false
+                                        },
+                                        {
+                                            cmd: "snap-right",
+                                            holdCmd: "toggle-fullscreen",
+                                            glyph: "snap-right",
+                                            label: "Right",
+                                            danger: false
+                                        },
+                                        {
+                                            cmd: "toggle-maximize",
+                                            holdCmd: "overview",
+                                            glyph: "maximize",
+                                            label: "Max",
+                                            danger: false
+                                        },
+                                        {
+                                            cmd: "close-active",
+                                            holdCmd: "windows-tab",
+                                            glyph: "close",
+                                            label: "Close",
+                                            danger: true
+                                        }
+                                    ]
 
                                     Rectangle {
-                                        height: 28
-                                        width: fanPillLabel.implicitWidth + 18
-                                        radius: 14
-                                        color: root.bgElevated
-                                        border.color: fanPillMouse.pressed ? root.accent : root.borderSubtle
+                                        id: winDockBtn
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        radius: 13
+                                        color: modelData.danger ? Qt.rgba(root.colDanger.r, root.colDanger.g, root.colDanger.b, 0.14) : root.bgElevated
+                                        border.color: winDockMouse.pressed ? (modelData.danger ? root.colDanger : root.accent) : (modelData.danger ? Qt.rgba(root.colDanger.r, root.colDanger.g, root.colDanger.b, 0.45) : root.borderSubtle)
                                         border.width: 1
+                                        scale: winDockMouse.pressed ? 0.95 : 1.0
 
-                                        Text {
-                                            id: fanPillLabel
+                                        Behavior on scale {
+                                            NumberAnimation {
+                                                duration: 80
+                                                easing.type: Easing.OutQuad
+                                            }
+                                        }
+
+                                        Column {
                                             anchors.centerIn: parent
-                                            text: "Fan: " + root.fanShortLabel(root.backend ? root.backend.fanProfile : "moderate")
-                                            color: root.fgPrimary
-                                            font.pixelSize: 11
-                                            font.bold: true
+                                            spacing: 3
+
+                                            GlyphIcon {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                width: 19
+                                                height: 19
+                                                name: winDockBtn.modelData.glyph
+                                                iconColor: winDockBtn.modelData.danger ? root.colDanger : root.fgPrimary
+                                            }
+
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: winDockBtn.modelData.label
+                                                color: winDockBtn.modelData.danger ? root.colDanger : root.fgPrimary
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                            }
                                         }
 
                                         MouseArea {
-                                            id: fanPillMouse
+                                            id: winDockMouse
                                             anchors.fill: parent
-                                            pressAndHoldInterval: 500
+                                            pressAndHoldInterval: 480
                                             property bool didHold: false
                                             onPressed: didHold = false
                                             onPressAndHold: {
                                                 didHold = true;
-                                                root.openSettingsSheet("fan");
+                                                const hc = winDockBtn.modelData.holdCmd;
+                                                if (hc === "overview") {
+                                                    if (root.backend) {
+                                                        root.backend.openOverview();
+                                                    }
+                                                    if (root.isOverlay) {
+                                                        root.closeRequested();
+                                                    }
+                                                } else if (hc === "windows-tab") {
+                                                    root.currentTab = 2;
+                                                    root.tabSelected(2);
+                                                } else {
+                                                    root.runWindowCommand(hc);
+                                                }
                                             }
                                             onClicked: {
-                                                if (!didHold && root.backend) {
-                                                    root.backend.cycleFanProfile();
+                                                if (!didHold) {
+                                                    root.runWindowCommand(winDockBtn.modelData.cmd);
                                                 }
                                             }
                                         }
                                     }
                                 }
-
-                                // 2x2 Big Performance Profile Pills
-                                GridLayout {
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    columns: 2
-                                    columnSpacing: 8
-                                    rowSpacing: 8
-
-                                    Repeater {
-                                        model: [
-                                            {
-                                                id: "eco",
-                                                label: "Eco"
-                                            },
-                                            {
-                                                id: "balanced",
-                                                label: "Bal"
-                                            },
-                                            {
-                                                id: "performance",
-                                                label: "Perf"
-                                            },
-                                            {
-                                                id: "max",
-                                                label: "Max"
-                                            }
-                                        ]
-
-                                        Rectangle {
-                                            id: perfBtn
-                                            required property var modelData
-                                            readonly property bool selected: root.backend && root.backend.perfProfile === modelData.id
-
-                                            Layout.fillWidth: true
-                                            Layout.fillHeight: true
-                                            radius: 16
-                                            color: selected ? root.accent : root.bgElevated
-                                            border.color: selected ? root.accent : (perfMouse.pressed ? root.accent : root.borderSubtle)
-                                            border.width: 1
-
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: perfBtn.modelData.label
-                                                color: perfBtn.selected ? root.accentText : root.fgPrimary
-                                                font.pixelSize: 15
-                                                font.bold: true
-                                            }
-
-                                            MouseArea {
-                                                id: perfMouse
-                                                anchors.fill: parent
-                                                pressAndHoldInterval: 500
-                                                property bool didHold: false
-                                                onPressed: didHold = false
-                                                onPressAndHold: {
-                                                    didHold = true;
-                                                    root.openSettingsSheet("perf");
-                                                }
-                                                onClicked: {
-                                                    if (!didHold && root.backend) {
-                                                        root.backend.setPerfProfile(perfBtn.modelData.id);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Column 3: Smart Handheld Utility Stack (Swap Screens, Snap L|R, Theme|LED)
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        spacing: 10
-
-                        // Block 1: Big Swap Screens Action
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 152
-                            radius: 22
-                            color: root.bgCard
-                            border.color: swapMouse.pressed ? root.accent : root.borderSubtle
-                            border.width: swapMouse.pressed ? 2 : 1
-                            scale: swapMouse.pressed ? 0.96 : 1.0
-
-                            Behavior on scale {
-                                NumberAnimation {
-                                    duration: 90
-                                    easing.type: Easing.OutQuad
-                                }
-                            }
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 6
-
-                                Rectangle {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 48
-                                    height: 48
-                                    radius: 16
-                                    color: root.accentSoft
-
-                                    GlyphIcon {
-                                        anchors.centerIn: parent
-                                        width: 26
-                                        height: 26
-                                        name: "swap"
-                                        iconColor: root.accent
-                                    }
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "Swap Screen"
-                                    color: root.fgPrimary
-                                    font.pixelSize: 15
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "Top ↔ Bot"
-                                    color: root.fgMuted
-                                    font.pixelSize: 11
-                                    font.weight: Font.Medium
-                                }
-                            }
-
-                            MouseArea {
-                                id: swapMouse
-                                anchors.fill: parent
-                                pressAndHoldInterval: 500
-                                property bool didHold: false
-                                onPressed: didHold = false
-                                onPressAndHold: {
-                                    didHold = true;
-                                    if (root.backend) {
-                                        root.backend.windowAction("move-active-bottom");
-                                    }
-                                }
-                                onClicked: {
-                                    if (!didHold && root.backend) {
-                                        root.backend.windowAction("swap-screens");
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 2: Window Snap L | R (Hold -> Toggle Maximize)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 132
-                            radius: 22
-                            color: root.bgCard
-                            border.color: root.borderSubtle
-                            border.width: 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 8
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: "Window Snap"
-                                    color: root.fgMuted
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    spacing: 8
-
-                                    Repeater {
-                                        model: [
-                                            {
-                                                cmd: "snap-left",
-                                                glyph: "snap-left",
-                                                label: "Left"
-                                            },
-                                            {
-                                                cmd: "snap-right",
-                                                glyph: "snap-right",
-                                                label: "Right"
-                                            }
-                                        ]
-
-                                        Rectangle {
-                                            id: snapHalfBtn
-                                            required property var modelData
-                                            Layout.fillWidth: true
-                                            Layout.fillHeight: true
-                                            radius: 16
-                                            color: root.bgElevated
-                                            border.color: snapHalfMouse.pressed ? root.accent : root.borderSubtle
-                                            border.width: 1
-
-                                            Column {
-                                                anchors.centerIn: parent
-                                                spacing: 4
-
-                                                GlyphIcon {
-                                                    anchors.horizontalCenter: parent.horizontalCenter
-                                                    width: 24
-                                                    height: 24
-                                                    name: snapHalfBtn.modelData.glyph
-                                                    iconColor: root.fgPrimary
-                                                }
-
-                                                Text {
-                                                    anchors.horizontalCenter: parent.horizontalCenter
-                                                    text: snapHalfBtn.modelData.label
-                                                    color: root.fgPrimary
-                                                    font.pixelSize: 12
-                                                    font.bold: true
-                                                }
-                                            }
-
-                                            MouseArea {
-                                                id: snapHalfMouse
-                                                anchors.fill: parent
-                                                pressAndHoldInterval: 500
-                                                property bool didHold: false
-                                                onPressed: didHold = false
-                                                onPressAndHold: {
-                                                    didHold = true;
-                                                    if (root.backend) {
-                                                        root.backend.windowAction("toggle-maximize");
-                                                    }
-                                                }
-                                                onClicked: {
-                                                    if (!didHold && root.backend) {
-                                                        root.backend.windowAction(snapHalfBtn.modelData.cmd);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 3: Theme | Stick LED (Hold -> Appearance / Hardware KCM)
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            spacing: 10
-
-                            BigToggleTile {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                glyphName: "theme"
-                                titleText: root.themeShortLabel(root.backend ? root.backend.themeId : "slate-dark")
-                                subText: "Theme"
-                                activeState: false
-                                onTapped: {
-                                    if (root.backend) {
-                                        root.backend.cycleTheme();
-                                    }
-                                }
-                                onHeld: root.openSettingsSheet("theme")
-                            }
-
-                            BigToggleTile {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                glyphName: "rgb"
-                                titleText: "LED"
-                                subText: (root.backend && root.backend.rgbMode !== "off") ? "On" : "Off"
-                                activeState: root.backend ? (root.backend.rgbMode !== "off") : false
-                                onTapped: {
-                                    if (root.backend) {
-                                        root.backend.toggleRgb();
-                                    }
-                                }
-                                onHeld: root.openSettingsSheet("rgb")
                             }
                         }
                     }
@@ -927,7 +1025,7 @@ Item {
                         }
 
                         Text {
-                            text: "Tap: Bot · Hold: Top"
+                            text: "Tap: Open · Hold: Menu"
                             color: root.fgMuted
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -1019,16 +1117,16 @@ Item {
                                 MouseArea {
                                     id: appCellMouse
                                     anchors.fill: parent
-                                    pressAndHoldInterval: 500
+                                    pressAndHoldInterval: 450
                                     property bool didHold: false
                                     onPressed: didHold = false
                                     onPressAndHold: {
                                         didHold = true;
-                                        root.launchAppEntry(appCell.modelData.exec, false);
+                                        root.contextApp = appCell.modelData;
                                     }
                                     onClicked: {
                                         if (!didHold) {
-                                            root.launchAppEntry(appCell.modelData.exec, true);
+                                            root.launchAppEntry(appCell.modelData.exec, !root.isGameApp(appCell.modelData));
                                         }
                                     }
                                 }
@@ -1150,6 +1248,18 @@ Item {
                             border.color: modelData.active ? root.accent : root.borderSubtle
                             border.width: modelData.active ? 2 : 1
 
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (root.backend) {
+                                        root.backend.focusWindow(winRow.modelData.id);
+                                    }
+                                    if (root.isOverlay) {
+                                        root.closeRequested();
+                                    }
+                                }
+                            }
+
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 14
@@ -1188,47 +1298,16 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: (winRow.modelData.app || "") + (winRow.modelData.active ? " · Active" : "")
+                                        text: (winRow.modelData.app || "") + (winRow.modelData.minimized ? " · Minimized" : (winRow.modelData.active ? " · Active" : ""))
                                         color: root.fgMuted
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
                                     }
                                 }
 
-                                // Focus button
-                                Rectangle {
-                                    width: 68
-                                    height: 44
-                                    radius: 14
-                                    color: root.bgElevated
-                                    border.color: focusMouse.pressed ? root.accent : root.borderSubtle
-                                    border.width: 1
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "Focus"
-                                        color: root.fgPrimary
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                    }
-
-                                    MouseArea {
-                                        id: focusMouse
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            if (root.backend) {
-                                                root.backend.focusWindow(winRow.modelData.id);
-                                            }
-                                            if (root.isOverlay) {
-                                                root.closeRequested();
-                                            }
-                                        }
-                                    }
-                                }
-
                                 // Move Top/Bot button
                                 Rectangle {
-                                    width: 48
+                                    width: 52
                                     height: 44
                                     radius: 14
                                     color: root.accentSoft
@@ -1255,7 +1334,7 @@ Item {
 
                                 // Prominent Red Close Button
                                 Rectangle {
-                                    width: 48
+                                    width: 52
                                     height: 44
                                     radius: 14
                                     color: Qt.rgba(root.colDanger.r, root.colDanger.g, root.colDanger.b, 0.18)
@@ -1950,8 +2029,206 @@ Item {
 
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: root.currentTab = tabItem.modelData.idx
+                            onClicked: {
+                                root.currentTab = tabItem.modelData.idx;
+                                root.tabSelected(tabItem.modelData.idx);
+                            }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // APP LONG-PRESS CONTEXT MENU (Pin / Unpin, Open on Bottom, Open on Top)
+    // ========================================================================
+    Item {
+        id: appContextOverlay
+        anchors.fill: parent
+        visible: root.contextApp !== null
+        z: 50
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.isLight ? Qt.rgba(0.08, 0.10, 0.14, 0.42) : Qt.rgba(0, 0, 0, 0.68)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.contextApp = null
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 64, 340)
+            implicitHeight: ctxCol.implicitHeight + 28
+            radius: 24
+            color: root.bgCard
+            border.color: root.borderSubtle
+            border.width: 1
+
+            ColumnLayout {
+                id: ctxCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 14
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    Item {
+                        width: 40
+                        height: 40
+
+                        Image {
+                            id: ctxIconImg
+                            anchors.fill: parent
+                            visible: status === Image.Ready
+                            source: root.contextApp && root.contextApp.iconUrl ? root.contextApp.iconUrl : ""
+                            sourceSize.width: 80
+                            sourceSize.height: 80
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: ctxIconImg.status !== Image.Ready
+                            radius: 12
+                            color: root.accentSoft
+                            border.color: root.accent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: root.contextApp && root.contextApp.name ? root.contextApp.name.substring(0, 1).toUpperCase() : "A"
+                                color: root.accent
+                                font.pixelSize: 18
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.contextApp && root.contextApp.name ? root.contextApp.name : ""
+                        color: root.fgPrimary
+                        font.pixelSize: 16
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 48
+                    radius: 15
+                    readonly property bool isPrimaryChoice: !root.isGameApp(root.contextApp)
+                    color: isPrimaryChoice ? root.accent : root.bgElevated
+                    border.color: isPrimaryChoice ? root.accent : (openBotMouse.pressed ? root.accent : root.borderSubtle)
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Open on Bottom Screen"
+                        color: parent.isPrimaryChoice ? root.accentText : root.fgPrimary
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: openBotMouse
+                        anchors.fill: parent
+                        onClicked: {
+                            const app = root.contextApp;
+                            root.contextApp = null;
+                            if (app) {
+                                root.launchAppEntry(app.exec, true);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 48
+                    radius: 15
+                    readonly property bool isPrimaryChoice: root.isGameApp(root.contextApp)
+                    color: isPrimaryChoice ? root.accent : root.bgElevated
+                    border.color: isPrimaryChoice ? root.accent : (openTopMouse.pressed ? root.accent : root.borderSubtle)
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Open on Top Screen"
+                        color: parent.isPrimaryChoice ? root.accentText : root.fgPrimary
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: openTopMouse
+                        anchors.fill: parent
+                        onClicked: {
+                            const app = root.contextApp;
+                            root.contextApp = null;
+                            if (app) {
+                                root.launchAppEntry(app.exec, false);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 48
+                    radius: 15
+                    color: root.bgElevated
+                    border.color: pinAppMouse.pressed ? root.accent : root.borderSubtle
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: (root.contextApp && root.contextApp.pinned) ? "Unpin from Favorites" : "Pin to Favorites"
+                        color: root.fgPrimary
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: pinAppMouse
+                        anchors.fill: parent
+                        onClicked: {
+                            const app = root.contextApp;
+                            root.contextApp = null;
+                            if (app && root.backend) {
+                                root.backend.togglePinApp(app.id);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 42
+                    radius: 14
+                    color: "transparent"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: root.fgMuted
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: root.contextApp = null
                     }
                 }
             }

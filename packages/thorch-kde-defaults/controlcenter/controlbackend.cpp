@@ -191,18 +191,72 @@ QStringList parseDesktopExec(const QString &execLine)
     return out;
 }
 
-int pinnedRankForId(const QString &id)
+QString pinnedAppsConfigPath()
+{
+    QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    if (cfgDir.isEmpty()) {
+        cfgDir = QDir::homePath() + QStringLiteral("/.config");
+    }
+    return cfgDir + QStringLiteral("/thorch/pinned-apps.conf");
+}
+
+QStringList defaultPinnedAppIds()
+{
+    return {
+        QStringLiteral("firefox"),
+        QStringLiteral("org.kde.konsole"),
+        QStringLiteral("org.kde.dolphin"),
+        QStringLiteral("thorch-steam-arm64"),
+        QStringLiteral("io.github.kolunmi.bazaar"),
+        QStringLiteral("thorch-tools"),
+        QStringLiteral("thorch-heroic"),
+        QStringLiteral("systemsettings"),
+        QStringLiteral("kcm_thorch_hardware"),
+    };
+}
+
+QStringList loadPinnedAppIds()
+{
+    const QString path = pinnedAppsConfigPath();
+    QFile f(path);
+    if (!f.exists()) {
+        return defaultPinnedAppIds();
+    }
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return defaultPinnedAppIds();
+    }
+    QStringList out;
+    const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        const QString id = line.trimmed();
+        if (!id.isEmpty() && !id.startsWith(QLatin1Char('#')) && !out.contains(id)) {
+            out.append(id);
+        }
+    }
+    return out;
+}
+
+void savePinnedAppIds(const QStringList &ids)
+{
+    const QString path = pinnedAppsConfigPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        for (const QString &id : ids) {
+            f.write(id.toUtf8());
+            f.write("\n");
+        }
+    }
+}
+
+int pinnedRankForId(const QString &id, const QStringList &pinnedList)
 {
     const QString low = id.toLower();
-    if (low == QLatin1String("firefox")) return 1;
-    if (low == QLatin1String("org.kde.konsole") || low == QLatin1String("konsole")) return 2;
-    if (low == QLatin1String("org.kde.dolphin") || low == QLatin1String("dolphin")) return 3;
-    if (low == QLatin1String("thorch-steam-arm64") || low == QLatin1String("steam")) return 4;
-    if (low == QLatin1String("io.github.kolunmi.bazaar") || low == QLatin1String("bazaar")) return 5;
-    if (low == QLatin1String("thorch-tools")) return 6;
-    if (low == QLatin1String("thorch-heroic") || low == QLatin1String("heroic")) return 7;
-    if (low == QLatin1String("systemsettings")) return 8;
-    if (low == QLatin1String("kcm_thorch_hardware")) return 9;
+    for (int i = 0; i < pinnedList.size(); ++i) {
+        if (pinnedList[i].toLower() == low) {
+            return i + 1;
+        }
+    }
     return 999;
 }
 
@@ -683,6 +737,7 @@ void ControlBackend::pollFastTelemetry()
 
 void ControlBackend::pollSlowStatus()
 {
+    reloadThemeFromKdeglobals();
     bool changed = false;
 
     // Parse /etc/thorch/hardware.conf without subprocess overhead
@@ -858,6 +913,7 @@ void ControlBackend::refreshApps()
         QStringLiteral("/usr/share/applications"),
     };
 
+    const QStringList pinnedIds = loadPinnedAppIds();
     QSet<QString> seenIds;
     struct AppEntry {
         QString id;
@@ -942,7 +998,7 @@ void ControlBackend::refreshApps()
             e.exec = exec;
             e.iconUrl = resolveIconUrl(icon, m_isLightTheme);
             e.category = classifyCategory(categories);
-            e.rank = pinnedRankForId(id);
+            e.rank = pinnedRankForId(id, pinnedIds);
             entries.append(e);
         }
     }
@@ -968,6 +1024,28 @@ void ControlBackend::refreshApps()
     }
     m_installedApps = out;
     Q_EMIT appsChanged();
+}
+
+void ControlBackend::togglePinApp(const QString &appId)
+{
+    if (appId.isEmpty()) {
+        return;
+    }
+    QStringList ids = loadPinnedAppIds();
+    int existingIdx = -1;
+    for (int i = 0; i < ids.size(); ++i) {
+        if (ids[i].compare(appId, Qt::CaseInsensitive) == 0) {
+            existingIdx = i;
+            break;
+        }
+    }
+    if (existingIdx >= 0) {
+        ids.removeAt(existingIdx);
+    } else {
+        ids.append(appId);
+    }
+    savePinnedAppIds(ids);
+    refreshApps();
 }
 
 void ControlBackend::refreshWindows()
@@ -1245,6 +1323,11 @@ void ControlBackend::cycleTheme()
 void ControlBackend::setTheme(const QString &themeId)
 {
     runDetached(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-theme"), themeId}, true);
+}
+
+void ControlBackend::reloadTheme()
+{
+    reloadThemeFromKdeglobals();
 }
 
 void ControlBackend::suspendSystem()
