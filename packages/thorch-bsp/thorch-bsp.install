@@ -103,7 +103,9 @@ post_install() {
     else
       systemctl enable --now wpa_supplicant.service >/dev/null 2>&1 || true
     fi
-    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service >/dev/null 2>&1 || true
+    systemctl preset thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rgb.service thorch-rgb-battery.service thorch-rgb-poweroff.service >/dev/null 2>&1 || true
+    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service >/dev/null 2>&1 || true
+    systemctl try-restart thorch-inputd.service thorch-fancontrol.service >/dev/null 2>&1 || true
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl is-active --quiet dev-zram0.swap || systemctl start dev-zram0.swap >/dev/null 2>&1 || true
   fi
@@ -127,7 +129,9 @@ post_upgrade() {
     else
       systemctl enable --now wpa_supplicant.service >/dev/null 2>&1 || true
     fi
-    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service >/dev/null 2>&1 || true
+    systemctl preset thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service thorch-rgb.service thorch-rgb-battery.service thorch-rgb-poweroff.service >/dev/null 2>&1 || true
+    systemctl enable --now thorch-inputd.service thorch-hw-defaults.service thorch-fancontrol.service >/dev/null 2>&1 || true
+    systemctl try-restart thorch-inputd.service thorch-fancontrol.service >/dev/null 2>&1 || true
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl is-active --quiet dev-zram0.swap || systemctl start dev-zram0.swap >/dev/null 2>&1 || true
   fi

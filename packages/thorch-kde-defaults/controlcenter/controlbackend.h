@@ -41,6 +41,12 @@ class ControlBackend : public QObject
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY controlsChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY controlsChanged)
     Q_PROPERTY(bool controllerMouseEnabled READ controllerMouseEnabled NOTIFY controlsChanged)
+    Q_PROPERTY(bool caffeineEnabled READ caffeineEnabled NOTIFY controlsChanged)
+    Q_PROPERTY(int topRefreshHz READ topRefreshHz NOTIFY controlsChanged)
+    Q_PROPERTY(bool keyboardOnTop READ keyboardOnTop NOTIFY controlsChanged)
+    Q_PROPERTY(bool micMuted READ micMuted NOTIFY controlsChanged)
+    Q_PROPERTY(bool nightLightEnabled READ nightLightEnabled NOTIFY controlsChanged)
+    Q_PROPERTY(bool airplaneMode READ airplaneMode NOTIFY controlsChanged)
     Q_PROPERTY(int topBrightnessPercent READ topBrightnessPercent NOTIFY controlsChanged)
     Q_PROPERTY(int bottomBrightnessPercent READ bottomBrightnessPercent NOTIFY controlsChanged)
     Q_PROPERTY(int volumePercent READ volumePercent NOTIFY controlsChanged)
@@ -63,6 +69,7 @@ class ControlBackend : public QObject
 
 public:
     explicit ControlBackend(QObject *parent = nullptr);
+    ~ControlBackend() override;
 
     bool active() const { return m_active; }
     void setActive(bool active);
@@ -93,6 +100,12 @@ public:
     QString wifiSsid() const { return m_wifiSsid; }
     bool bluetoothEnabled() const { return m_bluetoothEnabled; }
     bool controllerMouseEnabled() const { return m_controllerMouseEnabled; }
+    bool caffeineEnabled() const { return m_caffeineEnabled; }
+    int topRefreshHz() const { return m_topRefreshHz; }
+    bool keyboardOnTop() const { return m_keyboardOnTop; }
+    bool micMuted() const { return m_micMuted; }
+    bool nightLightEnabled() const { return m_nightLightEnabled; }
+    bool airplaneMode() const { return !m_wifiEnabled && !m_bluetoothEnabled; }
     int topBrightnessPercent() const { return m_topBrightnessPercent; }
     int bottomBrightnessPercent() const { return m_bottomBrightnessPercent; }
     int volumePercent() const { return m_volumePercent; }
@@ -123,6 +136,13 @@ public:
     Q_INVOKABLE void toggleRgb();
     Q_INVOKABLE void toggleLavd();
     Q_INVOKABLE void toggleControllerMouse();
+    Q_INVOKABLE void toggleCaffeine();
+    Q_INVOKABLE void toggleTopRefreshRate();
+    Q_INVOKABLE void toggleKeyboardScreen();
+    Q_INVOKABLE void toggleMicMute();
+    Q_INVOKABLE void toggleNightLight();
+    Q_INVOKABLE void toggleAirplaneMode();
+    Q_INVOKABLE void takeScreenshot();
     Q_INVOKABLE void toggleKeyboard();
     Q_INVOKABLE void setTopBrightness(int percent);
     Q_INVOKABLE void setBottomBrightness(int percent);
@@ -162,13 +182,20 @@ private:
     void setupThemeWatcher();
     void reloadThemeFromKdeglobals();
     void runDetached(const QString &program, const QStringList &args, bool refreshAfter = true);
+    void runCommandAndRefresh(const QString &program, const QStringList &args);
+    void runChainedCommands(const QString &prog1, const QStringList &args1,
+                            const QString &prog2, const QStringList &args2);
     void launchRouted(const QString &program, const QStringList &args, bool onBottom);
+    void releaseCaffeineInhibits();
     void scheduleDelayedRefresh(int ms = 350);
 
     bool m_active = true;
     int m_idleIntervalMs = 0;
     QTimer m_timer;
     QTimer m_themeReloadTimer;
+    QTimer m_topBrightTimer;
+    QTimer m_botBrightTimer;
+    QTimer m_volumeTimer;
     QFileSystemWatcher m_themeWatcher;
     QString m_kdeglobalsPath;
     int m_slowTickCounter = 0;
@@ -196,11 +223,29 @@ private:
     bool m_wifiConnected = false;
     QString m_wifiSsid;
     bool m_bluetoothEnabled = false;
+    bool m_rfkillBtUnblocked = false;
+    bool m_bluezPowered = false;
+    bool m_bluezQueryKnown = false;
     bool m_controllerMouseEnabled = true;
+    bool m_caffeineEnabled = false;
+    quint32 m_screensaverCookie = 0;
+    quint32 m_powerPolicyCookie = 0;
+    int m_topRefreshHz = 120;
+    QString m_topOutputId;
+    QString m_topMode120;
+    QString m_topMode60;
+    bool m_keyboardOnTop = false;
+    bool m_micMuted = false;
+    bool m_nightLightEnabled = false;
+    bool m_preAirplaneWifi = true;
+    bool m_preAirplaneBt = false;
     int m_topBrightnessPercent = 100;
     int m_bottomBrightnessPercent = 100;
     int m_volumePercent = 50;
     bool m_volumeMuted = false;
+    qint64 m_topBrightUserMs = 0;
+    qint64 m_botBrightUserMs = 0;
+    qint64 m_volumeUserMs = 0;
 
     QString m_themeId = QStringLiteral("slate-dark");
     bool m_isLightTheme = false;
@@ -221,7 +266,7 @@ private:
     quint64 m_prevCpuIdle = 0;
     quint64 m_prevNetBytes = 0;
     qint64 m_prevNetMs = 0;
-    bool m_volumeQueryInFlight = false;
-    bool m_lavdQueryInFlight = false;
+    bool m_audioQueryInFlight = false;
     bool m_ssidQueryInFlight = false;
+    bool m_displayQueryInFlight = false;
 };

@@ -6,13 +6,12 @@ import QtQuick.VirtualKeyboard.Components
 
 Key {
     property int thorchAccent: 1
-
     readonly property var modifierState: {
         let item = parent;
         while (item) {
-            if (item.thorchStickyModifiers !== undefined) {
+            if (item.thorchStickyModifiers !== undefined)
                 return item;
-            }
+
             item = item.parent;
         }
         return null;
@@ -24,11 +23,9 @@ Key {
     highlighted: InputContext.uppercase
     functionKey: true
     noKeyEvent: true
-
     onClicked: {
         InputContext.priv.shiftHandler.toggleShift();
-        if (modifierState) {
+        if (modifierState)
             modifierState.thorchManualShiftActive = InputContext.shiftActive && !InputContext.capsLockActive;
-        }
     }
 }

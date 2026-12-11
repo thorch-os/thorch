@@ -91,7 +91,7 @@ Output: 3 DP-1
 	enabled
 EOF
 run_ctl docked on
-grep -qx 'output.3.enable output.3.primary' "${tmp}/kscreen.log" || fail "docked on did not promote DP-1 to primary"
+grep -qx 'output.3.enable output.3.priority.1' "${tmp}/kscreen.log" || fail "docked on did not promote DP-1 to priority 1"
 grep -qx 'output.1.disable' "${tmp}/kscreen.log" || fail "docked on did not disable top panel"
 grep -qx 'output.2.disable' "${tmp}/kscreen.log" || fail "docked on did not disable bottom panel"
 [[ -f "${tmp}/runtime/thorch-docked-state" ]] || fail "docked state marker not created"

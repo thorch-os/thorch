@@ -642,10 +642,10 @@ cat > "${rootfs_dir}/etc/locale.conf" <<'EOF'
 LANG=C.UTF-8
 EOF
 run_rootfs "for g in wheel adm video input audio storage render; do getent group \$g >/dev/null || groupadd -r \$g; done"
-run_rootfs "id ${thorch_user_q} >/dev/null 2>&1 || useradd -m -s /bin/bash -G wheel,adm,video,input,audio,storage,render ${thorch_user_q}"
 if [[ "${THORCH_USER}" != "alarm" ]]; then
-  run_rootfs "if id alarm >/dev/null 2>&1; then userdel -r alarm >/dev/null 2>&1 || usermod -L -s /usr/bin/nologin alarm; fi"
+  run_rootfs "if id alarm >/dev/null 2>&1; then userdel -r alarm >/dev/null 2>&1 || usermod -L -s /usr/bin/nologin alarm; fi; getent group alarm >/dev/null 2>&1 && groupdel alarm >/dev/null 2>&1 || true"
 fi
+run_rootfs "id ${thorch_user_q} >/dev/null 2>&1 || useradd -m -s /bin/bash -G wheel,adm,video,input,audio,storage,render ${thorch_user_q}"
 initialize_rootfs_passwords
 case "${THORCH_DEFAULT_SESSION}" in
   plasma|plasma-desktop) default_session_mode=desktop ;;
@@ -713,12 +713,22 @@ systemctl --root "${rootfs_dir}" --global preset-all >/dev/null
 systemctl --root "${rootfs_dir}" disable \
   systemd-networkd.service \
   systemd-networkd.socket \
+  systemd-networkd-varlink.socket \
+  systemd-networkd-varlink-metrics.socket \
+  systemd-networkd-resolve-hook.socket \
   systemd-networkd-wait-online.service >/dev/null 2>&1 || true
 rm -f \
   "${rootfs_dir}/etc/systemd/system/multi-user.target.wants/systemd-networkd.service" \
   "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd.socket" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd-varlink.socket" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd-varlink-metrics.socket" \
+  "${rootfs_dir}/etc/systemd/system/sockets.target.wants/systemd-networkd-resolve-hook.socket" \
   "${rootfs_dir}/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service"
 rm -f "${ssh_build_preset}"
+# Pre-initialize Flathub so Bazaar and Flatpak work out-of-the-box on first boot.
+if [[ -x "${rootfs_dir}/usr/bin/flatpak" ]]; then
+  run_rootfs "flatpak remote-add --if-not-exists --no-enumerate flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true"
+fi
 # An empty build-time password leaves both accounts locked; firstboot provisions
 # the owner's password before password authentication can succeed. Builds may
 # still opt out of starting SSH with THORCH_ENABLE_SSH=0.

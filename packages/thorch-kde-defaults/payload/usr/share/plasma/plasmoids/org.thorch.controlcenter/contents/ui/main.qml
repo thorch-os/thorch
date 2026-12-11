@@ -17,6 +17,10 @@ PlasmoidItem {
     Layout.minimumWidth: 520
     Layout.minimumHeight: 420
 
+    ControlBackend {
+        id: widgetBackend
+    }
+
     fullRepresentation: Item {
         implicitWidth: 620
         implicitHeight: 512
@@ -24,6 +28,7 @@ PlasmoidItem {
         ControlDashboard {
             anchors.fill: parent
             isOverlay: false
+            backend: widgetBackend
         }
     }
 }

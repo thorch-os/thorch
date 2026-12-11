@@ -11,8 +11,17 @@ case "${cmd}" in
 esac
 
 if [[ "${cmd}" == "toggle-keyboard" ]]; then
+  if command -v busctl >/dev/null 2>&1; then
+    active="$(busctl --user get-property org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard active 2>/dev/null | awk '{print $2}' || echo false)"
+    if [[ "${active}" == "true" ]]; then
+      busctl --user set-property org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard active b false >/dev/null 2>&1 || true
+    else
+      busctl --user call org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard forceActivate >/dev/null 2>&1 || true
+    fi
+    exit 0
+  fi
   if ! command -v qdbus6 >/dev/null 2>&1; then
-    echo "qdbus6 not found" >&2
+    echo "neither busctl nor qdbus6 found" >&2
     exit 1
   fi
   active="$(qdbus6 org.kde.KWin /VirtualKeyboard org.freedesktop.DBus.Properties.Get org.kde.kwin.VirtualKeyboard active 2>/dev/null || echo false)"

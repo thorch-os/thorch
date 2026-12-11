@@ -23,16 +23,31 @@ ApplicationWindow {
 
     property int step: 0
     property string selectedSsid: ""
+    property string selectedSecurity: ""
+    property bool selectedActive: false
+    property bool showWifiPassword: false
+    property bool showAccountPassword: false
     property string selectedTimezone: backend.currentTimezone
     property bool wifiScannedOnce: false
 
-    readonly property color dangerColor: "#EF4444"
-    readonly property color okColor: "#10B981"
+    readonly property color dangerColor: win.backend.isLightTheme ? "#DC2626" : "#EF4444"
+    readonly property color okColor: win.backend.isLightTheme ? "#059669" : "#10B981"
 
     Component.onCompleted: {
         if (selectedTimezone.length === 0) {
             selectedTimezone = backend.currentTimezone;
         }
+    }
+
+    function hostnameError() {
+        const h = hostField.text.trim();
+        if (h.length === 0) {
+            return "";
+        }
+        if (!/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(h)) {
+            return qsTr("Hostname may only use letters, digits, and hyphens (must start/end with letter or digit).");
+        }
+        return "";
     }
 
     function passwordError() {
@@ -43,6 +58,14 @@ ApplicationWindow {
             return qsTr("Set a password for %1 (required for sudo and system changes).").arg(win.backend.currentUser);
         }
         return "";
+    }
+
+    function accountFormError() {
+        const he = hostnameError();
+        if (he.length > 0) {
+            return he;
+        }
+        return passwordError();
     }
 
     component ThorchButton: Button {
@@ -72,13 +95,18 @@ ApplicationWindow {
 
         contentItem: Text {
             text: btn.text
-            color: btn.primary ? win.backend.accentTextColor : win.backend.textPrimary
+            color: {
+                if (!btn.enabled) {
+                    return win.backend.textMuted;
+                }
+                return btn.primary ? win.backend.accentTextColor : win.backend.textPrimary;
+            }
             font.pixelSize: 12
             font.weight: btn.primary ? Font.Bold : Font.DemiBold
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
-            opacity: btn.enabled ? 1.0 : 0.65
+            opacity: btn.enabled ? 1.0 : 0.72
         }
     }
 
@@ -192,213 +220,216 @@ ApplicationWindow {
         currentIndex: win.step
 
         // Step 0: Look, Accent & Display Brightness
-        ColumnLayout {
-            spacing: 8
+        ScrollView {
+            id: step0Scroll
+            clip: true
+            contentWidth: availableWidth
 
-            Label {
-                text: qsTr("Welcome to AYN Thor")
-                color: win.backend.textPrimary
-                font.pixelSize: 18
-                font.bold: true
-            }
+            ColumnLayout {
+                width: step0Scroll.availableWidth
+                spacing: 8
 
-            // Compact Theme & Accent Card
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: themeCol.implicitHeight + 18
-                color: win.backend.surfaceCard
-                border.color: win.backend.borderHairline
-                border.width: 1
-                radius: 12
+                Label {
+                    text: qsTr("Welcome to AYN Thor")
+                    color: win.backend.textPrimary
+                    font.pixelSize: 18
+                    font.bold: true
+                }
 
-                ColumnLayout {
-                    id: themeCol
-                    anchors.fill: parent
-                    anchors.margins: 9
-                    spacing: 8
+                // Compact Theme & Accent Card
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: themeCol.implicitHeight + 18
+                    color: win.backend.surfaceCard
+                    border.color: win.backend.borderHairline
+                    border.width: 1
+                    radius: 12
 
-                    RowLayout {
-                        Layout.fillWidth: true
+                    ColumnLayout {
+                        id: themeCol
+                        anchors.fill: parent
+                        anchors.margins: 9
                         spacing: 8
 
-                        Label {
-                            text: qsTr("Theme")
-                            color: win.backend.textPrimary
-                            font.pixelSize: 12
-                            font.bold: true
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Label {
+                                text: qsTr("Theme")
+                                color: win.backend.textPrimary
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 32
+                                radius: 9
+                                color: win.backend.surfaceElevated
+                                border.color: win.backend.borderHairline
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 3
+                                    spacing: 3
+
+                                    Repeater {
+                                        model: [
+                                            {
+                                                id: "slate-dark",
+                                                label: qsTr("Slate Dark")
+                                            },
+                                            {
+                                                id: "paper-light",
+                                                label: qsTr("Paper Light")
+                                            },
+                                            {
+                                                id: "oled-black",
+                                                label: qsTr("OLED Black")
+                                            }
+                                        ]
+                                        Rectangle {
+                                            required property var modelData
+                                            readonly property bool selected: win.backend.themeId === modelData.id
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            radius: 6
+                                            color: selected ? win.backend.accentColor : "transparent"
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: modelData.label
+                                                color: selected ? win.backend.accentTextColor : win.backend.textPrimary
+                                                font.pixelSize: 11
+                                                font.bold: selected
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: win.backend.setTheme(modelData.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        Rectangle {
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 32
-                            radius: 9
-                            color: win.backend.surfaceElevated
-                            border.color: win.backend.borderHairline
-                            border.width: 1
+                            spacing: 8
+
+                            Label {
+                                text: qsTr("Accent")
+                                color: win.backend.textPrimary
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
 
                             RowLayout {
-                                anchors.fill: parent
-                                anchors.margins: 3
-                                spacing: 3
-
+                                spacing: 8
                                 Repeater {
-                                    model: [
-                                        {
-                                            id: "slate-dark",
-                                            label: qsTr("Slate Dark")
-                                        },
-                                        {
-                                            id: "paper-light",
-                                            label: qsTr("Paper Light")
-                                        },
-                                        {
-                                            id: "oled-black",
-                                            label: qsTr("OLED Black")
-                                        }
-                                    ]
+                                    model: ["#3B82F6", "#00A8E8", "#10B981", "#F45D48", "#8B5CF6", "#F59E0B"]
                                     Rectangle {
-                                        required property var modelData
-                                        readonly property bool selected: win.backend.themeId === modelData.id
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        radius: 6
-                                        color: selected ? win.backend.accentColor : "transparent"
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: modelData.label
-                                            color: selected ? win.backend.accentTextColor : win.backend.textPrimary
-                                            font.pixelSize: 11
-                                            font.bold: selected
-                                        }
+                                        required property string modelData
+                                        readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.toUpperCase()
+                                        Layout.preferredWidth: 24
+                                        Layout.preferredHeight: 24
+                                        radius: 12
+                                        color: modelData
+                                        border.color: chosen ? win.backend.textPrimary : "transparent"
+                                        border.width: chosen ? 2.5 : 0
 
                                         MouseArea {
                                             anchors.fill: parent
-                                            onClicked: win.backend.setTheme(modelData.id)
+                                            onClicked: win.backend.setAccentColor(modelData)
                                         }
                                     }
                                 }
                             }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
                         }
                     }
+                }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
+                // Compact Brightness Card
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: dispCol.implicitHeight + 18
+                    color: win.backend.surfaceCard
+                    border.color: win.backend.borderHairline
+                    border.width: 1
+                    radius: 12
 
-                        Label {
-                            text: qsTr("Accent")
-                            color: win.backend.textPrimary
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
+                    ColumnLayout {
+                        id: dispCol
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        spacing: 4
 
-                        Row {
-                            spacing: 8
-                            Repeater {
-                                model: ["#3B82F6", "#00A8E8", "#10B981", "#F45D48", "#8B5CF6", "#F59E0B"]
-                                Rectangle {
-                                    required property string modelData
-                                    readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.toUpperCase()
-                                    width: 24
-                                    height: 24
-                                    radius: 12
-                                    color: modelData
-                                    border.color: chosen ? win.backend.textPrimary : "transparent"
-                                    border.width: chosen ? 2.5 : 0
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: win.backend.setAccentColor(modelData)
-                                    }
-                                }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                text: qsTr("Top display (DSI-2)")
+                                color: win.backend.textPrimary
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                text: win.backend.topMaxBrightness > 0 ? Math.round(win.backend.topBrightness * 100 / win.backend.topMaxBrightness) + "%" : qsTr("Unavailable")
+                                color: win.backend.accentColor
+                                font.pixelSize: 12
+                                font.bold: true
                             }
                         }
 
-                        Item {
+                        ThorchSlider {
                             Layout.fillWidth: true
+                            enabled: win.backend.topMaxBrightness > 0
+                            from: 1
+                            to: Math.max(1, win.backend.topMaxBrightness)
+                            stepSize: 1
+                            value: win.backend.topBrightness
+                            onMoved: win.backend.setDisplayBrightness("top", Math.round(value))
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                text: qsTr("Bottom display (DSI-1)")
+                                color: win.backend.textPrimary
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                text: win.backend.bottomMaxBrightness > 0 ? Math.round(win.backend.bottomBrightness * 100 / win.backend.bottomMaxBrightness) + "%" : qsTr("Unavailable")
+                                color: win.backend.accentColor
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                        }
+
+                        ThorchSlider {
+                            Layout.fillWidth: true
+                            enabled: win.backend.bottomMaxBrightness > 0
+                            from: 1
+                            to: Math.max(1, win.backend.bottomMaxBrightness)
+                            stepSize: 1
+                            value: win.backend.bottomBrightness
+                            onMoved: win.backend.setDisplayBrightness("bottom", Math.round(value))
                         }
                     }
                 }
-            }
-
-            // Compact Brightness Card
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: dispCol.implicitHeight + 18
-                color: win.backend.surfaceCard
-                border.color: win.backend.borderHairline
-                border.width: 1
-                radius: 12
-
-                ColumnLayout {
-                    id: dispCol
-                    anchors.fill: parent
-                    anchors.margins: 9
-                    spacing: 4
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: qsTr("Top display (DSI-2)")
-                            color: win.backend.textPrimary
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
-                        Item {
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            text: win.backend.topMaxBrightness > 0 ? Math.round(win.backend.topBrightness * 100 / win.backend.topMaxBrightness) + "%" : qsTr("Unavailable")
-                            color: win.backend.accentColor
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
-                    }
-
-                    ThorchSlider {
-                        Layout.fillWidth: true
-                        enabled: win.backend.topMaxBrightness > 0
-                        from: 1
-                        to: Math.max(1, win.backend.topMaxBrightness)
-                        stepSize: 1
-                        value: win.backend.topBrightness
-                        onMoved: win.backend.setDisplayBrightness("top", Math.round(value))
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: qsTr("Bottom display (DSI-1)")
-                            color: win.backend.textPrimary
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
-                        Item {
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            text: win.backend.bottomMaxBrightness > 0 ? Math.round(win.backend.bottomBrightness * 100 / win.backend.bottomMaxBrightness) + "%" : qsTr("Unavailable")
-                            color: win.backend.accentColor
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
-                    }
-
-                    ThorchSlider {
-                        Layout.fillWidth: true
-                        enabled: win.backend.bottomMaxBrightness > 0
-                        from: 1
-                        to: Math.max(1, win.backend.bottomMaxBrightness)
-                        stepSize: 1
-                        value: win.backend.bottomBrightness
-                        onMoved: win.backend.setDisplayBrightness("bottom", Math.round(value))
-                    }
-                }
-            }
-
-            Item {
-                Layout.fillHeight: true
             }
         }
 
@@ -453,8 +484,15 @@ ApplicationWindow {
                         height: 34
                         highlighted: wifiDelegate.modelData.ssid === win.selectedSsid
                         onClicked: {
+                            if (win.selectedSsid !== wifiDelegate.modelData.ssid) {
+                                wifiPass.text = "";
+                            }
                             win.selectedSsid = wifiDelegate.modelData.ssid;
-                            wifiPass.forceActiveFocus();
+                            win.selectedSecurity = wifiDelegate.modelData.security || "";
+                            win.selectedActive = !!wifiDelegate.modelData.active;
+                            if (!win.selectedActive && win.selectedSecurity.length > 0 && win.selectedSecurity !== "--") {
+                                wifiPass.forceActiveFocus();
+                            }
                         }
 
                         background: Rectangle {
@@ -493,13 +531,15 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                visible: win.selectedSsid.length > 0
+                visible: win.selectedSsid.length > 0 && !win.selectedActive
+                readonly property bool isOpenNetwork: win.selectedSecurity.length === 0 || win.selectedSecurity === "--"
 
                 ThorchTextField {
                     id: wifiPass
+                    visible: !parent.isOpenNetwork
                     Layout.fillWidth: true
                     placeholderText: qsTr("Password for %1").arg(win.selectedSsid)
-                    echoMode: TextInput.Password
+                    echoMode: win.showWifiPassword ? TextInput.Normal : TextInput.Password
                     onAccepted: {
                         if (!win.backend.wifiBusy && win.selectedSsid.length > 0) {
                             win.backend.connectWifi(win.selectedSsid, wifiPass.text);
@@ -508,10 +548,27 @@ ApplicationWindow {
                 }
 
                 ThorchButton {
+                    visible: !parent.isOpenNetwork
+                    leftPadding: 10
+                    rightPadding: 10
+                    text: win.showWifiPassword ? qsTr("Hide") : qsTr("Show")
+                    onClicked: win.showWifiPassword = !win.showWifiPassword
+                }
+
+                Label {
+                    visible: parent.isOpenNetwork
+                    Layout.fillWidth: true
+                    text: qsTr("Open network: %1").arg(win.selectedSsid)
+                    color: win.backend.textMuted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+
+                ThorchButton {
                     primary: true
                     text: qsTr("Connect")
                     enabled: !win.backend.wifiBusy && win.selectedSsid.length > 0
-                    onClicked: win.backend.connectWifi(win.selectedSsid, wifiPass.text)
+                    onClicked: win.backend.connectWifi(win.selectedSsid, parent.isOpenNetwork ? "" : wifiPass.text)
                 }
             }
         }
@@ -566,36 +623,58 @@ ApplicationWindow {
                             color: win.backend.textPrimary
                             font.pixelSize: 12
                             font.bold: true
-                            Layout.preferredWidth: 100
+                            Layout.preferredWidth: 112
+                            elide: Text.ElideRight
                         }
                         ThorchTextField {
                             id: passwordNew
                             Layout.fillWidth: true
                             implicitHeight: 34
                             placeholderText: win.backend.passwordRequired ? qsTr("Required") : qsTr("Optional")
-                            echoMode: TextInput.Password
+                            echoMode: win.showAccountPassword ? TextInput.Normal : TextInput.Password
                         }
                         ThorchTextField {
                             id: passwordConfirm
                             Layout.fillWidth: true
                             implicitHeight: 34
                             placeholderText: qsTr("Confirm")
-                            echoMode: TextInput.Password
+                            echoMode: win.showAccountPassword ? TextInput.Normal : TextInput.Password
+                        }
+                        ThorchButton {
+                            implicitHeight: 34
+                            leftPadding: 9
+                            rightPadding: 9
+                            text: win.showAccountPassword ? qsTr("Hide") : qsTr("Show")
+                            onClicked: win.showAccountPassword = !win.showAccountPassword
                         }
                     }
 
                     Label {
-                        visible: win.passwordError().length > 0
-                        text: win.passwordError()
+                        visible: win.accountFormError().length > 0
+                        Layout.fillWidth: true
+                        text: win.accountFormError()
                         color: win.dangerColor
                         font.pixelSize: 11
+                        wrapMode: Text.Wrap
                     }
 
-                    ThorchTextField {
-                        id: tzFilter
+                    RowLayout {
                         Layout.fillWidth: true
-                        implicitHeight: 34
-                        placeholderText: qsTr("Search timezone (selected: %1)").arg(win.selectedTimezone)
+                        spacing: 8
+                        ThorchTextField {
+                            id: tzFilter
+                            Layout.fillWidth: true
+                            implicitHeight: 34
+                            placeholderText: qsTr("Type city or region (selected: %1)").arg(win.selectedTimezone)
+                        }
+                        Label {
+                            text: win.selectedTimezone
+                            color: win.backend.accentColor
+                            font.pixelSize: 11
+                            font.bold: true
+                            elide: Text.ElideMiddle
+                            Layout.maximumWidth: 150
+                        }
                     }
 
                     ListView {
@@ -764,7 +843,7 @@ ApplicationWindow {
             }
 
             ThorchButton {
-                text: qsTr("Finish & Install to Internal Storage")
+                text: qsTr("Finish & Install")
                 visible: win.step === 3 && win.backend.isSdBoot && win.backend.toolsAvailable
                 enabled: !win.backend.applying
                 onClicked: win.backend.finishSetup(win.selectedTimezone, hostField.text, passwordNew.text, true)
@@ -772,8 +851,8 @@ ApplicationWindow {
 
             ThorchButton {
                 primary: true
-                text: win.step < 3 ? (win.step === 1 && !win.backend.wifiConnected ? qsTr("Continue without Wi-Fi") : qsTr("Next")) : (win.backend.applying ? qsTr("Saving...") : qsTr("Finish"))
-                enabled: !win.backend.applying && !(win.step === 2 && win.passwordError().length > 0)
+                text: win.step < 3 ? (win.step === 1 && !win.backend.wifiConnected ? qsTr("Skip Wi-Fi") : qsTr("Next")) : (win.backend.applying ? qsTr("Saving...") : qsTr("Finish"))
+                enabled: !win.backend.applying && !(win.step === 2 && win.accountFormError().length > 0)
                 onClicked: {
                     if (win.step < 3) {
                         win.step += 1;

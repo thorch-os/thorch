@@ -20,8 +20,11 @@ rm -f /run/thorch-usb-dnsmasq.pid
 exec dnsmasq \
   --keep-in-foreground \
   --conf-file=/dev/null \
+  --port=0 \
   --bind-interfaces \
   --interface=usb0 \
   --listen-address=10.66.0.1 \
   --dhcp-authoritative \
+  --dhcp-option=3 \
+  --dhcp-option=6 \
   --dhcp-range=interface:usb0,10.66.0.10,10.66.0.30,255.255.255.0,1h

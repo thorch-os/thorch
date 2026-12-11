@@ -11,7 +11,15 @@ Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-
  #include <QTimer>
  
  #include <utility>
-@@ -320,6 +321,9 @@
+@@ -281,6 +282,7 @@ private:
+     bool touchEventTriggered() const;
+     void resetPendingPreedit();
+     void refreshActive();
++    void setActiveInternal(bool active, bool preserveFocusTransition);
+     void forwardKeyToEffects(KWin::KeyboardKeyState state, int keyCode, int keySym);
+     void forwardKeySym(int keySym);
+ 
+@@ -320,6 +322,9 @@ private:
       * of the input device that triggered the show request.
       */
      bool m_forceShowRequested = false;
@@ -73,14 +81,33 @@ Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-
      if (m_panel) {
          m_panel->hide();
          updateInputPanelState();
-@@ -260,9 +273,18 @@
+@@ -201,7 +212,7 @@ void InputMethod::refreshActive()
+     if (m_internalContext->isEnabled()) {
+         active = true;
+     }
+-    setActive(active);
++    setActiveInternal(active, true);
+ }
+ 
+ void InputMethod::forwardKeyToEffects(KWin::KeyboardKeyState state, int keyCode, int keySym)
+@@ -260,10 +271,31 @@ RectF InputMethod::cursorRectangle() const
+ void InputMethod::setActive(bool active)
  {
++    setActiveInternal(active, false);
++}
++
++void InputMethod::setActiveInternal(bool active, bool preserveFocusTransition)
++{
      const bool wasActive = waylandServer()->inputMethod()->context();
      if (wasActive && !active) {
-+        const bool withinGrace = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
-+        const bool panelShowingOrPending = isVisible() || (!m_panel && m_showRequested);
-+        const bool keepOpenAcrossFocusBounce = panelShowingOrPending || (withinGrace && m_wasShownBeforeDeactivate);
-+        const bool hadPendingShow = withinGrace && m_pendingShowBeforeEnable;
++        bool keepOpenAcrossFocusBounce = false;
++        bool hadPendingShow = false;
++        if (preserveFocusTransition) {
++            const bool withinGrace = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
++            const bool panelShowingOrPending = isVisible() || (!m_panel && m_showRequested);
++            keepOpenAcrossFocusBounce = panelShowingOrPending || (withinGrace && m_wasShownBeforeDeactivate);
++            hadPendingShow = withinGrace && m_pendingShowBeforeEnable;
++        }
          m_forceShowRequested = false;
          waylandServer()->inputMethod()->sendDeactivate();
          hide();
@@ -89,10 +116,13 @@ Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-
 +        if (m_wasShownBeforeDeactivate || m_pendingShowBeforeEnable) {
 +            m_transitionTimer.restart();
 +        }
++    } else if (!active && !preserveFocusTransition) {
++        m_wasShownBeforeDeactivate = false;
++        m_pendingShowBeforeEnable = false;
      }
  
      if (active) {
-@@ -323,6 +345,10 @@
+@@ -323,6 +354,10 @@ void InputMethod::setTrackedWindow(Window *trackedWindow)
      if (m_trackedWindow == trackedWindow) {
          return;
      }
@@ -103,7 +133,7 @@ Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-
      if (m_trackedWindow) {
          m_trackedWindow->setVirtualKeyboardGeometry(Rect());
          disconnect(m_trackedWindow, &Window::frameGeometryChanged, this, &InputMethod::updateInputPanelState);
-@@ -330,6 +356,10 @@
+@@ -330,6 +365,10 @@ void InputMethod::setTrackedWindow(Window *trackedWindow)
      }
      m_trackedWindow = trackedWindow;
      m_showRequested = false;
@@ -114,7 +144,19 @@ Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-
      if (m_trackedWindow) {
          connect(m_trackedWindow, &Window::frameGeometryChanged, this, &InputMethod::updateInputPanelState, Qt::QueuedConnection);
          connect(m_trackedWindow, &Window::frameGeometryChanged, this, &InputMethod::cursorRectangleChanged);
-@@ -434,9 +464,11 @@
+@@ -428,15 +467,23 @@ void InputMethod::textInputInterfaceV2EnabledChanged()
+ void InputMethod::textInputInterfaceV2EnabledChanged()
+ {
++    auto t2 = waylandServer()->seat()->textInputV2();
+     refreshActive();
++    const bool withinTransition = m_transitionTimer.isValid() && m_transitionTimer.elapsed() < kFocusTransitionGraceMs;
++    const bool reopenForTransition = withinTransition && (m_pendingShowBeforeEnable || m_wasShownBeforeDeactivate);
++    if (t2 && t2->isEnabled() && reopenForTransition) {
++        show();
++    }
+ }
+ 
+ void InputMethod::textInputInterfaceV3EnabledChanged()
  {
      auto t3 = waylandServer()->seat()->textInputV3();
      refreshActive();
@@ -128,7 +170,7 @@ Subject: [PATCH] inputmethod: keep OSK open and honor deferred show across text-
          // reset value of preedit when textinput is disabled
          resetPendingPreedit();
          m_pendingText = QString();
-@@ -1021,7 +1053,9 @@
+@@ -1021,7 +1070,9 @@ void InputMethod::textInputInterfaceV3EnableRequested()
  {
      refreshActive();
      auto t3 = waylandServer()->seat()->textInputV3();

@@ -16,22 +16,26 @@ THEMES = {
         "name": "Thorch Slate Dark",
         "icon_theme": "breeze-dark",
         "default_accent": "#3B82F6",
+        "dark": True,
     },
     "paper-light": {
         "scheme": "ThorchPaperLight",
         "name": "Thorch Paper Light",
         "icon_theme": "breeze",
         "default_accent": "#0284C7",
+        "dark": False,
     },
     "oled-black": {
         "scheme": "ThorchOLED",
         "name": "Thorch OLED",
         "icon_theme": "breeze-dark",
         "default_accent": "#00D2FF",
+        "dark": True,
     },
 }
 
 SCHEME_TO_THEME = {meta["scheme"].lower(): key for key, meta in THEMES.items()}
+ALL_DEFAULT_ACCENTS = {meta["default_accent"].upper() for meta in THEMES.values()}
 
 
 def config_dir() -> Path:
@@ -57,6 +61,10 @@ def scheme_search_paths(scheme_name: str) -> list[Path]:
     paths.append(Path.home() / ".local/share/color-schemes" / f"{scheme_name}.colors")
     paths.append(Path("/usr/share/color-schemes") / f"{scheme_name}.colors")
     return paths
+
+
+def find_scheme_file(scheme_name: str) -> Path | None:
+    return next((p for p in scheme_search_paths(scheme_name) if p.is_file()), None)
 
 
 def parse_ini(path: Path) -> configparser.RawConfigParser:
@@ -104,6 +112,14 @@ def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
     return f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
 
 
+def expected_window_bg(scheme_name: str) -> tuple[int, int, int] | None:
+    scheme_file = find_scheme_file(scheme_name)
+    if scheme_file is None:
+        return None
+    src = parse_ini(scheme_file)
+    return parse_rgb_triplet(src.get("Colors:Window", "BackgroundNormal", fallback=""))
+
+
 def read_status() -> dict:
     cfg = parse_ini(kdeglobals_path())
     scheme = cfg.get("General", "ColorScheme", fallback="").strip()
@@ -146,7 +162,7 @@ def apply_scheme_fallback(scheme_name: str, accent_rgb: tuple[int, int, int], ic
     kg_path = kdeglobals_path()
     cfg = parse_ini(kg_path)
 
-    scheme_file = next((p for p in scheme_search_paths(scheme_name) if p.is_file()), None)
+    scheme_file = find_scheme_file(scheme_name)
     if scheme_file is not None:
         src = parse_ini(scheme_file)
         for sec in src.sections():
@@ -202,25 +218,93 @@ def apply_scheme_fallback(scheme_name: str, accent_rgb: tuple[int, int, int], ic
     write_ini_atomic(kg_path, cfg)
 
 
+def sync_gtk_theme(is_dark: bool, icon_theme: str) -> None:
+    """Keep GTK3, GTK4, and xdg-desktop-portal color-scheme synced with Plasma."""
+    prefer_dark = "1" if is_dark else "0"
+    for rel in ("gtk-3.0/settings.ini", "gtk-4.0/settings.ini"):
+        ini_path = config_dir() / rel
+        cfg = parse_ini(ini_path)
+        if not cfg.has_section("Settings"):
+            cfg.add_section("Settings")
+        cfg.set("Settings", "gtk-application-prefer-dark-theme", prefer_dark)
+        cfg.set("Settings", "gtk-theme-name", "Breeze")
+        cfg.set("Settings", "gtk-icon-theme-name", icon_theme)
+        write_ini_atomic(ini_path, cfg)
+
+    if os.environ.get("THORCH_THEMECTL_NO_PLASMA") == "1":
+        return
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return
+    gsettings = shutil.which("gsettings")
+    if gsettings:
+        scheme_val = "prefer-dark" if is_dark else "default"
+        subprocess.run(
+            [gsettings, "set", "org.gnome.desktop.interface", "color-scheme", scheme_val],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        subprocess.run(
+            [gsettings, "set", "org.gnome.desktop.interface", "icon-theme", icon_theme],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
 def ensure_adaptive_plasma_theme() -> None:
     pm = plasmarc_path()
     cfg = parse_ini(pm)
     current = cfg.get("Theme", "name", fallback="").strip()
     if current in ("", "thorch-oled", "breeze-dark", "breeze-light"):
-        if not cfg.has_section("Theme"):
-            cfg.add_section("Theme")
-        cfg.set("Theme", "name", "default")
-        write_ini_atomic(pm, cfg)
-        if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and shutil.which("plasma-apply-desktoptheme"):
+        # Invoke plasma-apply-desktoptheme BEFORE writing plasmarc directly,
+        # because plasma-apply-desktoptheme no-ops if plasmarc already says default.
+        if (
+            os.environ.get("THORCH_THEMECTL_NO_PLASMA") != "1"
+            and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+            and shutil.which("plasma-apply-desktoptheme")
+        ):
             subprocess.run(
                 ["plasma-apply-desktoptheme", "default"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
+        cfg = parse_ini(pm)
+        if cfg.get("Theme", "name", fallback="").strip() != "default":
+            if not cfg.has_section("Theme"):
+                cfg.add_section("Theme")
+            cfg.set("Theme", "name", "default")
+            write_ini_atomic(pm, cfg)
 
 
-def notify_plasma_icon_change() -> None:
+def apply_icon_theme_live(icon_theme: str) -> None:
+    if os.environ.get("THORCH_THEMECTL_NO_PLASMA") == "1":
+        return
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return
+    changeicons = Path("/usr/lib/plasma-changeicons")
+    if changeicons.is_file() and os.access(changeicons, os.X_OK):
+        subprocess.run(
+            [str(changeicons), icon_theme],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return
+    kwrite = shutil.which("kwriteconfig6")
+    if kwrite:
+        subprocess.run(
+            [kwrite, "--file", "kdeglobals", "--group", "Icons", "--key", "Theme", "--notify", icon_theme],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
+def notify_plasma_change() -> None:
+    if os.environ.get("THORCH_THEMECTL_NO_PLASMA") == "1":
+        return
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         return
     qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
@@ -236,6 +320,8 @@ def notify_plasma_icon_change() -> None:
 
 
 def notify_bottom_shell_theme() -> None:
+    if os.environ.get("THORCH_THEMECTL_NO_PLASMA") == "1":
+        return
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         return
     qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
@@ -249,7 +335,24 @@ def notify_bottom_shell_theme() -> None:
     )
 
 
-def run_plasma_apply(scheme: str, accent_hex: str) -> bool:
+def palette_matches_scheme(scheme_name: str) -> bool:
+    expected_bg = expected_window_bg(scheme_name)
+    if expected_bg is None:
+        return True
+    cfg = parse_ini(kdeglobals_path())
+    actual_bg = parse_rgb_triplet(cfg.get("Colors:Window", "BackgroundNormal", fallback=""))
+    return actual_bg == expected_bg
+
+
+def run_plasma_apply_split(scheme: str | None, accent_hex: str) -> bool:
+    """Apply scheme and accent in two separate calls.
+
+    Plasma's plasma-apply-colorscheme ignores the positional <scheme> argument
+    whenever --accent-color is passed on the same command line, which leaves
+    the old theme's [Colors:Window] palette behind. Splitting them into two
+    calls ensures both the full palette and the accent are updated and
+    broadcast over KGlobalSettings.
+    """
     if os.environ.get("THORCH_THEMECTL_NO_PLASMA") == "1":
         return False
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
@@ -257,13 +360,33 @@ def run_plasma_apply(scheme: str, accent_hex: str) -> bool:
     exe = shutil.which("plasma-apply-colorscheme")
     if not exe:
         return False
-    res = subprocess.run(
-        [exe, "--accent-color", accent_hex, scheme],
+
+    ok = True
+    if scheme:
+        # If kdeglobals already claims ColorScheme=<scheme> with a stale/corrupted
+        # [Colors:Window] palette, clear ColorScheme first so plasma-apply-colorscheme
+        # does not short-circuit with "already active".
+        if not palette_matches_scheme(scheme):
+            cfg = parse_ini(kdeglobals_path())
+            if cfg.has_option("General", "ColorScheme") and cfg.get("General", "ColorScheme").strip() == scheme:
+                cfg.remove_option("General", "ColorScheme")
+                write_ini_atomic(kdeglobals_path(), cfg)
+        res_scheme = subprocess.run(
+            [exe, scheme],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        ok = ok and (res_scheme.returncode == 0)
+
+    res_accent = subprocess.run(
+        [exe, "--accent-color", accent_hex],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    return res.returncode == 0
+    ok = ok and (res_accent.returncode == 0)
+    return ok
 
 
 def cmd_set_theme(theme_key: str, reset_accent: bool) -> int:
@@ -273,13 +396,15 @@ def cmd_set_theme(theme_key: str, reset_accent: bool) -> int:
         return 2
     meta = THEMES[key]
     current = read_status()
-    accent_hex = meta["default_accent"] if reset_accent else current["accent"]
+    # If the user hasn't picked a custom accent (their current accent is one of
+    # the built-in theme defaults), adopt the target theme's tuned accent.
+    use_default_accent = reset_accent or (current["accent"].upper() in ALL_DEFAULT_ACCENTS)
+    accent_hex = meta["default_accent"] if use_default_accent else current["accent"]
     accent_rgb = parse_hex_color(accent_hex)
 
     ensure_adaptive_plasma_theme()
-    used_plasma = run_plasma_apply(meta["scheme"], accent_hex)
-    if used_plasma:
-        # Ensure ColorScheme, Name, icon theme, and AccentColor stay synced alongside Plasma's write
+    used_plasma = run_plasma_apply_split(meta["scheme"], accent_hex)
+    if used_plasma and palette_matches_scheme(meta["scheme"]):
         cfg = parse_ini(kdeglobals_path())
         if not cfg.has_section("Icons"):
             cfg.add_section("Icons")
@@ -290,9 +415,14 @@ def cmd_set_theme(theme_key: str, reset_accent: bool) -> int:
         cfg.set("General", "Name", meta["name"])
         cfg.set("General", "AccentColor", f"{accent_rgb[0]},{accent_rgb[1]},{accent_rgb[2]}")
         write_ini_atomic(kdeglobals_path(), cfg)
-        notify_plasma_icon_change()
+        apply_icon_theme_live(meta["icon_theme"])
+        notify_plasma_change()
     else:
         apply_scheme_fallback(meta["scheme"], accent_rgb, meta["icon_theme"])
+        apply_icon_theme_live(meta["icon_theme"])
+        notify_plasma_change()
+
+    sync_gtk_theme(meta["dark"], meta["icon_theme"])
     notify_bottom_shell_theme()
     return 0
 
@@ -307,16 +437,20 @@ def cmd_set_accent(hex_color: str) -> int:
     current = read_status()
     theme_meta = THEMES.get(current["theme"], THEMES["slate-dark"])
 
-    used_plasma = run_plasma_apply(current["colorScheme"], accent_hex)
-    if used_plasma:
+    # Repair palette too if kdeglobals was previously corrupted
+    scheme_to_apply = None if palette_matches_scheme(current["colorScheme"]) else current["colorScheme"]
+    used_plasma = run_plasma_apply_split(scheme_to_apply, accent_hex)
+    if used_plasma and palette_matches_scheme(current["colorScheme"]):
         cfg = parse_ini(kdeglobals_path())
         if not cfg.has_section("General"):
             cfg.add_section("General")
         cfg.set("General", "ColorScheme", current["colorScheme"])
         cfg.set("General", "AccentColor", f"{accent_rgb[0]},{accent_rgb[1]},{accent_rgb[2]}")
         write_ini_atomic(kdeglobals_path(), cfg)
+        notify_plasma_change()
     else:
         apply_scheme_fallback(current["colorScheme"], accent_rgb, theme_meta["icon_theme"])
+        notify_plasma_change()
     notify_bottom_shell_theme()
     return 0
 
@@ -327,7 +461,7 @@ def cmd_sync_rgb() -> int:
     if not rgb:
         print("error: unable to read accent RGB", file=sys.stderr)
         return 1
-    cmd = ["/usr/bin/thorch-hardwarectl", "set", "rgb-static", str(rgb[0]), str(rgb[1]), str(rgb[2])]
+    cmd = ["/usr/bin/thorch-hardwarectl", "set", "rgb-color", str(rgb[0]), str(rgb[1]), str(rgb[2])]
     if os.geteuid() != 0 and shutil.which("pkexec"):
         cmd = ["pkexec", *cmd]
     res = subprocess.run(cmd, check=False)

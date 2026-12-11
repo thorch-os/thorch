@@ -5,7 +5,7 @@ _launch=Meta+Shift+Up
 _launch=Meta+Shift+Down
 
 [services][thorch-action-swap-window.desktop]
-_launch=Meta+Shift+S
+_launch=Meta+Alt+S
 
 [services][thorch-action-toggle-bottom-screen.desktop]
 _launch=Meta+Shift+B

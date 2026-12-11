@@ -108,10 +108,14 @@ fi
 if [ ! -f "${init_marker}" ]; then
 	pactl set-sink-mute "${speaker_sink}" 0 >/dev/null 2>&1 || true
 	pactl set-sink-volume "${speaker_sink}" 35% >/dev/null 2>&1 || true
-	if [ "${target_sink}" = "${eq_sink}" ]; then
-		pactl set-sink-mute "${eq_sink}" 0 >/dev/null 2>&1 || true
-		pactl set-sink-volume "${eq_sink}" 100% >/dev/null 2>&1 || true
-	fi
+fi
+
+# Keep the smart EQ filter node at unmuted 100% unity gain on every login so
+# volume controls always adjust the real hardware speaker sink 1:1 without
+# double attenuation (including for systems upgraded from pre-smart-filter configs).
+if [ "${target_sink}" = "${eq_sink}" ]; then
+	pactl set-sink-mute "${eq_sink}" 0 >/dev/null 2>&1 || true
+	pactl set-sink-volume "${eq_sink}" 100% >/dev/null 2>&1 || true
 fi
 
 if wait_for_name sources "${mic_source}"; then

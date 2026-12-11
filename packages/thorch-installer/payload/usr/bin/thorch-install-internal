@@ -39,6 +39,7 @@ create_from_userdata=0
 userdata_keep_gib=""
 assume_yes=0
 probe_json=0
+progress_enabled="${THORCH_INSTALL_PROGRESS:-0}"
 root_fstype=""
 root_mount_options=""
 root_fstab_pass=""
@@ -75,6 +76,10 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --yes)
       assume_yes=1
+      shift
+      ;;
+    --progress)
+      progress_enabled=1
       shift
       ;;
     -h|--help)
@@ -130,6 +135,7 @@ base_block() {
 is_removable_root() {
   local src base removable root_label boot_src boot_label
   src="$(findmnt -n -o SOURCE /)"
+  src="${src%%\[*}"
   [[ "${src}" == /dev/* ]] || return 1
   base="$(base_block "${src}")"
   removable="/sys/class/block/${base}/removable"
@@ -142,6 +148,7 @@ is_removable_root() {
   root_label="$(blkid -s LABEL -o value "${src}" 2>/dev/null || true)"
   [[ "${root_label}" == "THORCH_ROOT" ]] || return 1
   boot_src="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
+  boot_src="${boot_src%%\[*}"
   [[ "${boot_src}" == /dev/* ]] || return 1
   [[ "$(base_block "${boot_src}")" == "${base}" ]] || return 1
   boot_label="$(blkid -s LABEL -o value "${boot_src}" 2>/dev/null || true)"
@@ -178,6 +185,7 @@ reject_android_boot_partition() {
 current_root_base() {
   local src
   src="$(findmnt -n -o SOURCE /)"
+  src="${src%%\[*}"
   [[ "${src}" == /dev/* ]] || return 1
   base_block "${src}"
 }
@@ -501,6 +509,10 @@ Thorch will repartition ${disk}:
 EOF
   confirm_or_fail "CREATE THORCH" "Type CREATE THORCH to continue: "
 
+  # Verify and remove any partitions after userdata BEFORE deleting userdata so
+  # a mounted/conflicting trailing partition can never leave userdata deleted.
+  delete_partitions_after_userdata "${disk}" "${ud_end_bytes}"
+
   echo ":: thorch-install phase=resize-userdata"
   parted -s "${disk}" rm "${ud_num}"
   before_nums="$(partition_numbers "${disk}")"
@@ -516,11 +528,13 @@ EOF
 }
 
 scan_existing_internal_candidates() {
+  local probe_mode="${1:-0}"
   local current_base name type fstype label partlabel base
   local boot root pair_count=0
   boot_candidates=()
   root_candidates=()
   candidate_status="none"
+  candidate_reason=""
 
   current_base="$(current_root_base)"
 
@@ -533,16 +547,34 @@ scan_existing_internal_candidates() {
     partlabel="$(partition_partlabel "${name}")"
 
     if [[ ( "${fstype}" == "vfat" || -z "${fstype}" ) && ( "${label}" == "THORCH" || "${label}" == "ROCKNIX" || "${partlabel}" == "THORCH" || "${partlabel}" == "ROCKNIX" ) ]]; then
-      reject_android_boot_partition "${name}"
-      require_unmounted "${name}"
+      if [[ "${probe_mode}" -eq 1 ]]; then
+        if findmnt -rn -S "${name}" >/dev/null 2>&1; then
+          candidate_status="mounted"
+          candidate_reason="${name} is currently mounted; unmount it before installing"
+          return 0
+        fi
+        reject_android_boot_partition "${name}" 2>/dev/null || continue
+      else
+        reject_android_boot_partition "${name}"
+        require_unmounted "${name}"
+      fi
       boot_candidates+=("${name}")
     fi
 
     if supported_root_fstype "${fstype}" &&
       [[ "${label}" == "THORCH_ROOT" || "${label}" == "armbi_root" ||
         "${partlabel}" == "THORCH_ROOT" || "${partlabel}" == "STORAGE" ]]; then
-      reject_android_partition "${name}"
-      require_unmounted "${name}"
+      if [[ "${probe_mode}" -eq 1 ]]; then
+        if findmnt -rn -S "${name}" >/dev/null 2>&1; then
+          candidate_status="mounted"
+          candidate_reason="${name} is currently mounted; unmount it before installing"
+          return 0
+        fi
+        reject_android_partition "${name}" 2>/dev/null || continue
+      else
+        reject_android_partition "${name}"
+        require_unmounted "${name}"
+      fi
       root_candidates+=("${name}")
     fi
   done < <(lsblk -nrpo NAME,TYPE)
@@ -639,18 +671,24 @@ probe_internal_json() {
   local free_mib=0 orig_gib=0 min_gib=1 max_gib=0 default_gib=0
   local ud_num="" ud_node="" ud_start_mib=0 ud_end_bytes=0 ud_after_mib=0 disk_mib=0
   local -a boot_candidates=() root_candidates=()
-  local candidate_status="none"
+  local candidate_status="none" candidate_reason=""
 
   root_src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+  root_src="${root_src%%\[*}"
   boot_src="$(findmnt -n -o SOURCE /boot 2>/dev/null || true)"
+  boot_src="${boot_src%%\[*}"
 
   if ! is_removable_root; then
     mode="already_internal"
     reason="Already running from internal storage"
   else
     is_sd_boot="true"
-    scan_existing_internal_candidates
+    scan_existing_internal_candidates 1
     case "${candidate_status}" in
+      mounted)
+        mode="unavailable"
+        reason="${candidate_reason}"
+        ;;
       single|adjacent)
         mode="reuse_existing"
         prob_boot="${boot_device}"
@@ -859,7 +897,7 @@ mkdir -p "${target}/boot"
 mount_target "${boot_device}" "${target}/boot"
 
 rsync_progress_args=()
-if [[ "${THORCH_INSTALL_PROGRESS:-0}" == "1" ]]; then
+if [[ "${progress_enabled}" == "1" ]]; then
   rsync_progress_args=(--info=progress2,name0)
 fi
 

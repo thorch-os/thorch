@@ -8,13 +8,12 @@ Key {
 
     required property int modifier
     property int thorchAccent: 1
-
     readonly property var modifierState: {
         let item = parent;
         while (item) {
-            if (item.thorchStickyModifiers !== undefined) {
+            if (item.thorchStickyModifiers !== undefined)
                 return item;
-            }
+
             item = item.parent;
         }
         return null;
@@ -23,10 +22,8 @@ Key {
     noKeyEvent: true
     functionKey: true
     highlighted: modifierState && (modifierState.thorchStickyModifiers & modifier) !== 0
-
     onClicked: {
-        if (modifierState) {
+        if (modifierState)
             modifierState.toggleThorchModifier(modifier);
-        }
     }
 }

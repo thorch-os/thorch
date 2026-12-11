@@ -244,7 +244,7 @@ apply_cpu_max_freq() {
       max_freq="$(snap_policy_frequency "${policy}" "${requested}" "${boost_enabled}")"
     elif [[ "${boost_enabled}" == "1" ]]; then
       max_freq="$(policy_max_frequency "${policy}" 1)"
-    elif [[ "${THORCH_CPU_UNDERCLOCK+x}" != "" && "${cpu_underclock_setting}" == "custom" ]]; then
+    elif [[ "${THORCH_CPU_UNDERCLOCK+x}" != "" && ( "${cpu_underclock_setting}" == "custom" || "${cpu_underclock_setting}" == "none" ) ]]; then
       max_freq="$(policy_max_frequency "${policy}" 0)"
     else
       continue

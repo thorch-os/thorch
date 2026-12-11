@@ -29,7 +29,7 @@ const KEY_F16: u16 = 186;
 const KEY_F17: u16 = 187;
 const KEY_F18: u16 = 188;
 const KEY_F19: u16 = 189;
-const KEY_F20: u16 = 190;
+const KEY_F24: u16 = 194;
 const KEY_VOLUMEDOWN: u16 = 114;
 const KEY_VOLUMEUP: u16 = 115;
 
@@ -576,7 +576,7 @@ impl Config {
             ),
             qdbus: env_or(&["THORCH_INPUTD_QDBUS"], "/usr/bin/qdbus6"),
             dpad_events: env_bool(&["THORCH_INPUTD_DPAD_EVENTS"], true),
-            mouse_enable: env_bool(&["THORCH_INPUTD_MOUSE_ENABLE"], true),
+            mouse_enable: env_bool(&["THORCH_INPUTD_MOUSE_ENABLE"], false),
             mouse_state_file: PathBuf::from(env_or(
                 &["THORCH_MOUSE_STATE_FILE"],
                 "/run/thorch/controller-mouse.state",
@@ -634,7 +634,7 @@ fn log(message: &str) {
 }
 
 fn can_grab_device(name: &str) -> bool {
-    matches!(name, "InputPlumber Keyboard") || name == "gpio-keys"
+    matches!(name, "InputPlumber Keyboard" | "gpio-keys" | "pmic_resin")
 }
 
 fn is_controller_device(name: &str) -> bool {
@@ -650,11 +650,12 @@ fn is_controller_device(name: &str) -> bool {
 }
 
 // InputPlumber owns rsinput-gamepad/input0 and gpio-keys-ayn; gpio-keys
-// (KEY_VOLUMEUP) is temporarily grabbed on chord holds via can_grab_device, and
-// gpio-keys-lid must stay ungrabbed so systemd-logind sees SW_LID; only
-// pmic_resin (KEY_VOLUMEDOWN) is exclusively grabbed on open here.
-fn should_grab_on_open(name: &str) -> bool {
-    matches!(name, "pmic_resin")
+// (KEY_VOLUMEUP) and pmic_resin (KEY_VOLUMEDOWN) stay ungrabbed during normal
+// presses so KDE Plasma handles native volume/OSD symmetrically, and are
+// temporarily grabbed only while modifier chords are held via can_grab_device.
+// gpio-keys-lid must stay ungrabbed so systemd-logind sees SW_LID.
+fn should_grab_on_open(_name: &str) -> bool {
+    false
 }
 
 fn run_command(program: &str, args: &[&str]) {
@@ -1459,7 +1460,7 @@ fn main() {
                         spawn_user_action(&config.bottom_shell_ctl, &["toggle-keyboard"]);
                         continue;
                     }
-                    KEY_F20 => {
+                    KEY_F24 => {
                         spawn_user_action(&config.bottom_shell_ctl, &["toggle"]);
                         continue;
                     }
@@ -1582,6 +1583,13 @@ fn main() {
                 &mut modifier_fds,
                 &mut grabbed_fds,
             );
+            sync_grabs(
+                &devices,
+                &pressed,
+                &grab_modifiers,
+                &modifier_fds,
+                &mut grabbed_fds,
+            );
             open_new_devices(&config, &mut devices, &mut opened_paths);
         }
     }
@@ -1697,11 +1705,11 @@ mod tests {
         assert!(!can_grab_device("pmic_pwrkey"));
         assert!(can_grab_device("gpio-keys"));
         assert!(!can_grab_device("gpio-keys-lid"));
-        assert!(!can_grab_device("pmic_resin"));
+        assert!(can_grab_device("pmic_resin"));
         assert!(can_grab_device("InputPlumber Keyboard"));
         assert!(!should_grab_on_open("gpio-keys"));
         assert!(!should_grab_on_open("gpio-keys-ayn"));
-        assert!(should_grab_on_open("pmic_resin"));
+        assert!(!should_grab_on_open("pmic_resin"));
         assert!(!should_grab_on_open("pmic_pwrkey"));
     }
 
@@ -1786,20 +1794,20 @@ mod tests {
 
     #[test]
     fn lid_switch_and_inputplumber_devices_are_never_grabbed() {
-        assert!(should_grab_on_open("pmic_resin"));
+        assert!(!should_grab_on_open("pmic_resin"));
         assert!(!should_grab_on_open("gpio-keys"));
         assert!(!should_grab_on_open("gpio-keys-ayn"));
         assert!(!should_grab_on_open("gpio-keys-lid"));
         assert!(!should_grab_on_open("pmic_pwrkey"));
 
-        // Only InputPlumber's virtual keyboard and gpio-keys (KEY_VOLUMEUP)
-        // may be temporarily grabbed for volume/hotkey combos; gamepads and
-        // system/lid/power devices stay ungrabbed.
+        // Only InputPlumber's virtual keyboard, gpio-keys (KEY_VOLUMEUP), and
+        // pmic_resin (KEY_VOLUMEDOWN) may be temporarily grabbed for hotkey
+        // combos; gamepads and system/lid/power devices stay ungrabbed.
         assert!(can_grab_device("gpio-keys"));
         assert!(!can_grab_device("gpio-keys-ayn"));
         assert!(!can_grab_device("gpio-keys-lid"));
         assert!(!can_grab_device("pmic_pwrkey"));
-        assert!(!can_grab_device("pmic_resin"));
+        assert!(can_grab_device("pmic_resin"));
         assert!(!can_grab_device("RSInput Gamepad"));
         assert!(!can_grab_device("Microsoft Xbox Series S|X Controller"));
         assert!(can_grab_device("InputPlumber Keyboard"));

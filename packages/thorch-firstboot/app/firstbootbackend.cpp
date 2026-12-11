@@ -6,12 +6,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QVariantMap>
 
+#include <algorithm>
 #include <unistd.h>
 
 namespace
@@ -102,6 +104,19 @@ FirstBootBackend::FirstBootBackend(QObject *parent)
     }
     m_isSdBoot = detectSdBoot();
     m_timezones = loadTimezones();
+
+    m_topBrightTimer.setSingleShot(true);
+    m_topBrightTimer.setInterval(40);
+    connect(&m_topBrightTimer, &QTimer::timeout, this, [this]() {
+        QProcess::startDetached(backlightCommand(), {QStringLiteral("set"), QStringLiteral("top"), QString::number(m_topBrightness)});
+    });
+
+    m_botBrightTimer.setSingleShot(true);
+    m_botBrightTimer.setInterval(40);
+    connect(&m_botBrightTimer, &QTimer::timeout, this, [this]() {
+        QProcess::startDetached(backlightCommand(), {QStringLiteral("set"), QStringLiteral("bottom"), QString::number(m_bottomBrightness)});
+    });
+
     setupThemeWatcher();
     reloadThemeFromKdeglobals();
     refreshDisplay();
@@ -450,11 +465,12 @@ void FirstBootBackend::setDisplayBrightness(const QString &target, int value)
     const int clamped = qBound(1, value, maxVal);
     if (target == QLatin1String("top")) {
         m_topBrightness = clamped;
+        m_topBrightTimer.start();
     } else {
         m_bottomBrightness = clamped;
+        m_botBrightTimer.start();
     }
     Q_EMIT displayChanged();
-    QProcess::startDetached(backlightCommand(), {QStringLiteral("set"), target, QString::number(clamped)});
 }
 
 void FirstBootBackend::scanWifi()
@@ -487,9 +503,15 @@ void FirstBootBackend::scanWifi()
             return;
         }
 
-        QVariantList results;
-        QStringList seen;
+        struct NetInfo {
+            QString ssid;
+            int signal = 0;
+            QString security;
+            bool active = false;
+        };
+        QHash<QString, NetInfo> bySsid;
         bool anyConnected = false;
+        QString activeSsid;
         const QStringList lines = QString::fromUtf8(proc->readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         for (const QString &line : lines) {
             const QStringList fields = parseNmcliEscapedLine(line);
@@ -500,25 +522,60 @@ void FirstBootBackend::scanWifi()
             const QString ssid = fields[1];
             const int signal = fields[2].toInt();
             const QString security = fields[3].trimmed();
-            if (ssid.isEmpty() || seen.contains(ssid)) {
+            if (ssid.isEmpty()) {
                 continue;
             }
-            seen.append(ssid);
             if (active) {
                 anyConnected = true;
-                m_wifiStatus = tr("Connected to %1").arg(ssid);
+                activeSsid = ssid;
             }
+            auto it = bySsid.find(ssid);
+            if (it == bySsid.end()) {
+                bySsid.insert(ssid, NetInfo{ssid, signal, security, active});
+            } else {
+                // Keep active band first; otherwise keep the strongest BSSID signal
+                if (active && !it->active) {
+                    it->active = true;
+                    it->signal = signal;
+                    if (!security.isEmpty()) {
+                        it->security = security;
+                    }
+                } else if (active == it->active && signal > it->signal) {
+                    it->signal = signal;
+                    if (!security.isEmpty()) {
+                        it->security = security;
+                    }
+                }
+            }
+        }
+
+        QList<NetInfo> sorted = bySsid.values();
+        std::sort(sorted.begin(), sorted.end(), [](const NetInfo &a, const NetInfo &b) {
+            if (a.active != b.active) {
+                return a.active;
+            }
+            if (a.signal != b.signal) {
+                return a.signal > b.signal;
+            }
+            return a.ssid.compare(b.ssid, Qt::CaseInsensitive) < 0;
+        });
+
+        QVariantList results;
+        results.reserve(sorted.size());
+        for (const NetInfo &n : sorted) {
             QVariantMap entry;
-            entry.insert(QStringLiteral("ssid"), ssid);
-            entry.insert(QStringLiteral("signal"), signal);
-            entry.insert(QStringLiteral("security"), security);
-            entry.insert(QStringLiteral("active"), active);
+            entry.insert(QStringLiteral("ssid"), n.ssid);
+            entry.insert(QStringLiteral("signal"), n.signal);
+            entry.insert(QStringLiteral("security"), n.security);
+            entry.insert(QStringLiteral("active"), n.active);
             results.append(entry);
         }
 
         m_wifiNetworks = results;
         m_wifiConnected = anyConnected;
-        if (!anyConnected) {
+        if (anyConnected) {
+            m_wifiStatus = tr("Connected to %1").arg(activeSsid);
+        } else {
             m_wifiStatus = results.isEmpty() ? tr("No Wi-Fi networks found") : tr("Select a network");
         }
         Q_EMIT wifiChanged();
@@ -672,8 +729,15 @@ void FirstBootBackend::refreshStatus()
     }
 
     QProcess bootProc;
-    bootProc.start(checkBootCommand(), {});
-    if (bootProc.waitForFinished(2000) && bootProc.exitStatus() == QProcess::NormalExit && bootProc.exitCode() == 0) {
+    const bool directBootCheck = (geteuid() == 0)
+        || qEnvironmentVariable("THORCH_FIRSTBOOT_NO_PKEXEC") == QLatin1String("1")
+        || !qEnvironmentVariable("THORCH_FIRSTBOOT_CHECK_BOOT").isEmpty();
+    if (directBootCheck) {
+        bootProc.start(checkBootCommand(), {});
+    } else {
+        bootProc.start(QStringLiteral("pkexec"), {checkBootCommand()});
+    }
+    if (bootProc.waitForFinished(2500) && bootProc.exitStatus() == QProcess::NormalExit && bootProc.exitCode() == 0) {
         m_bootStatusOk = true;
         m_bootStatusText = QString::fromUtf8(bootProc.readAllStandardOutput()).trimmed();
     } else {
@@ -753,5 +817,10 @@ void FirstBootBackend::finishSetup(const QString &timezone,
 
 void FirstBootBackend::skipSetup()
 {
+    if (QFileInfo::exists(systemDoneFile())) {
+        markUserCompleted();
+        Q_EMIT setupFinished();
+        return;
+    }
     finishSetup(QString(), QString(), QString());
 }

@@ -73,7 +73,7 @@ int main(int argc, char *argv[])
     const QStringList args = app.arguments();
     const QString bootstrapTarget = bootstrapTargetFromArgs(args);
 
-    ToolsBackend backend;
+    ToolsBackend backend(!bootstrapTarget.isEmpty());
     QQmlApplicationEngine engine;
     engine.setInitialProperties({
         {QStringLiteral("backend"), QVariant::fromValue(&backend)},

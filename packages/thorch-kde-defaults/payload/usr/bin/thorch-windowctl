@@ -47,16 +47,16 @@ fi
   exit 1
 }
 
-json_string() {
-  "${python_command}" -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$1"
-}
-
 install -d -m 0700 "${runtime_dir}"
 
-command_json="$(json_string "${command_name}")"
-target_id_json="$(json_string "${target_id}")"
-top_output_json="$(json_string "${top_output}")"
-bottom_output_json="$(json_string "${bottom_output}")"
+mapfile -t encoded_json < <(
+  "${python_command}" -c 'import json, sys; [print(json.dumps(a)) for a in sys.argv[1:]]' \
+    "${command_name}" "${target_id}" "${top_output}" "${bottom_output}"
+)
+command_json="${encoded_json[0]}"
+target_id_json="${encoded_json[1]}"
+top_output_json="${encoded_json[2]}"
+bottom_output_json="${encoded_json[3]}"
 
 cat >"${script_path}" <<EOF
 "use strict";
@@ -511,7 +511,15 @@ loaded="$(timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadS
   echo "KWin could not load the Thorch window action script." >&2
   exit 1
 }
-timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null
+if [[ "${loaded}" =~ ^[0-9]+$ ]]; then
+  timeout 5s qdbus6 org.kde.KWin "/Scripting/Script${loaded}" org.kde.kwin.Script.run >/dev/null 2>&1 || \
+    timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null
+else
+  timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null
+fi
+if [[ "${command_name}" != watch-next-* ]]; then
+  timeout 5s qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "${script_id}" >/dev/null 2>&1 || true
+fi
 
 case "${command_name}" in
   move-active-top) echo "Moving the active window to ${top_output}." ;;

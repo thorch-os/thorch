@@ -39,7 +39,10 @@ grep -Fqx 'Exec=/usr/lib/thorch-bottom-shell' "${autostart_desktop}" ||
 [[ -x "${ctl_script}" ]] || fail "thorch-bottom-shell-ctl must be executable"
 bash -n "${ctl_script}" || fail "thorch-bottom-shell-ctl has bash syntax errors"
 [[ -x "${themectl_script}" ]] || fail "thorch-themectl must be executable"
-python3 -m py_compile "${themectl_script}" || fail "thorch-themectl has syntax errors"
+PYTHONPYCACHEPREFIX="${tmp}/pycache" python3 -m py_compile "${themectl_script}" || fail "thorch-themectl has syntax errors"
+screenshot_script="${kde_dir}/payload/usr/bin/thorch-screenshot"
+[[ -x "${screenshot_script}" ]] || fail "thorch-screenshot must be executable"
+PYTHONPYCACHEPREFIX="${tmp}/pycache" python3 -m py_compile "${screenshot_script}" || fail "thorch-screenshot has syntax errors"
 
 # Verify 3-theme color schemes & touch defaults
 for scheme in ThorchSlateDark.colors ThorchPaperLight.colors ThorchOLED.colors; do
@@ -132,11 +135,12 @@ printf '%s\n' "${status_json}" | grep -Fq '"theme": "paper-light"' ||
 printf '%s\n' "${status_json}" | grep -Fq '"accent": "#F45D48"' ||
   fail "thorch-themectl status-json missing accent: ${status_json}"
 
-# Also verify the plasma-apply-colorscheme branch (used_plasma=True) writes Name/ColorScheme cleanly
+# Also verify the plasma-apply-colorscheme branch splits scheme + accent calls and repairs corrupted palettes
 fake_bin="${tmp}/fake-bin"
 mkdir -p "${fake_bin}"
-cat >"${fake_bin}/plasma-apply-colorscheme" <<'EOF'
+cat >"${fake_bin}/plasma-apply-colorscheme" <<EOF
 #!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${tmp}/plasma-apply.log"
 exit 0
 EOF
 chmod 0755 "${fake_bin}/plasma-apply-colorscheme"
@@ -144,11 +148,19 @@ PATH="${fake_bin}:${PATH}" \
 DBUS_SESSION_BUS_ADDRESS="unix:path=${tmp}/nonexistent-bus" \
 THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
 XDG_CONFIG_HOME="${theme_cfg}" \
-  "${themectl_script}" set-theme slate-dark
-grep -Fqx 'ColorScheme=ThorchSlateDark' "${theme_cfg}/kdeglobals" ||
+  "${themectl_script}" set-theme oled-black
+grep -Fqx 'ThorchOLED' "${tmp}/plasma-apply.log" ||
+  fail "thorch-themectl did not invoke plasma-apply-colorscheme with standalone scheme argument"
+grep -Fqx -- '--accent-color #F45D48' "${tmp}/plasma-apply.log" ||
+  fail "thorch-themectl did not invoke plasma-apply-colorscheme with standalone --accent-color argument"
+grep -Fqx 'ColorScheme=ThorchOLED' "${theme_cfg}/kdeglobals" ||
   fail "thorch-themectl plasma branch did not update ColorScheme"
-grep -Fqx 'Name=Thorch Slate Dark' "${theme_cfg}/kdeglobals" ||
+grep -Fqx 'Name=Thorch OLED' "${theme_cfg}/kdeglobals" ||
   fail "thorch-themectl plasma branch did not update Name"
+grep -Fqx 'BackgroundNormal=0,0,0' "${theme_cfg}/kdeglobals" ||
+  fail "thorch-themectl did not repair [Colors:Window] BackgroundNormal to OLED black"
+grep -Fqx 'gtk-application-prefer-dark-theme=1' "${theme_cfg}/gtk-3.0/settings.ini" ||
+  fail "thorch-themectl did not sync GTK3 dark preference"
 
 # Verify legacy mobile panel + 1-44 floating org.thorch.controlcenter cleanup + touch defaults
 fake_root="${tmp}/root"

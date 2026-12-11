@@ -9,7 +9,7 @@ Item {
     property string valueText: "0"
     property string unitText: ""
     property string labelText: "METRIC"
-    property real progress: 0.0
+    property real progress: 0
     property color accentColor: "#3B82F6"
     property color trackColor: "#242B35"
     property color valueColor: "#F2F5F9"
@@ -17,48 +17,46 @@ Item {
 
     implicitWidth: 82
     implicitHeight: 96
-
     onProgressChanged: ringCanvas.requestPaint()
     onAccentColorChanged: ringCanvas.requestPaint()
     onTrackColorChanged: ringCanvas.requestPaint()
 
     Item {
         id: ringBox
+
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width - 6, parent.height - 20)
+        width: Math.max(0, Math.min(parent.width - 6, parent.height - 20))
         height: width
 
         Canvas {
             id: ringCanvas
+
             anchors.fill: parent
             renderStrategy: Canvas.Cooperative
-
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
-
             onPaint: {
                 const ctx = getContext("2d");
                 const w = width;
                 const h = height;
                 ctx.reset();
                 ctx.clearRect(0, 0, w, h);
-
                 const cx = w / 2;
                 const cy = h / 2;
                 const lineW = Math.max(4, Math.round(w * 0.095));
                 const radius = (Math.min(w, h) - lineW) / 2 - 2;
-                const startAngle = -Math.PI / 2;
-                const clamped = Math.max(0.0, Math.min(1.0, root.progress));
+                if (radius <= 0)
+                    return;
 
+                const startAngle = -Math.PI / 2;
+                const clamped = Math.max(0, Math.min(1, root.progress));
                 ctx.lineCap = "round";
                 ctx.lineWidth = lineW;
-
                 ctx.beginPath();
                 ctx.strokeStyle = root.trackColor;
                 ctx.arc(cx, cy, radius, 0, Math.PI * 2);
                 ctx.stroke();
-
                 if (clamped > 0.01) {
                     ctx.beginPath();
                     ctx.strokeStyle = root.accentColor;

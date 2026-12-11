@@ -247,10 +247,10 @@ index 00ae6de..0fbd57b 100644
 +        QQC2.ComboBox {
 +            id: panelHeight
 +            Kirigami.FormData.label: i18n("Keyboard height:")
-+            model: [i18n("65% (Compact)"), i18n("50% (Slim)"), i18n("80% (Tall)"), i18n("100% (Full)")]
-+            currentIndex: kcm.panelHeightPercent === 50 ? 1 : kcm.panelHeightPercent === 80 ? 2 : kcm.panelHeightPercent === 100 ? 3 : 0
++            model: [i18n("50% (Slim)"), i18n("65% (Compact)"), i18n("80% (Tall)"), i18n("100% (Full)")]
++            currentIndex: kcm.panelHeightPercent === 50 ? 0 : kcm.panelHeightPercent === 80 ? 2 : kcm.panelHeightPercent === 100 ? 3 : 1
 +
-+            onActivated: kcm.panelHeightPercent = [65, 50, 80, 100][currentIndex]
++            onActivated: kcm.panelHeightPercent = [50, 65, 80, 100][currentIndex]
 +        }
 +
 +        QQC2.ComboBox {
@@ -292,7 +292,7 @@ diff --git a/src/inputpanelwindow.cpp b/src/inputpanelwindow.cpp
 index 098fd69..c26ef5b 100644
 --- a/src/inputpanelwindow.cpp
 +++ b/src/inputpanelwindow.cpp
-@@ -8,10 +8,18 @@
+@@ -8,10 +8,21 @@
  #include "inputpanelwindow.h"
  
  #include "inputpanelintegration.h"
@@ -306,12 +306,15 @@ index 098fd69..c26ef5b 100644
 +#include <QDBusVariant>
 +#include <QDir>
 +#include <QFile>
++#include <QGuiApplication>
++#include <QInputMethod>
  #include <QProcess>
++#include <QScreen>
 +#include <QTimer>
  #include <qnamespace.h>
  
  InputPanelWindow::InputPanelWindow(QWindow *parent)
-@@ -46,6 +54,67 @@ void InputPanelWindow::showSettings()
+@@ -46,6 +57,76 @@ void InputPanelWindow::showSettings()
      }
  }
  
@@ -326,21 +329,28 @@ index 098fd69..c26ef5b 100644
 +            << QStringLiteral("active")
 +            << QVariant::fromValue(QDBusVariant(false));
 +    QDBusConnection::sessionBus().asyncCall(setCall);
++    if (auto *im = QGuiApplication::inputMethod()) {
++        im->setVisible(false);
++    }
 +    hide();
 +}
 +
 +void InputPanelWindow::swapPanelOutput()
 +{
-+    QString current = PlasmaKeyboardSettings::self()->panelOutput().trimmed();
++    const QString configured = PlasmaKeyboardSettings::self()->panelOutput().trimmed();
++    QString current;
++    if (QScreen *currentScreen = screen()) {
++        current = currentScreen->name().trimmed();
++    }
 +    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
-+    if (!runtimeDir.isEmpty()) {
++    if (current.isEmpty() && !runtimeDir.isEmpty()) {
 +        QFile file(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
 +        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-+            const QString runtimeVal = QString::fromUtf8(file.readAll()).trimmed();
-+            if (!runtimeVal.isEmpty()) {
-+                current = runtimeVal;
-+            }
++            current = QString::fromUtf8(file.readAll()).trimmed();
 +        }
++    }
++    if (current.isEmpty()) {
++        current = configured;
 +    }
 +    const QString next = (current == QLatin1StringView("DSI-2"))
 +        ? QStringLiteral("DSI-1")
@@ -353,8 +363,10 @@ index 098fd69..c26ef5b 100644
 +            out.write(next.toUtf8() + '\n');
 +        }
 +    }
-+    PlasmaKeyboardSettings::self()->setPanelOutput(next);
-+    PlasmaKeyboardSettings::self()->save();
++    if (configured.compare(QLatin1StringView("auto"), Qt::CaseInsensitive) != 0) {
++        PlasmaKeyboardSettings::self()->setPanelOutput(next);
++        PlasmaKeyboardSettings::self()->save();
++    }
 +
 +    QDBusMessage hideCall = QDBusMessage::createMethodCall(
 +        QStringLiteral("org.kde.KWin"),
@@ -635,9 +647,9 @@ index 3c31aef..47c543b 100644
 -    // Always have the keyboard panel be 30% of the screen height, or 150px (whichever is larger)
 -    readonly property real targetKeyboardHeight: Math.max(Screen.height * 0.3, 150)
 +    // Thorch uses the lower panel as a dedicated keyboard surface by default.
-+    // The top display owns Plasma's desktop panel; size against usable area
-+    // so full-height mode does not sit behind it.
-+    readonly property real thorchAvailableScreenHeight: Screen.name === "DSI-2"
++    // Respect desktopAvailableHeight on every display so full-height mode does
++    // not collide with the top desktop panel or bottom status bar.
++    readonly property real thorchAvailableScreenHeight: Screen.desktopAvailableHeight > 0
 +        ? Screen.desktopAvailableHeight
 +        : Screen.height
 +    readonly property real thorchHeightCap: Screen.name === "DSI-2"
@@ -661,7 +673,7 @@ index 3c31aef..47c543b 100644
      }
  
      // Calculate width based on the height so that the keyboard height is always targetKeyboardHeight
-@@ -130,12 +141,15 @@ KeyboardStyle {
+@@ -130,13 +141,16 @@ KeyboardStyle {
                  text: control.displayText
                  color: theme.keyTextColor
                  horizontalAlignment: Text.AlignHCenter
@@ -676,8 +688,10 @@ index 3c31aef..47c543b 100644
                      family: theme.fontFamily
 -                    weight: Font.Light
 -                    pixelSize: 60 * scaleHint
+-                    capitalization: control.uppercased ? Font.AllUppercase : Font.MixedCase
 +                    weight: control.functionKey ? Font.Medium : Font.DemiBold
 +                    pixelSize: 44 * scaleHint
-                     capitalization: control.uppercased ? Font.AllUppercase : Font.MixedCase
++                    capitalization: (!control.functionKey && control.displayText.length === 1 && control.uppercased) ? Font.AllUppercase : Font.MixedCase
                  }
              }
+             states: [

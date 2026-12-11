@@ -3,7 +3,7 @@
 pkgname=thorch-inputplumber
 epoch=1
 pkgver=0.86.0
-pkgrel=4
+pkgrel=5
 pkgdesc='Input router and Steam Deck virtual gamepad mapping for AYN Thor'
 arch=(aarch64)
 url='https://github.com/ShadowBlip/InputPlumber'

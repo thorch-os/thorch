@@ -7,12 +7,6 @@ import org.thorch.controlcenter 1.0
 
 Window {
     id: barWindow
-    width: 620
-    height: 28
-    visible: false
-    color: "transparent"
-    title: "Thorch Status Bar"
-    flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
 
     property var backend: thorchShell.backend
 
@@ -31,6 +25,13 @@ Window {
         }
     }
 
+    width: 620
+    height: 28
+    visible: false
+    color: "transparent"
+    title: "Thorch Status Bar"
+    flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+
     Rectangle {
         anchors.fill: parent
         color: Qt.rgba(barWindow.backend.surfaceCanvas.r, barWindow.backend.surfaceCanvas.g, barWindow.backend.surfaceCanvas.b, 0.95)
@@ -46,10 +47,11 @@ Window {
         // Swipe down anywhere on the status bar or tap to summon the Control Center overlay.
         MouseArea {
             id: swipeArea
-            anchors.fill: parent
+
             property real startY: 0
             property bool triggered: false
 
+            anchors.fill: parent
             onPressed: function (mouse) {
                 startY = mouse.y;
                 triggered = false;
@@ -61,9 +63,8 @@ Window {
                 }
             }
             onClicked: function (mouse) {
-                if (!triggered) {
+                if (!triggered)
                     thorchShell.toggleOverlay();
-                }
             }
         }
 
@@ -97,6 +98,7 @@ Window {
 
                     Text {
                         id: perfBadgeText
+
                         anchors.centerIn: parent
                         text: barWindow.perfShort(barWindow.backend.perfProfile)
                         color: barWindow.backend.isLightTheme ? barWindow.backend.accentColor : barWindow.backend.textPrimary
@@ -125,9 +127,31 @@ Window {
 
                     Text {
                         id: mouseText
+
                         anchors.centerIn: parent
                         text: "MOUSE"
                         color: barWindow.backend.textPrimary
+                        font.pixelSize: 9
+                        font.bold: true
+                    }
+                }
+
+                Rectangle {
+                    visible: barWindow.backend.caffeineEnabled
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 18
+                    width: awakeText.implicitWidth + 10
+                    radius: 9
+                    color: barWindow.backend.accentSoftColor
+                    border.color: barWindow.backend.accentColor
+                    border.width: 1
+
+                    Text {
+                        id: awakeText
+
+                        anchors.centerIn: parent
+                        text: "AWAKE"
+                        color: barWindow.backend.isLightTheme ? barWindow.backend.accentColor : barWindow.backend.textPrimary
                         font.pixelSize: 9
                         font.bold: true
                     }
@@ -180,7 +204,7 @@ Window {
                     height: 13
                     name: barWindow.backend.wifiConnected ? "wifi" : "wifi-off"
                     iconColor: barWindow.backend.wifiConnected ? barWindow.backend.textPrimary : barWindow.backend.textMuted
-                    opacity: barWindow.backend.wifiConnected ? 1.0 : (barWindow.backend.wifiEnabled ? 0.65 : 0.35)
+                    opacity: barWindow.backend.wifiConnected ? 1 : (barWindow.backend.wifiEnabled ? 0.65 : 0.35)
                 }
 
                 GlyphIcon {
@@ -211,7 +235,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             height: 6
                             radius: 1
-                            width: Math.max(2, Math.round((parent.width - 4) * Math.max(0, Math.min(100, barWindow.backend.batteryPercent)) / 100.0))
+                            width: Math.max(2, Math.round((parent.width - 4) * Math.max(0, Math.min(100, barWindow.backend.batteryPercent)) / 100))
                             color: barWindow.backend.batteryCharging ? "#10B981" : (barWindow.backend.batteryPercent <= 15 ? "#EF4444" : barWindow.backend.textPrimary)
                         }
                     }

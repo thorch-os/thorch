@@ -5,18 +5,17 @@ import QtQuick
 
 Canvas {
     id: root
+
     property string name: "perf"
     property color iconColor: "#f3f6fc"
 
     implicitWidth: 20
     implicitHeight: 20
     renderStrategy: Canvas.Cooperative
-
     onNameChanged: requestPaint()
     onIconColorChanged: requestPaint()
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
-
     onPaint: {
         const ctx = getContext("2d");
         const w = width;
@@ -27,10 +26,9 @@ Canvas {
         ctx.fillStyle = root.iconColor;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        const s = Math.min(w, h) / 24.0;
+        const s = Math.min(w, h) / 24;
         ctx.scale(s, s);
-        ctx.lineWidth = 2.0;
-
+        ctx.lineWidth = 2;
         switch (root.name) {
         case "wifi":
             ctx.beginPath();
@@ -127,7 +125,7 @@ Canvas {
                 ctx.save();
                 ctx.translate(12 + Math.cos(a) * 5.8, 12 + Math.sin(a) * 5.8);
                 ctx.rotate(a + 0.5);
-                ctx.scale(1.0, 0.55);
+                ctx.scale(1, 0.55);
                 ctx.beginPath();
                 ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
                 ctx.stroke();
@@ -137,8 +135,8 @@ Canvas {
         case "temp":
             ctx.beginPath();
             ctx.arc(12, 16.8, 3.3, Math.PI * 0.72, Math.PI * 2.28);
-            ctx.lineTo(14.0, 5.2);
-            ctx.arc(12, 5.2, 2.0, 0, Math.PI, true);
+            ctx.lineTo(14, 5.2);
+            ctx.arc(12, 5.2, 2, 0, Math.PI, true);
             ctx.closePath();
             ctx.stroke();
             ctx.beginPath();
@@ -189,13 +187,13 @@ Canvas {
             break;
         case "snap-left":
             ctx.beginPath();
-            ctx.roundedRect(3.5, 4.5, 17, 15, 2.0, 2.0);
+            ctx.roundedRect(3.5, 4.5, 17, 15, 2, 2);
             ctx.stroke();
             ctx.fillRect(4.5, 5.5, 7.5, 13);
             break;
         case "snap-right":
             ctx.beginPath();
-            ctx.roundedRect(3.5, 4.5, 17, 15, 2.0, 2.0);
+            ctx.roundedRect(3.5, 4.5, 17, 15, 2, 2);
             ctx.stroke();
             ctx.fillRect(12, 5.5, 7.5, 13);
             break;
@@ -249,13 +247,13 @@ Canvas {
             break;
         case "sun":
             ctx.beginPath();
-            ctx.arc(12, 12, 4.0, 0, Math.PI * 2);
+            ctx.arc(12, 12, 4, 0, Math.PI * 2);
             ctx.stroke();
             for (let i = 0; i < 8; i++) {
                 const a = (i * Math.PI) / 4;
                 ctx.beginPath();
                 ctx.moveTo(12 + Math.cos(a) * 6.5, 12 + Math.sin(a) * 6.5);
-                ctx.lineTo(12 + Math.cos(a) * 9.0, 12 + Math.sin(a) * 9.0);
+                ctx.lineTo(12 + Math.cos(a) * 9, 12 + Math.sin(a) * 9);
                 ctx.stroke();
             }
             break;
@@ -263,7 +261,7 @@ Canvas {
             for (let row = 0; row < 3; row++) {
                 for (let col = 0; col < 3; col++) {
                     ctx.beginPath();
-                    ctx.roundedRect(4.5 + col * 5.6, 4.5 + row * 5.6, 3.6, 3.6, 1.0, 1.0);
+                    ctx.roundedRect(4.5 + col * 5.6, 4.5 + row * 5.6, 3.6, 3.6, 1, 1);
                     ctx.fill();
                 }
             }
@@ -288,7 +286,7 @@ Canvas {
         case "tools":
             ctx.beginPath();
             ctx.moveTo(14.5, 4.5);
-            ctx.arc(15.5, 8.5, 4.0, -Math.PI * 0.4, Math.PI * 1.15);
+            ctx.arc(15.5, 8.5, 4, -Math.PI * 0.4, Math.PI * 1.15);
             ctx.lineTo(6.5, 19.5);
             ctx.lineTo(4.5, 17.5);
             ctx.lineTo(12.2, 9.8);
@@ -320,13 +318,13 @@ Canvas {
         case "sleep":
             ctx.beginPath();
             ctx.arc(13.2, 12, 7.2, Math.PI * 0.35, Math.PI * 1.75);
-            ctx.arc(16.0, 9.8, 5.6, Math.PI * 1.55, Math.PI * 0.55, true);
+            ctx.arc(16, 9.8, 5.6, Math.PI * 1.55, Math.PI * 0.55, true);
             ctx.closePath();
             ctx.stroke();
             break;
         case "deck":
             ctx.beginPath();
-            ctx.roundedRect(3, 6.5, 18, 11, 3.0, 3.0);
+            ctx.roundedRect(3, 6.5, 18, 11, 3, 3);
             ctx.stroke();
             ctx.beginPath();
             ctx.moveTo(7.5, 10);
@@ -336,7 +334,7 @@ Canvas {
             ctx.stroke();
             ctx.beginPath();
             ctx.arc(15.5, 10.6, 1.1, 0, Math.PI * 2);
-            ctx.arc(17.7, 13.0, 1.1, 0, Math.PI * 2);
+            ctx.arc(17.7, 13, 1.1, 0, Math.PI * 2);
             ctx.fill();
             break;
         case "vitals":
@@ -384,6 +382,113 @@ Canvas {
             ctx.beginPath();
             ctx.moveTo(15, 15);
             ctx.lineTo(19.5, 19.5);
+            ctx.stroke();
+            break;
+        case "caffeine":
+            // Coffee cup + steam lines
+            ctx.beginPath();
+            ctx.roundedRect(4.5, 10, 11.5, 8.5, 2.2, 2.2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(16.2, 13.8, 2.6, -Math.PI * 0.5, Math.PI * 0.5);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(8, 6.8);
+            ctx.lineTo(8, 4.4);
+            ctx.moveTo(12, 6.8);
+            ctx.lineTo(12, 4.4);
+            ctx.stroke();
+            break;
+        case "hz":
+            // Refresh cycle / wave icon
+            ctx.beginPath();
+            ctx.arc(12, 12, 7.6, Math.PI * 0.15, Math.PI * 1.68);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(16.6, 5.2);
+            ctx.lineTo(19.4, 8);
+            ctx.lineTo(15.5, 9);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(8.5, 13.5);
+            ctx.lineTo(11, 9.5);
+            ctx.lineTo(13, 14.5);
+            ctx.lineTo(15.5, 10.5);
+            ctx.stroke();
+            break;
+        case "kb-screen":
+            // Dual-screen swap icon
+            ctx.beginPath();
+            ctx.roundedRect(4, 3.8, 16, 6.6, 1.8, 1.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.roundedRect(4, 13.6, 16, 6.6, 1.8, 1.8);
+            ctx.stroke();
+            ctx.fillRect(7.5, 16, 9, 1.8);
+            break;
+        case "mic":
+            ctx.beginPath();
+            ctx.roundedRect(9, 4, 6, 10, 3, 3);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 12, 6.2, 0, Math.PI);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(12, 18.2);
+            ctx.lineTo(12, 21);
+            ctx.moveTo(8.8, 21);
+            ctx.lineTo(15.2, 21);
+            ctx.stroke();
+            break;
+        case "mic-off":
+            ctx.beginPath();
+            ctx.roundedRect(9, 4, 6, 10, 3, 3);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 12, 6.2, 0, Math.PI);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(12, 18.2);
+            ctx.lineTo(12, 21);
+            ctx.moveTo(4.5, 4.5);
+            ctx.lineTo(19.5, 19.5);
+            ctx.stroke();
+            break;
+        case "nightlight":
+            // Warm half-moon with soft glow rays
+            ctx.beginPath();
+            ctx.arc(11.5, 12.2, 6.8, Math.PI * 0.3, Math.PI * 1.72);
+            ctx.arc(14.5, 10, 5.2, Math.PI * 1.55, Math.PI * 0.55, true);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(17.5, 6.5, 1.2, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        case "airplane":
+            ctx.beginPath();
+            ctx.moveTo(12, 3.5);
+            ctx.lineTo(12, 20.5);
+            ctx.moveTo(4.2, 11.2);
+            ctx.lineTo(12, 8.6);
+            ctx.lineTo(19.8, 11.2);
+            ctx.moveTo(8.5, 19.5);
+            ctx.lineTo(12, 17.5);
+            ctx.lineTo(15.5, 19.5);
+            ctx.stroke();
+            break;
+        case "camera":
+            ctx.beginPath();
+            ctx.roundedRect(3.5, 7, 17, 12, 2.5, 2.5);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(8, 7);
+            ctx.lineTo(9.5, 4.8);
+            ctx.lineTo(14.5, 4.8);
+            ctx.lineTo(16, 7);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(12, 13, 3.2, 0, Math.PI * 2);
             ctx.stroke();
             break;
         }

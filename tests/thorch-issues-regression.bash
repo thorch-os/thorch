@@ -28,8 +28,8 @@ gc_patch="${kwin_dir}/0003-gamecontroller-reconcile-usage-count-from-proc.patch"
 [[ -f "${gc_patch}" ]] || fail "Issue #35 KWin gamecontroller patch missing"
 grep -q '0003-gamecontroller-reconcile-usage-count-from-proc.patch' "${kwin_dir}/PKGBUILD" ||
   fail "Issue #35 patch not wired into thorch-kwin PKGBUILD"
-grep -q 'matches!(name, "InputPlumber Keyboard")' "${bsp_dir}/inputd/thorch-inputd.rs" ||
-  fail "Issue #35 thorch-inputd can_grab_device may grab non-keyboard devices"
+grep -q 'matches!(name, "InputPlumber Keyboard" | "gpio-keys" | "pmic_resin")' "${bsp_dir}/inputd/thorch-inputd.rs" ||
+  fail "Issue #35 thorch-inputd can_grab_device may grab gamepad or system devices"
 
 # Issue #36: KDE activity wallpaper + portal on first launch
 grep -qx 'currentActivity=13154e3b-b7ed-4b2c-84d5-5928e5cad640' "${kde_dir}/payload/etc/skel/.config/kactivitymanagerdrc" ||

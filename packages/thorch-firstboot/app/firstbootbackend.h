@@ -133,6 +133,8 @@ private:
 
     QFileSystemWatcher m_themeWatcher;
     QTimer m_themeReloadTimer;
+    QTimer m_topBrightTimer;
+    QTimer m_botBrightTimer;
     QString m_kdeglobalsPath;
     QString m_themeId = QStringLiteral("slate-dark");
     bool m_isLightTheme = false;

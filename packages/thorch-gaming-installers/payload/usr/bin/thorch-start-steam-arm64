@@ -226,7 +226,8 @@ fi
 repair_steam_install
 
 configure_mangohud
-export LD_LIBRARY_PATH="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu"
+steam_ld_library_path="${steam_root}/steamrtarm64:${steam_root}/lib/aarch64-linux-gnu"
+export LD_LIBRARY_PATH="${steam_ld_library_path}"
 build_runtime_path
 if [[ -z "${DISPLAY:-}" ]]; then
   for xsock in /tmp/.X11-unix/X*; do
@@ -311,10 +312,10 @@ if command -v gamescope >/dev/null 2>&1 && [[ "${use_gamescope}" == 1 ]]; then
     elif gamescope_supports_option "--use-rotation-shader"; then
       gamescope_args+=(--use-rotation-shader)
     fi
-    run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" env -u WAYLAND_DISPLAY gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"
+    run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" env -u WAYLAND_DISPLAY gamescope "${gamescope_args[@]}" -- env "LD_LIBRARY_PATH=${steam_ld_library_path}" ./steam "${steam_args[@]}" "$@"
     exit $?
   fi
-  run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" gamescope "${gamescope_args[@]}" -- ./steam "${steam_args[@]}" "$@"
+  run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" gamescope "${gamescope_args[@]}" -- env "LD_LIBRARY_PATH=${steam_ld_library_path}" ./steam "${steam_args[@]}" "$@"
   exit $?
 fi
 

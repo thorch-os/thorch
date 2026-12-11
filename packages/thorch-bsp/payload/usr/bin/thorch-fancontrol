@@ -203,7 +203,7 @@ detect_temp_sensors() {
     [[ -r "${zone}/temp" ]] || continue
     type="$(read_first_line "${zone}/type")"
     case "${type}" in
-      pm8550-thermal|pm8550b-thermal|pm8550ve-thermal|battery)
+      pm*-thermal|battery)
         continue
         ;;
     esac
@@ -261,7 +261,7 @@ write_pwm() {
   local value="$1"
 
   require_uint_range "fan PWM" "${value}" 0 255
-  printf '%s\n' "${value}" > "${fan_pwm_path}" || die "failed to write ${fan_pwm_path}"
+  printf '%s\n' "${value}" > "${fan_pwm_path}" || return 1
 }
 
 set_sleep_charging_pwm() {
@@ -316,13 +316,25 @@ fan_speed_for_temp() {
 }
 
 apply_current_pwm() {
-  local force="${1:-0}" temp temp_source bucket speed
+  local force="${1:-0}" fatal="${2:-1}" temp temp_source bucket speed
 
-  read -r temp temp_source < <(read_control_temp) || die "no readable fan temperature sensors"
+  if ! read -r temp temp_source < <(read_control_temp); then
+    if [[ "${fatal}" == "1" ]]; then
+      die "no readable fan temperature sensors"
+    fi
+    warn "transient sensor read failure; retrying next poll"
+    return 0
+  fi
   read -r bucket speed < <(fan_speed_for_temp "${temp}")
 
   if [[ "${force}" == "1" || "${bucket}" != "${last_bucket}" ]]; then
-    write_pwm "${speed}"
+    if ! write_pwm "${speed}"; then
+      if [[ "${fatal}" == "1" ]]; then
+        die "failed to write ${fan_pwm_path}"
+      fi
+      warn "transient failure writing ${fan_pwm_path}; retrying next poll"
+      return 0
+    fi
     last_bucket="${bucket}"
     log "temperature ${temp} mC, setting fan PWM ${speed}"
   fi
@@ -353,26 +365,29 @@ print_status() {
 run_once() {
   load_config
   prepare_runtime || die "fan PWM or thermal sensors not available"
-  set_control 1 || die "failed to enable manual fan control"
+  # pwm-fan mode 3 (pwm_disable_reg_disable) powers off the 5V fan boost rail at PWM 0
+  set_control 3 || set_control 1 || die "failed to enable manual fan control"
   set_sleep_charging_pwm
-  apply_current_pwm 1
+  apply_current_pwm 1 1
 }
 
 cleanup_daemon() {
-  set_control 0 >/dev/null 2>&1 || true
+  # Leave pwm-fan enabled in mode 3 (idle off) instead of mode 0 (hard-disabled)
+  write_pwm 0 >/dev/null 2>&1 || true
+  set_control 3 >/dev/null 2>&1 || true
 }
 
 run_daemon() {
   load_config
   prepare_runtime_with_wait || die "fan PWM or thermal sensors not available"
-  set_control 1 || die "failed to enable manual fan control"
+  set_control 3 || set_control 1 || die "failed to enable manual fan control"
   set_sleep_charging_pwm
   trap cleanup_daemon EXIT
   trap 'exit 0' HUP INT QUIT ABRT TERM
 
   log "starting ${profile} fan profile"
   while true; do
-    apply_current_pwm
+    apply_current_pwm 0 0
     sleep "${poll_seconds}"
   done
 }

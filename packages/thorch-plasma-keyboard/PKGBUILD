@@ -8,7 +8,7 @@ pkgname=thorch-plasma-keyboard
 _upstream=plasma-keyboard
 epoch=1
 pkgver=6.8.4
-pkgrel=4
+pkgrel=5
 pkgdesc='Thorch-tuned Plasma on-screen keyboard (compact bottom-display layout & chords)'
 arch=(aarch64)
 url='https://invent.kde.org/plasma/plasma-keyboard'
@@ -48,8 +48,8 @@ source=(
 )
 sha256sums=(
   '8f18f37ea125fc27e0bf5db7f7c8cc05f936a50de184b5297eabbe52a5bd966e'
-  '5dd2a7a6c54be6ce8eb74847a8b713ab64d09416d73c028dded6b737b18cd03a'
-  'c0625521a4fc2636d27a3256bae19eb59015f170d4cd595ac71fd219a76668fc'
+  'a7a9fc20fe7b443e697246571e7feb3b114414ab9ff0ca8a05defc7126a4eb75'
+  '6c5ecbb6616afb15b63da37a61b5211d8c1c54573751528dd90e65aa328ece78'
   'e0805b8306bcadc9a166e531a887ee82b0a9606653611f442e477635a3cbf7b0'
 )
 

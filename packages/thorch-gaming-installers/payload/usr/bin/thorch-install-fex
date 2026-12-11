@@ -76,23 +76,42 @@ templates = tuple(filter(None, (
     pathlib.Path("/usr/share/thorch/fex-emu/Config.json"),
 )))
 
+template = next((candidate for candidate in templates if candidate.exists()), None)
+template_data = {}
+if template is not None:
+    try:
+        template_data = json.loads(template.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"Invalid packaged FEX config {template}: {exc}")
+
 if path.exists():
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise SystemExit(f"Refusing to overwrite invalid user FEX config {path}: {exc}")
 else:
-    template = next((candidate for candidate in templates if candidate.exists()), None)
-    try:
-        data = json.loads(template.read_text(encoding="utf-8")) if template else {}
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"Invalid packaged FEX config {template}: {exc}")
+    data = template_data
 
 if not isinstance(data, dict):
     raise SystemExit(f"Invalid user FEX config {path}: top level must be an object")
 config = data.setdefault("Config", {})
 if not isinstance(config, dict):
     raise SystemExit(f"Invalid user FEX config {path}: Config must be an object")
+
+# Always merge packaged SM8550 template defaults without overriding existing user keys
+# (FEXRootFSFetcher creates a minimal Config.json before write_fex_config_defaults runs).
+if isinstance(template_data, dict):
+    tpl_cfg = template_data.get("Config", {})
+    if isinstance(tpl_cfg, dict):
+        for key, value in tpl_cfg.items():
+            if key != "RootFS":
+                config.setdefault(key, value)
+    tpl_thunks = template_data.get("ThunksDB", {})
+    if isinstance(tpl_thunks, dict):
+        thunks_pre = data.setdefault("ThunksDB", {})
+        if isinstance(thunks_pre, dict):
+            for key, value in tpl_thunks.items():
+                thunks_pre.setdefault(key, value)
 
 # Migrate only Thorch-managed placeholder/relative selections. Preserve an
 # explicit user-selected rootfs and every unrelated FEX tuning choice.
@@ -279,8 +298,15 @@ restart_binfmt
 
 legacy_config_dst="${HOME}/.fex-emu"
 xdg_config_dst="${XDG_CONFIG_HOME:-${HOME}/.config}/fex-emu"
+mkdir -p "${legacy_config_dst}"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"${legacy_config_dst}/.thorch-install-fex.lock"
+  if ! flock -n 9; then
+    echo "Another FEX setup process is already running; waiting for it to finish..." >&2
+    flock 9
+  fi
+fi
 if [[ ! -e "${legacy_config_dst}/Config.json" && -e "${xdg_config_dst}/Config.json" ]]; then
-  mkdir -p "${legacy_config_dst}"
   cp -a "${xdg_config_dst}/." "${legacy_config_dst}/"
 fi
 

@@ -12,15 +12,17 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
  namespace KWin
  {
  
-@@ -26,8 +28,9 @@
+@@ -26,8 +28,11 @@
      : WaylandWindow(panelSurface->surface())
      , m_panelSurface(panelSurface)
  {
 -    setOutput(workspace()->activeOutput());
 -    setMoveResizeOutput(workspace()->activeOutput());
 +    const auto panelOutput = inputPanelOutput();
-+    setOutput(panelOutput);
-+    setMoveResizeOutput(panelOutput);
++    if (panelOutput) {
++        setOutput(panelOutput);
++        setMoveResizeOutput(panelOutput);
++    }
      setSkipSwitcher(true);
      setSkipPager(true);
      setSkipTaskbar(true);
@@ -60,12 +62,15 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
  void InputPanelV1Window::resetPosition()
  {
      Q_ASSERT(!isDeleted());
-@@ -104,12 +136,14 @@
+@@ -104,12 +138,17 @@
          // maliit creates a fullscreen overlay so use the input shape as the window geometry.
          m_windowGeometry = surface()->input().boundingRect();
  
 -        const auto activeOutput = workspace()->activeOutput();
 +        const auto panelOutput = inputPanelOutput();
++        if (!panelOutput) {
++            return;
++        }
 +        setOutput(panelOutput);
 +        setMoveResizeOutput(panelOutput);
          RectF availableArea;
@@ -78,7 +83,7 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
          }
  
          RectF geo = m_windowGeometry;
-@@ -118,7 +152,7 @@
+@@ -118,7 +157,7 @@
          if (geo.width() < availableArea.width()) {
              geo.moveHorizontalCenter(availableArea.horizontalCenter());
          } else { // otherwise align to be centred within the screen

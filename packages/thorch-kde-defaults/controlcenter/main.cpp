@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QLockFile>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -136,6 +137,11 @@ public:
             return;
         }
         m_currentTab = bounded;
+        if (m_currentTab == 1) {
+            m_backend.refreshApps();
+        } else if (m_currentTab == 2) {
+            m_backend.refreshWindows();
+        }
         Q_EMIT currentTabChanged();
     }
 
@@ -333,10 +339,17 @@ int main(int argc, char *argv[])
     }
 
     controller.attachWindows(barWindow, homeWindow, overlayWindow);
-    // Clear QT_WAYLAND_SHELL_INTEGRATION after LayerShell surfaces are attached so
-    // child Qt apps launched later never inherit layer-shell.
-    qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
-    QProcess::startDetached(QStringLiteral("/usr/bin/thorch-mousectl"), {QStringLiteral("apply")});
+    // Keep QT_WAYLAND_SHELL_INTEGRATION intact for future layer-shell screen hotplugs;
+    // child processes launched by ControlBackend strip it via cleanChildEnvironment().
+    {
+        QProcess proc;
+        proc.setProgram(QStringLiteral("/usr/bin/thorch-mousectl"));
+        proc.setArguments({QStringLiteral("apply")});
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
+        proc.setProcessEnvironment(env);
+        proc.startDetached();
+    }
 
     QObject::connect(&app, &QGuiApplication::screenAdded, &controller, [&controller](QScreen *) {
         controller.syncScreens();

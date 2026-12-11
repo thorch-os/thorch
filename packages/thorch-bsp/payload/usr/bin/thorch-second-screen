@@ -32,7 +32,9 @@ retrigger_bottom_touch() {
 
 case "${1:-}" in
   on)
-    install -d -m 0755 "${state_dir}"
+    if [[ ! -d "${state_dir}" ]]; then
+      install -d -m 0775 "${state_dir}"
+    fi
     printf '1\n' > "${state_file}"
     retrigger_bottom_touch add
     ;;

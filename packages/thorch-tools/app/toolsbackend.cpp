@@ -13,6 +13,9 @@
 #include <QStandardPaths>
 #include <QSysInfo>
 
+#include <csignal>
+#include <unistd.h>
+
 namespace
 {
 QString cmdCheckBoot()
@@ -128,7 +131,7 @@ QString labelForInstallPhase(const QString &phase)
 }
 } // namespace
 
-ToolsBackend::ToolsBackend(QObject *parent)
+ToolsBackend::ToolsBackend(bool bootstrapMode, QObject *parent)
     : QObject(parent)
 {
     m_padHeartbeatTimer.setInterval(1000);
@@ -139,7 +142,9 @@ ToolsBackend::ToolsBackend(QObject *parent)
     });
     setupThemeWatcher();
     reloadThemeFromKdeglobals();
-    refreshAll();
+    if (!bootstrapMode) {
+        refreshAll();
+    }
 }
 
 ToolsBackend::~ToolsBackend()
@@ -154,9 +159,18 @@ ToolsBackend::~ToolsBackend()
         }
     }
     if (m_bootstrapProc && m_bootstrapProc->state() == QProcess::Running) {
-        m_bootstrapProc->terminate();
+        const qint64 pid = m_bootstrapProc->processId();
+        if (pid > 0) {
+            ::kill(-static_cast<pid_t>(pid), SIGTERM);
+        } else {
+            m_bootstrapProc->terminate();
+        }
         if (!m_bootstrapProc->waitForFinished(1200)) {
-            m_bootstrapProc->kill();
+            if (pid > 0) {
+                ::kill(-static_cast<pid_t>(pid), SIGKILL);
+            } else {
+                m_bootstrapProc->kill();
+            }
         }
     }
 }
@@ -447,8 +461,12 @@ void ToolsBackend::refreshOverview()
     }
 
     QProcess bootProc;
-    bootProc.start(cmdCheckBoot(), {});
-    if (bootProc.waitForFinished(2000) && bootProc.exitStatus() == QProcess::NormalExit && bootProc.exitCode() == 0) {
+    if (geteuid() == 0) {
+        bootProc.start(cmdCheckBoot(), {});
+    } else {
+        bootProc.start(QStringLiteral("pkexec"), {cmdCheckBoot()});
+    }
+    if (bootProc.waitForFinished(2500) && bootProc.exitStatus() == QProcess::NormalExit && bootProc.exitCode() == 0) {
         m_bootStatusOk = true;
         m_bootStatusText = QString::fromUtf8(bootProc.readAllStandardOutput()).trimmed();
     } else {
@@ -459,8 +477,10 @@ void ToolsBackend::refreshOverview()
 
     m_sshEnabled = serviceActive(QStringLiteral("sshd.service"));
     m_usbNetworkEnabled = serviceActive(QStringLiteral("thorch-usb-gadget.service"));
-    m_bazaarAvailable = QFileInfo(QStringLiteral("/usr/bin/bazaar")).isExecutable();
+    m_bazaarAvailable = QFileInfo(QStringLiteral("/usr/bin/bazaar-daemon")).isExecutable()
+        || QFileInfo(QStringLiteral("/usr/bin/bazaar")).isExecutable();
     m_waydroidInstalled = QFileInfo(QStringLiteral("/usr/bin/waydroid")).isExecutable();
+    m_waydroidInstallerAvailable = QFileInfo(QStringLiteral("/usr/bin/thorch-install-waydroid")).isExecutable();
 
     {
         QStringList installedProtons;
@@ -693,7 +713,7 @@ void ToolsBackend::startInternalInstall(int userdataKeepGib)
     m_installError.clear();
     Q_EMIT installChanged();
 
-    QStringList args{cmdInstallInternal(), QStringLiteral("--yes")};
+    QStringList args{cmdInstallInternal(), QStringLiteral("--yes"), QStringLiteral("--progress")};
     if (m_storageMode == QLatin1String("reuse_post_userdata")) {
         args << QStringLiteral("--create-from-userdata");
     } else if (m_storageMode == QLatin1String("shrink_userdata")) {
@@ -1075,7 +1095,10 @@ void ToolsBackend::launchInTerminal(const QString &program)
 
 void ToolsBackend::launchBazaar()
 {
-    if (!QProcess::startDetached(QStringLiteral("/usr/bin/bazaar"), {})) {
+    const QString bin = QFileInfo(QStringLiteral("/usr/bin/bazaar-daemon")).isExecutable()
+        ? QStringLiteral("/usr/bin/bazaar-daemon")
+        : QStringLiteral("/usr/bin/bazaar");
+    if (!QProcess::startDetached(bin, {})) {
         setActionStatus(tr("Failed to open Bazaar"));
     }
 }
@@ -1201,10 +1224,14 @@ void ToolsBackend::startBootstrap(const QString &target, bool exitOnSuccess)
 
     if (target == QLatin1String("heroic")) {
         m_bootstrapTitle = tr("Setting up Heroic Games Launcher");
+        QStringList heroicArgs;
+        if (!exitOnSuccess) {
+            heroicArgs << QStringLiteral("--force");
+        }
         m_bootstrapQueue.append({
             tr("Downloading and installing Heroic Games Launcher (ARM64)..."),
             QStringLiteral("/usr/bin/thorch-install-heroic-arm64"),
-            {},
+            heroicArgs,
             0.12,
             0.96,
         });
@@ -1273,6 +1300,12 @@ void ToolsBackend::runNextBootstrapStep()
     auto *proc = new QProcess(this);
     m_bootstrapProc = proc;
     proc->setProcessChannelMode(QProcess::MergedChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("THORCH_PROTON_BEST_EFFORT"), QStringLiteral("1"));
+    proc->setProcessEnvironment(env);
+    proc->setChildProcessModifier([]() {
+        ::setsid();
+    });
     connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, step]() {
         appendBootstrapLog(QString::fromUtf8(proc->readAllStandardOutput()));
         if (m_bootstrapProgress < step.endProgress - 0.04) {
@@ -1321,7 +1354,18 @@ void ToolsBackend::cancelBootstrap()
     m_bootstrapQueue.clear();
     m_bootstrapRunning = false;
     if (m_bootstrapProc && m_bootstrapProc->state() == QProcess::Running) {
-        m_bootstrapProc->terminate();
+        const qint64 pid = m_bootstrapProc->processId();
+        if (pid > 0) {
+            ::kill(-static_cast<pid_t>(pid), SIGTERM);
+            QPointer<QProcess> procRef = m_bootstrapProc;
+            QTimer::singleShot(1200, this, [procRef, pid]() {
+                if (procRef && procRef->state() == QProcess::Running) {
+                    ::kill(-static_cast<pid_t>(pid), SIGKILL);
+                }
+            });
+        } else {
+            m_bootstrapProc->terminate();
+        }
     }
     m_bootstrapError = tr("Setup cancelled.");
     Q_EMIT bootstrapChanged();

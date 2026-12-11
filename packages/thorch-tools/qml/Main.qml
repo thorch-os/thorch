@@ -16,6 +16,8 @@ ApplicationWindow {
     property int currentTab: initialTab
     property string bootstrapTarget: ""
     property bool showBootstrapLog: false
+    property bool showInlineBootstrapLog: false
+    property string pendingSessionSwitch: ""
 
     readonly property bool isBootstrapMode: bootstrapTarget.length > 0
     readonly property bool compactLayout: width < 720
@@ -28,8 +30,8 @@ ApplicationWindow {
     title: isBootstrapMode ? (bootstrapTarget === "heroic" ? qsTr("Setting up Heroic") : (bootstrapTarget === "proton" ? qsTr("Setting up Community Proton") : qsTr("Setting up Steam"))) : qsTr("Thorch Tools")
     color: win.backend.surfaceCanvas
 
-    readonly property color dangerColor: "#EF4444"
-    readonly property color okColor: "#10B981"
+    readonly property color dangerColor: win.backend.isLightTheme ? "#DC2626" : "#EF4444"
+    readonly property color okColor: win.backend.isLightTheme ? "#059669" : "#10B981"
 
     property int keepGib: 32
 
@@ -111,6 +113,9 @@ ApplicationWindow {
         contentItem: Text {
             text: btn.text
             color: {
+                if (!btn.enabled) {
+                    return win.backend.textMuted;
+                }
                 if (btn.danger) {
                     return "#FFFFFF";
                 }
@@ -124,7 +129,7 @@ ApplicationWindow {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
-            opacity: btn.enabled ? 1.0 : 0.65
+            opacity: btn.enabled ? 1.0 : 0.72
         }
     }
 
@@ -234,8 +239,8 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    width: 34
-                    height: 34
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
                     radius: 17
                     color: closeBootMouse.pressed ? win.backend.borderHairline : win.backend.surfaceElevated
                     border.color: win.backend.borderHairline
@@ -406,8 +411,8 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    height: 22
-                    width: bootPillText.implicitWidth + 14
+                    Layout.preferredHeight: 22
+                    Layout.preferredWidth: bootPillText.implicitWidth + 14
                     radius: 11
                     color: win.backend.accentSoftColor
                     border.color: win.backend.accentColor
@@ -436,8 +441,8 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    width: 34
-                    height: 34
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
                     radius: 17
                     color: closeHubMouse.pressed ? win.backend.borderHairline : win.backend.surfaceElevated
                     border.color: win.backend.borderHairline
@@ -499,7 +504,11 @@ ApplicationWindow {
                         border.width: 1
 
                         Text {
-                            anchors.centerIn: parent
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
                             text: compactTab.modelData
                             color: compactTab.active ? win.backend.accentTextColor : win.backend.textPrimary
                             font.pixelSize: 11
@@ -690,18 +699,18 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Curated Accent Swatches + Custom Hex + LED Sync
+                                // Curated Accent Swatches
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    spacing: 10
 
                                     Repeater {
                                         model: ["#3B82F6", "#00A8E8", "#10B981", "#F45D48", "#8B5CF6", "#F59E0B"]
                                         delegate: Rectangle {
                                             required property string modelData
                                             readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.toUpperCase()
-                                            width: 28
-                                            height: 28
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
                                             radius: 14
                                             color: modelData
                                             border.color: chosen ? win.backend.textPrimary : "transparent"
@@ -714,21 +723,8 @@ ApplicationWindow {
                                         }
                                     }
 
-                                    ThorchTextField {
-                                        id: customAccentField
+                                    Item {
                                         Layout.fillWidth: true
-                                        implicitHeight: 32
-                                        placeholderText: "#3B82F6"
-                                        onAccepted: win.backend.setAccentColor(text)
-                                    }
-
-                                    ThorchButton {
-                                        implicitHeight: 32
-                                        leftPadding: 10
-                                        rightPadding: 10
-                                        text: qsTr("Apply")
-                                        enabled: customAccentField.text.trim().length >= 6
-                                        onClicked: win.backend.setAccentColor(customAccentField.text)
                                     }
 
                                     ThorchButton {
@@ -737,6 +733,29 @@ ApplicationWindow {
                                         rightPadding: 10
                                         text: qsTr("Sync LEDs")
                                         onClicked: win.backend.syncStickLedToAccent()
+                                    }
+                                }
+
+                                // Custom Hex Input Row
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ThorchTextField {
+                                        id: customAccentField
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        placeholderText: qsTr("Custom hex, e.g. #3B82F6")
+                                        onAccepted: win.backend.setAccentColor(text)
+                                    }
+
+                                    ThorchButton {
+                                        implicitHeight: 32
+                                        leftPadding: 12
+                                        rightPadding: 12
+                                        text: qsTr("Apply Hex")
+                                        enabled: customAccentField.text.trim().length >= 6
+                                        onClicked: win.backend.setAccentColor(customAccentField.text)
                                     }
                                 }
                             }
@@ -853,6 +872,7 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.margins: 10
                                 columns: 2
+                                uniformCellWidths: true
                                 columnSpacing: 8
                                 rowSpacing: 8
 
@@ -869,12 +889,12 @@ ApplicationWindow {
                                 ThorchButton {
                                     Layout.fillWidth: true
                                     text: qsTr("Plasma Desktop Mode")
-                                    onClicked: win.backend.switchSession("desktop")
+                                    onClicked: win.pendingSessionSwitch = "desktop"
                                 }
                                 ThorchButton {
                                     Layout.fillWidth: true
                                     text: qsTr("Plasma Mobile Mode")
-                                    onClicked: win.backend.switchSession("mobile")
+                                    onClicked: win.pendingSessionSwitch = "mobile"
                                 }
                                 ThorchButton {
                                     Layout.fillWidth: true
@@ -918,305 +938,326 @@ ApplicationWindow {
                 }
 
                 // Tab 1: Internal Storage
-                ColumnLayout {
-                    spacing: 8
+                ScrollView {
+                    id: storageScroll
+                    clip: true
+                    padding: 12
+                    contentWidth: availableWidth
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 10
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
+                    ColumnLayout {
+                        width: storageScroll.availableWidth
+                        spacing: 10
 
-                        Label {
-                            text: qsTr("Install to Internal Storage")
-                            color: win.backend.textPrimary
-                            font.pixelSize: 16
-                            font.bold: true
-                        }
-                        Item {
+                        RowLayout {
                             Layout.fillWidth: true
-                        }
-                        ThorchButton {
-                            implicitHeight: 34
-                            text: win.backend.storageProbing ? qsTr("Scanning...") : qsTr("Rescan")
-                            enabled: !win.backend.storageProbing && !win.backend.installRunning
-                            onClicked: win.backend.probeStorage()
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
-                        implicitHeight: stCol.implicitHeight + 20
-                        color: win.backend.surfaceCard
-                        border.color: win.backend.borderHairline
-                        border.width: 1
-                        radius: 14
-
-                        ColumnLayout {
-                            id: stCol
-                            anchors.fill: parent
-                            anchors.margins: 10
-                            spacing: 8
 
                             Label {
-                                Layout.fillWidth: true
+                                text: qsTr("Install to Internal Storage")
                                 color: win.backend.textPrimary
-                                font.pixelSize: 12
+                                font.pixelSize: 16
                                 font.bold: true
-                                wrapMode: Text.Wrap
-                                text: {
-                                    if (win.backend.storageProbing)
-                                        return qsTr("Inspecting internal partitions...");
-                                    if (win.backend.storageMode === "reuse_existing")
-                                        return qsTr("Existing internal Thorch partitions ready (%1, %2)").arg(win.backend.storageBootDevice).arg(win.backend.storageRootDevice);
-                                    if (win.backend.storageMode === "reuse_post_userdata")
-                                        return qsTr("Free internal space found after Android userdata on %1 (~%2 GiB available — Android userdata will NOT be wiped)").arg(win.backend.storageDisk).arg(Math.round(win.backend.storagePostUserdataFreeMib / 1024));
-                                    if (win.backend.storageMode === "shrink_userdata")
-                                        return qsTr("Dual-boot setup on %1 will shrink and wipe Android userdata (%2 GiB total)").arg(win.backend.storageDisk).arg(win.backend.storageUserdataOrigGib);
-                                    return win.backend.storageReason.length > 0 ? win.backend.storageReason : qsTr("Internal install not available.");
-                                }
                             }
+                            Item {
+                                Layout.fillWidth: true
+                            }
+                            ThorchButton {
+                                implicitHeight: 34
+                                text: win.backend.storageProbing ? qsTr("Scanning...") : qsTr("Rescan")
+                                enabled: !win.backend.storageProbing && !win.backend.installRunning
+                                onClicked: win.backend.probeStorage()
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: stCol.implicitHeight + 20
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.storageMode === "shrink_userdata" ? win.dangerColor : win.backend.borderHairline
+                            border.width: 1
+                            radius: 14
 
                             ColumnLayout {
-                                visible: win.backend.storageMode === "shrink_userdata"
-                                Layout.fillWidth: true
-                                spacing: 4
-
-                                Label {
-                                    text: qsTr("Android userdata size after resize: %1 GiB (range %2\u2013%3 GiB)").arg(win.keepGib).arg(win.backend.storageUserdataMinGib).arg(win.backend.storageUserdataMaxGib)
-                                    color: win.backend.textMuted
-                                    font.pixelSize: 11
-                                }
-                                ThorchSlider {
-                                    Layout.fillWidth: true
-                                    enabled: !win.backend.installRunning
-                                    from: Math.max(1, win.backend.storageUserdataMinGib)
-                                    to: Math.max(win.backend.storageUserdataMinGib, win.backend.storageUserdataMaxGib)
-                                    stepSize: 1
-                                    value: win.keepGib
-                                    onMoved: win.keepGib = Math.round(value)
-                                }
-                            }
-
-                            RowLayout {
-                                visible: !win.backend.installSucceeded && (win.backend.storageMode === "reuse_existing" || win.backend.storageMode === "reuse_post_userdata" || win.backend.storageMode === "shrink_userdata")
-                                Layout.fillWidth: true
+                                id: stCol
+                                anchors.fill: parent
+                                anchors.margins: 10
                                 spacing: 8
 
-                                ThorchTextField {
-                                    id: installConfirm
-                                    Layout.fillWidth: true
-                                    enabled: !win.backend.installRunning
-                                    placeholderText: qsTr("Type INSTALL THORCH to confirm")
-                                }
-
-                                ThorchButton {
-                                    primary: true
-                                    text: win.backend.installRunning ? qsTr("Installing...") : qsTr("Install Now")
-                                    enabled: !win.backend.installRunning && installConfirm.text.trim() === "INSTALL THORCH"
-                                    onClicked: win.backend.startInternalInstall(win.keepGib)
-                                }
-                            }
-
-                            RowLayout {
-                                visible: win.backend.installRunning || win.backend.installSucceeded
-                                Layout.fillWidth: true
-                                spacing: 10
-
-                                ThorchProgressBar {
-                                    Layout.fillWidth: true
-                                    from: 0.0
-                                    to: 1.0
-                                    value: win.backend.installProgress
-                                }
                                 Label {
-                                    text: win.backend.installPhase
-                                    color: win.backend.installSucceeded ? win.okColor : win.backend.accentColor
-                                    font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                    color: win.backend.storageMode === "shrink_userdata" ? win.dangerColor : win.backend.textPrimary
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    wrapMode: Text.Wrap
+                                    text: {
+                                        if (win.backend.storageProbing)
+                                            return qsTr("Inspecting internal partitions...");
+                                        if (win.backend.storageMode === "reuse_existing")
+                                            return qsTr("Existing internal Thorch partitions ready (%1, %2)").arg(win.backend.storageBootDevice).arg(win.backend.storageRootDevice);
+                                        if (win.backend.storageMode === "reuse_post_userdata")
+                                            return qsTr("Free internal space found after Android userdata on %1 (~%2 GiB available — Android userdata will NOT be wiped)").arg(win.backend.storageDisk).arg(Math.round(win.backend.storagePostUserdataFreeMib / 1024));
+                                        if (win.backend.storageMode === "shrink_userdata")
+                                            return qsTr("WARNING: Dual-boot setup on %1 will shrink and WIPE Android userdata (%2 GiB total). Back up Android data first!").arg(win.backend.storageDisk).arg(win.backend.storageUserdataOrigGib);
+                                        return win.backend.storageReason.length > 0 ? win.backend.storageReason : qsTr("Internal install not available.");
+                                    }
                                 }
-                                ThorchButton {
-                                    visible: win.backend.installSucceeded
-                                    primary: true
-                                    text: qsTr("Reboot")
-                                    onClicked: win.backend.rebootSystem()
-                                }
-                            }
 
-                            Label {
-                                visible: win.backend.installError.length > 0
-                                Layout.fillWidth: true
-                                text: win.backend.installError
-                                color: win.dangerColor
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
+                                ColumnLayout {
+                                    visible: win.backend.storageMode === "shrink_userdata"
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Android userdata size after resize: %1 GiB (range %2\u2013%3 GiB)").arg(win.keepGib).arg(win.backend.storageUserdataMinGib).arg(win.backend.storageUserdataMaxGib)
+                                        color: win.backend.textMuted
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+                                    ThorchSlider {
+                                        Layout.fillWidth: true
+                                        enabled: !win.backend.installRunning
+                                        from: Math.max(1, win.backend.storageUserdataMinGib)
+                                        to: Math.max(win.backend.storageUserdataMinGib, win.backend.storageUserdataMaxGib)
+                                        stepSize: 1
+                                        value: win.keepGib
+                                        onMoved: win.keepGib = Math.round(value)
+                                    }
+                                }
+
+                                RowLayout {
+                                    visible: !win.backend.installSucceeded && (win.backend.storageMode === "reuse_existing" || win.backend.storageMode === "reuse_post_userdata" || win.backend.storageMode === "shrink_userdata")
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    readonly property string requiredToken: win.backend.storageMode === "shrink_userdata" ? "WIPE ANDROID" : "INSTALL THORCH"
+
+                                    ThorchTextField {
+                                        id: installConfirm
+                                        Layout.fillWidth: true
+                                        enabled: !win.backend.installRunning
+                                        placeholderText: qsTr("Type %1 to confirm").arg(parent.requiredToken)
+                                    }
+
+                                    ThorchButton {
+                                        primary: win.backend.storageMode !== "shrink_userdata"
+                                        danger: win.backend.storageMode === "shrink_userdata"
+                                        text: win.backend.installRunning ? qsTr("Installing...") : (win.backend.storageMode === "shrink_userdata" ? qsTr("Wipe & Install") : qsTr("Install Now"))
+                                        enabled: !win.backend.installRunning && installConfirm.text.trim() === parent.requiredToken
+                                        onClicked: {
+                                            installConfirm.text = "";
+                                            win.backend.startInternalInstall(win.keepGib);
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    visible: win.backend.installRunning || win.backend.installSucceeded
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    ThorchProgressBar {
+                                        Layout.fillWidth: true
+                                        from: 0.0
+                                        to: 1.0
+                                        value: win.backend.installProgress
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.backend.installPhase
+                                            color: win.backend.installSucceeded ? win.okColor : win.backend.accentColor
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                        }
+
+                                        ThorchButton {
+                                            visible: win.backend.installSucceeded
+                                            primary: true
+                                            text: qsTr("Reboot")
+                                            onClicked: win.backend.rebootSystem()
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    visible: win.backend.installError.length > 0
+                                    Layout.fillWidth: true
+                                    text: win.backend.installError
+                                    color: win.dangerColor
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
                             }
                         }
-                    }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
-                        Layout.bottomMargin: 12
-                        color: win.backend.surfaceCard
-                        border.color: win.backend.borderHairline
-                        border.width: 1
-                        radius: 14
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.minimumHeight: 130
+                            Layout.preferredHeight: 180
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+                            radius: 14
 
-                        ScrollView {
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            clip: true
+                            ScrollView {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                clip: true
 
-                            TextArea {
-                                readOnly: true
-                                text: win.backend.installLog.length > 0 ? win.backend.installLog : qsTr("Installer log output will appear here.")
-                                color: win.backend.textMuted
-                                font.family: "monospace"
-                                font.pixelSize: 11
-                                wrapMode: TextEdit.Wrap
-                                background: null
+                                TextArea {
+                                    readOnly: true
+                                    text: win.backend.installLog.length > 0 ? win.backend.installLog : qsTr("Installer log output will appear here.")
+                                    color: win.backend.textMuted
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                    wrapMode: TextEdit.Wrap
+                                    background: null
+                                }
                             }
                         }
                     }
                 }
 
                 // Tab 2: Bootloader / OpenABL
-                ColumnLayout {
-                    spacing: 8
+                ScrollView {
+                    id: ablScroll
+                    clip: true
+                    padding: 12
+                    contentWidth: availableWidth
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 10
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
+                    ColumnLayout {
+                        width: ablScroll.availableWidth
+                        spacing: 10
 
-                        Label {
-                            text: qsTr("OpenABL & Boot Health")
-                            color: win.backend.textPrimary
-                            font.pixelSize: 16
-                            font.bold: true
-                        }
-                        Item {
+                        RowLayout {
                             Layout.fillWidth: true
-                        }
-                        ThorchButton {
-                            implicitHeight: 34
-                            text: win.backend.ablBusy ? qsTr("Working...") : qsTr("Check Status")
-                            enabled: !win.backend.ablBusy
-                            onClicked: win.backend.refreshAbl()
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
-                        implicitHeight: ablCol.implicitHeight + 20
-                        color: win.backend.surfaceCard
-                        border.color: win.backend.borderHairline
-                        border.width: 1
-                        radius: 14
-
-                        ColumnLayout {
-                            id: ablCol
-                            anchors.fill: parent
-                            anchors.margins: 10
-                            spacing: 8
 
                             Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Slot state: %1   |   Running: %2   |   Shipped Kit: %3").arg(win.backend.ablState.length > 0 ? win.backend.ablState : qsTr("unknown")).arg(win.backend.ablRunningVersion.length > 0 ? win.backend.ablRunningVersion : qsTr("none")).arg(win.backend.ablShippedVersion)
-                                color: win.backend.ablState === "uptodate" ? win.okColor : win.backend.textPrimary
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
+                                text: qsTr("OpenABL & Boot Health")
+                                color: win.backend.textPrimary
+                                font.pixelSize: 16
+                                font.bold: true
                             }
-                            Label {
+                            Item {
                                 Layout.fillWidth: true
-                                text: qsTr("abl_a: %1   |   abl_b: %2   |   kit: %3").arg(win.backend.ablCurrentA).arg(win.backend.ablCurrentB).arg(win.backend.ablShippedSum)
-                                color: win.backend.textMuted
-                                font.family: "monospace"
-                                font.pixelSize: 11
-                                wrapMode: Text.Wrap
                             }
+                            ThorchButton {
+                                implicitHeight: 34
+                                text: win.backend.ablBusy ? qsTr("Working...") : qsTr("Check Status")
+                                enabled: !win.backend.ablBusy
+                                onClicked: win.backend.refreshAbl()
+                            }
+                        }
 
-                            RowLayout {
-                                Layout.fillWidth: true
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: ablCol.implicitHeight + 20
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+                            radius: 14
+
+                            ColumnLayout {
+                                id: ablCol
+                                anchors.fill: parent
+                                anchors.margins: 10
                                 spacing: 8
 
-                                ThorchButton {
+                                Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Verify /boot")
-                                    enabled: !win.backend.ablBusy
-                                    onClicked: win.backend.verifyBoot()
+                                    text: qsTr("Slot state: %1   |   Running: %2   |   Shipped Kit: %3").arg(win.backend.ablState.length > 0 ? win.backend.ablState : qsTr("unknown")).arg(win.backend.ablRunningVersion.length > 0 ? win.backend.ablRunningVersion : qsTr("none")).arg(win.backend.ablShippedVersion)
+                                    color: win.backend.ablState === "uptodate" ? win.okColor : win.backend.textPrimary
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
                                 }
-                                ThorchButton {
+                                Label {
                                     Layout.fillWidth: true
-                                    primary: true
-                                    text: qsTr("Stage OpenABL Update")
-                                    enabled: !win.backend.ablBusy && win.backend.ablRunningVersion.length > 0 && win.backend.ablState !== "uptodate"
-                                    onClicked: win.backend.stageOpenAbl()
+                                    text: qsTr("abl_a: %1   |   abl_b: %2   |   kit: %3").arg(win.backend.ablCurrentA).arg(win.backend.ablCurrentB).arg(win.backend.ablShippedSum)
+                                    color: win.backend.textMuted
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
                                 }
-                            }
 
-                            RowLayout {
-                                visible: win.backend.ablState !== "uptodate"
-                                Layout.fillWidth: true
-                                spacing: 8
-
-                                ThorchTextField {
-                                    id: ablFlashConfirm
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    enabled: !win.backend.ablBusy
-                                    placeholderText: qsTr("Type FLASH for direct abl_a / abl_b write")
+                                    spacing: 8
+
+                                    ThorchButton {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Verify /boot")
+                                        enabled: !win.backend.ablBusy
+                                        onClicked: win.backend.verifyBoot()
+                                    }
+                                    ThorchButton {
+                                        Layout.fillWidth: true
+                                        primary: true
+                                        text: qsTr("Stage OpenABL Update")
+                                        enabled: !win.backend.ablBusy && win.backend.ablRunningVersion.length > 0 && win.backend.ablState !== "uptodate"
+                                        onClicked: win.backend.stageOpenAbl()
+                                    }
                                 }
 
-                                ThorchButton {
-                                    danger: true
-                                    text: qsTr("Flash Direct")
-                                    enabled: !win.backend.ablBusy && win.backend.ablState !== "uptodate" && ablFlashConfirm.text.trim() === "FLASH"
-                                    onClicked: win.backend.flashOpenAblDirect()
-                                }
-                            }
+                                RowLayout {
+                                    visible: win.backend.ablState !== "uptodate"
+                                    Layout.fillWidth: true
+                                    spacing: 8
 
-                            Label {
-                                visible: win.backend.ablError.length > 0
-                                Layout.fillWidth: true
-                                text: win.backend.ablError
-                                color: win.dangerColor
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
+                                    ThorchTextField {
+                                        id: ablFlashConfirm
+                                        Layout.fillWidth: true
+                                        enabled: !win.backend.ablBusy
+                                        placeholderText: qsTr("Type FLASH for direct abl_a / abl_b write")
+                                    }
+
+                                    ThorchButton {
+                                        danger: true
+                                        text: qsTr("Flash Direct")
+                                        enabled: !win.backend.ablBusy && win.backend.ablState !== "uptodate" && ablFlashConfirm.text.trim() === "FLASH"
+                                        onClicked: {
+                                            ablFlashConfirm.text = "";
+                                            win.backend.flashOpenAblDirect();
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    visible: win.backend.ablError.length > 0
+                                    Layout.fillWidth: true
+                                    text: win.backend.ablError
+                                    color: win.dangerColor
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
                             }
                         }
-                    }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
-                        Layout.bottomMargin: 12
-                        color: win.backend.surfaceCard
-                        border.color: win.backend.borderHairline
-                        border.width: 1
-                        radius: 14
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.minimumHeight: 130
+                            Layout.preferredHeight: 180
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+                            radius: 14
 
-                        ScrollView {
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            clip: true
+                            ScrollView {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                clip: true
 
-                            TextArea {
-                                readOnly: true
-                                text: win.backend.ablLog.length > 0 ? win.backend.ablLog : qsTr("OpenABL verification and update output appears here.")
-                                color: win.backend.textMuted
-                                font.family: "monospace"
-                                font.pixelSize: 11
-                                wrapMode: TextEdit.Wrap
-                                background: null
+                                TextArea {
+                                    readOnly: true
+                                    text: win.backend.ablLog.length > 0 ? win.backend.ablLog : qsTr("OpenABL verification and update output appears here.")
+                                    color: win.backend.textMuted
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                    wrapMode: TextEdit.Wrap
+                                    background: null
+                                }
                             }
                         }
                     }
@@ -1286,8 +1327,8 @@ ApplicationWindow {
                                             font.pixelSize: 11
                                         }
                                         Rectangle {
-                                            width: 86
-                                            height: 86
+                                            Layout.preferredWidth: 86
+                                            Layout.preferredHeight: 86
                                             radius: 43
                                             color: win.backend.surfaceElevated
                                             border.color: win.backend.borderHairline
@@ -1312,8 +1353,8 @@ ApplicationWindow {
                                             font.pixelSize: 11
                                         }
                                         Rectangle {
-                                            width: 86
-                                            height: 86
+                                            Layout.preferredWidth: 86
+                                            Layout.preferredHeight: 86
                                             radius: 43
                                             color: win.backend.surfaceElevated
                                             border.color: win.backend.borderHairline
@@ -1456,7 +1497,7 @@ ApplicationWindow {
                                     color: win.backend.textMuted
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
-                                    text: qsTr("Desktop Mouse Mode: Left Stick cursor, Right Stick scroll, A/R2 left click, B/L2 right click, X middle click, D-Pad arrows, Start Enter. One-tap window controls: L1/R1 Snap Left/Right \u00B7 Y Swap Top/Bottom \u00B7 L3 Maximize \u00B7 Select Keyboard \u00B7 AYN Control Center \u00B7 R3 Switch to Pure Gamepad.")
+                                    text: qsTr("Desktop Mouse Mode: Right Stick cursor, Left Stick & D-Pad arrows, L1/R1 scroll up/down, A/R2 left click, B/L2 right click, X middle click, Start Enter. Hotkeys: Y Swap Top/Bottom \u00B7 L3 Maximize \u00B7 R3 Toggle Mouse/Gamepad \u00B7 Select Keyboard \u00B7 AYN Control Center.")
                                 }
                             }
                         }
@@ -1494,6 +1535,7 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.margins: 10
                                 columns: 2
+                                uniformCellWidths: true
                                 columnSpacing: 8
                                 rowSpacing: 8
 
@@ -1534,7 +1576,8 @@ ApplicationWindow {
                                 }
                                 ThorchButton {
                                     Layout.fillWidth: true
-                                    text: win.backend.waydroidInstalled ? qsTr("Waydroid Setup / Reinstall") : qsTr("Install Waydroid")
+                                    enabled: win.backend.waydroidInstallerAvailable
+                                    text: win.backend.waydroidInstallerAvailable ? (win.backend.waydroidInstalled ? qsTr("Waydroid Setup / Reinstall") : qsTr("Install Waydroid")) : qsTr("Waydroid (Optional Pkg)")
                                     onClicked: win.backend.installWaydroid()
                                 }
                                 ThorchButton {
@@ -1628,6 +1671,11 @@ ApplicationWindow {
                                         wrapMode: Text.Wrap
                                     }
                                     ThorchButton {
+                                        implicitHeight: 30
+                                        text: win.showInlineBootstrapLog ? qsTr("Hide Log") : qsTr("Log")
+                                        onClicked: win.showInlineBootstrapLog = !win.showInlineBootstrapLog
+                                    }
+                                    ThorchButton {
                                         visible: win.backend.bootstrapRunning
                                         danger: true
                                         implicitHeight: 30
@@ -1651,6 +1699,32 @@ ApplicationWindow {
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
                                 }
+
+                                Rectangle {
+                                    visible: win.showInlineBootstrapLog || win.backend.bootstrapError.length > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 130
+                                    radius: 10
+                                    color: win.backend.surfaceElevated
+                                    border.color: win.backend.borderHairline
+                                    border.width: 1
+
+                                    ScrollView {
+                                        anchors.fill: parent
+                                        anchors.margins: 6
+                                        clip: true
+
+                                        TextArea {
+                                            readOnly: true
+                                            text: win.backend.bootstrapLog.length > 0 ? win.backend.bootstrapLog : qsTr("Waiting for installer output...")
+                                            color: win.backend.textMuted
+                                            font.family: "monospace"
+                                            font.pixelSize: 10
+                                            wrapMode: TextEdit.Wrap
+                                            background: null
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1661,6 +1735,79 @@ ApplicationWindow {
                             color: win.backend.accentColor
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation overlay before switching desktop/mobile session (closes running apps)
+    Item {
+        anchors.fill: parent
+        visible: win.pendingSessionSwitch.length > 0
+        z: 100
+
+        Rectangle {
+            anchors.fill: parent
+            color: win.backend.isLightTheme ? Qt.rgba(0.08, 0.10, 0.14, 0.44) : Qt.rgba(0, 0, 0, 0.72)
+            MouseArea {
+                anchors.fill: parent
+                onClicked: win.pendingSessionSwitch = ""
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 64, 340)
+            implicitHeight: sessCol.implicitHeight + 32
+            radius: 18
+            color: win.backend.surfaceCard
+            border.color: win.backend.borderHairline
+            border.width: 1
+
+            ColumnLayout {
+                id: sessCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 16
+                spacing: 12
+
+                Label {
+                    Layout.fillWidth: true
+                    text: win.pendingSessionSwitch === "mobile" ? qsTr("Switch to Plasma Mobile?") : qsTr("Switch to Plasma Desktop?")
+                    color: win.backend.textPrimary
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Switching sessions will restart the display manager and close all currently open apps.")
+                    color: win.backend.textMuted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    ThorchButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Cancel")
+                        onClicked: win.pendingSessionSwitch = ""
+                    }
+
+                    ThorchButton {
+                        Layout.fillWidth: true
+                        primary: true
+                        text: qsTr("Switch Now")
+                        onClicked: {
+                            const target = win.pendingSessionSwitch;
+                            win.pendingSessionSwitch = "";
+                            win.backend.switchSession(target);
                         }
                     }
                 }

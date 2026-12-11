@@ -3,9 +3,3 @@ floating=0
 
 [PlasmaViews][Panel 3][Defaults]
 thickness=44
-
-[PlasmaViews][Panel 4]
-floating=0
-
-[PlasmaViews][Panel 4][Defaults]
-thickness=22

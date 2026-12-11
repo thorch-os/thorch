@@ -5,26 +5,23 @@ import QtQuick.VirtualKeyboard.Components
 
 Key {
     required property string targetPage
-
     readonly property var pageController: {
         let item = parent;
         while (item) {
-            if (item.thorchNavigationPage !== undefined) {
+            if (item.thorchNavigationPage !== undefined)
                 return item;
-            }
+
             item = item.parent;
         }
         return null;
     }
-
     readonly property bool isOnTargetPage: pageController !== null && targetPage !== "main" && pageController.thorchPage === targetPage
-
     property int thorchAccent: isOnTargetPage ? 2 : 1
 
     displayText: {
-        if (isOnTargetPage) {
+        if (isOnTargetPage)
             return "ABC";
-        }
+
         switch (targetPage) {
         case "main":
             return "ABC";
@@ -40,10 +37,8 @@ Key {
     }
     noKeyEvent: true
     functionKey: true
-
     onClicked: {
-        if (pageController) {
+        if (pageController)
             pageController.showThorchPage(isOnTargetPage ? "main" : targetPage);
-        }
     }
 }

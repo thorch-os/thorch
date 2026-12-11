@@ -2,42 +2,75 @@
 version: 1
 kind: DeviceProfile
 name: Thorch Desktop Mouse
-description: Smooth handheld desktop mouse, scroll, and one-tap Thorch window controls
+description: Smooth handheld desktop mouse (Right Stick), scroll/navigation, and Thorch hotkeys
 target_devices:
-  - deck-uhid
   - keyboard
   - mouse
 
 mapping:
-  - name: Left Stick Mouse
-    source_event:
-      gamepad:
-        axis:
-          name: LeftStick
-    target_events:
-      - mouse:
-          motion:
-            speed_pps: 900
-
-  - name: Right Stick Scroll Up
+  - name: Right Stick Mouse
     source_event:
       gamepad:
         axis:
           name: RightStick
+    target_events:
+      - mouse:
+          motion:
+            speed_pps: 950
+
+  - name: Left Stick Up
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
           direction: up
-          deadzone: 0.25
+          deadzone: 0.30
+    target_events:
+      - keyboard: KeyUp
+
+  - name: Left Stick Down
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: down
+          deadzone: 0.30
+    target_events:
+      - keyboard: KeyDown
+
+  - name: Left Stick Left
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: left
+          deadzone: 0.30
+    target_events:
+      - keyboard: KeyLeft
+
+  - name: Left Stick Right
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+          direction: right
+          deadzone: 0.30
+    target_events:
+      - keyboard: KeyRight
+
+  - name: L1 Scroll Up
+    source_event:
+      gamepad:
+        button: LeftBumper
     target_events:
       - mouse:
           wheel:
             direction: up
 
-  - name: Right Stick Scroll Down
+  - name: R1 Scroll Down
     source_event:
       gamepad:
-        axis:
-          name: RightStick
-          direction: down
-          deadzone: 0.25
+        button: RightBumper
     target_events:
       - mouse:
           wheel:
@@ -94,20 +127,6 @@ mapping:
     target_events:
       - keyboard: KeyF16
 
-  - name: L1 Snap Window Left
-    source_event:
-      gamepad:
-        button: LeftBumper
-    target_events:
-      - keyboard: KeyF14
-
-  - name: R1 Snap Window Right
-    source_event:
-      gamepad:
-        button: RightBumper
-    target_events:
-      - keyboard: KeyF15
-
   - name: L3 Toggle Maximize
     source_event:
       gamepad:
@@ -141,7 +160,7 @@ mapping:
       gamepad:
         button: QuickAccess
     target_events:
-      - keyboard: KeyF20
+      - keyboard: KeyF24
 
   - name: DPad Up
     source_event:

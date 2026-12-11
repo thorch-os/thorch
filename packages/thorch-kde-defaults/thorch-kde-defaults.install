@@ -192,14 +192,11 @@ apply_touch_ui_defaults() {
       chmod 0644 "${cfg_dir}/breezerc" 2>/dev/null || true
     fi
 
-    if [ -n "${old_version}" ] && [ -f "${cfg_dir}/plasmarc" ]; then
-      version_comparison="$(vercmp "${old_version}" '1-45' 2>/dev/null || printf '0')"
-      if [ "${version_comparison}" -lt 0 ] && grep -Fqx 'name=thorch-oled' "${cfg_dir}/plasmarc"; then
-        temporary="$(mktemp "${cfg_dir}/plasmarc.thorch.XXXXXX")" || continue
-        sed 's/^name=thorch-oled$/name=default/' "${cfg_dir}/plasmarc" >"${temporary}"
-        preserve_file_metadata "${cfg_dir}/plasmarc" "${temporary}"
-        mv -f -- "${temporary}" "${cfg_dir}/plasmarc"
-      fi
+    if [ -f "${cfg_dir}/plasmarc" ] && grep -Fqx 'name=thorch-oled' "${cfg_dir}/plasmarc"; then
+      temporary="$(mktemp "${cfg_dir}/plasmarc.thorch.XXXXXX")" || continue
+      sed 's/^name=thorch-oled$/name=default/' "${cfg_dir}/plasmarc" >"${temporary}"
+      preserve_file_metadata "${cfg_dir}/plasmarc" "${temporary}"
+      mv -f -- "${temporary}" "${cfg_dir}/plasmarc"
     fi
 
     cfg="${cfg_dir}/kwinrc"

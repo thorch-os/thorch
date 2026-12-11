@@ -56,7 +56,15 @@ set_output_power() {
   }
   case "${state}" in
     on) "${kscreen_cmd}" "output.${id}.enable" ;;
-    off) "${kscreen_cmd}" "output.${id}.disable" ;;
+    off)
+      local enabled_count
+      enabled_count="$("${kscreen_cmd}" -o 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | awk '/^[[:space:]]*enabled[[:space:]]*$/ { c++ } END { print c+0 }')"
+      if (( enabled_count <= 1 )); then
+        printf 'thorch-screenctl: refusing to disable the last active output (%s)\n' "${connector}" >&2
+        return 1
+      fi
+      "${kscreen_cmd}" "output.${id}.disable"
+      ;;
     *) usage ;;
   esac
 }
@@ -64,11 +72,25 @@ set_output_power() {
 sync_bottom_touch() {
   local desired="$1"
   [[ -x "${second_screen_cmd}" ]] || return 0
-  if [[ -w /run/thorch || "${EUID}" -eq 0 || "${second_screen_cmd}" != /usr/bin/* ]]; then
+  if [[ "${EUID}" -eq 0 || "${second_screen_cmd}" != /usr/bin/* ]]; then
     "${second_screen_cmd}" "${desired}" >/dev/null 2>&1 || true
   elif command -v pkexec >/dev/null 2>&1; then
     pkexec "${second_screen_cmd}" "${desired}" >/dev/null 2>&1 || true
   fi
+}
+
+first_active_external_id() {
+  local cand id
+  id="$(output_id "${ext_output}" || true)"
+  if [[ -n "${id}" ]]; then
+    printf '%s\n' "${id}"
+    return 0
+  fi
+  "${kscreen_cmd}" -o 2>/dev/null |
+    sed -E 's/\x1b\[[0-9;]*m//g' |
+    awk -v top="${top_output}" -v bot="${bottom_output}" '
+      $1 == "Output:" && $3 != top && $3 != bot && ($3 ~ /^(DP|HDMI)-/) { print $2; exit }
+    '
 }
 
 external_connected() {
@@ -147,12 +169,12 @@ case "${cmd}" in
       *) usage ;;
     esac
     if [[ "${action}" == "on" ]]; then
-      ext_id="$(output_id "${ext_output}" || true)"
+      ext_id="$(first_active_external_id || true)"
       if [[ -z "${ext_id}" ]]; then
-        printf 'thorch-screenctl: external output %s is not active; refusing to disable both internal panels\n' "${ext_output}" >&2
+        printf 'thorch-screenctl: no active external display found; refusing to disable both internal panels\n' >&2
         exit 1
       fi
-      "${kscreen_cmd}" "output.${ext_id}.enable" "output.${ext_id}.primary"
+      "${kscreen_cmd}" "output.${ext_id}.enable" "output.${ext_id}.priority.1"
       set_output_power "${top_output}" off || true
       set_output_power "${bottom_output}" off || true
       sync_bottom_touch off

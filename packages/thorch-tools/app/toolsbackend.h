@@ -45,6 +45,7 @@ class ToolsBackend : public QObject
     Q_PROPERTY(bool serviceToggleBusy READ serviceToggleBusy NOTIFY overviewChanged)
     Q_PROPERTY(bool bazaarAvailable READ bazaarAvailable NOTIFY overviewChanged)
     Q_PROPERTY(bool waydroidInstalled READ waydroidInstalled NOTIFY overviewChanged)
+    Q_PROPERTY(bool waydroidInstallerAvailable READ waydroidInstallerAvailable NOTIFY overviewChanged)
     Q_PROPERTY(QString communityProtonSummary READ communityProtonSummary NOTIFY overviewChanged)
     Q_PROPERTY(QString perfProfile READ perfProfile NOTIFY overviewChanged)
     Q_PROPERTY(bool controllerMouseEnabled READ controllerMouseEnabled NOTIFY overviewChanged)
@@ -114,7 +115,7 @@ class ToolsBackend : public QObject
     Q_PROPERTY(QString bootstrapError READ bootstrapError NOTIFY bootstrapChanged)
 
 public:
-    explicit ToolsBackend(QObject *parent = nullptr);
+    explicit ToolsBackend(bool bootstrapMode = false, QObject *parent = nullptr);
     ~ToolsBackend() override;
 
     QString themeId() const { return m_themeId; }
@@ -143,6 +144,7 @@ public:
     bool serviceToggleBusy() const { return m_serviceToggleBusy; }
     bool bazaarAvailable() const { return m_bazaarAvailable; }
     bool waydroidInstalled() const { return m_waydroidInstalled; }
+    bool waydroidInstallerAvailable() const { return m_waydroidInstallerAvailable; }
     QString communityProtonSummary() const { return m_communityProtonSummary; }
     QString perfProfile() const { return m_perfProfile; }
     bool controllerMouseEnabled() const { return m_controllerMouseEnabled; }
@@ -314,6 +316,7 @@ private:
     bool m_serviceToggleBusy = false;
     bool m_bazaarAvailable = false;
     bool m_waydroidInstalled = false;
+    bool m_waydroidInstallerAvailable = false;
     QString m_communityProtonSummary;
     QString m_perfProfile = QStringLiteral("balanced");
     bool m_controllerMouseEnabled = true;

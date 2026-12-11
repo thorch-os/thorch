@@ -3,7 +3,6 @@ set -euo pipefail
 
 gadget=/sys/kernel/config/usb_gadget/thorch
 config="${gadget}/configs/c.1"
-mode_path=/sys/kernel/debug/usb/a600000.usb/mode
 
 mount_configfs() {
   mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
@@ -11,12 +10,11 @@ mount_configfs() {
 }
 
 set_usb_role() {
-  [[ -w "${mode_path}" ]] && printf '%s' "${1}" > "${mode_path}" 2>/dev/null || true
   for role in /sys/class/usb_role/*/role; do
     [[ -w "${role}" ]] || continue
     case "${1}" in
-      peripheral) printf 'device' > "${role}" 2>/dev/null || true ;;
-      host) printf 'host' > "${role}" 2>/dev/null || true ;;
+      peripheral|device) printf 'device' > "${role}" 2>/dev/null || true ;;
+      none|otg) printf 'none' > "${role}" 2>/dev/null || true ;;
     esac
   done
 }
@@ -40,7 +38,7 @@ mount_configfs
 
 if [[ "${1:-}" == "--stop" ]]; then
   stop_gadget
-  set_usb_role host
+  set_usb_role none
   exit 0
 fi
 
@@ -90,8 +88,9 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 if [[ -z "${udc}" ]]; then
-  echo "thorch-usb-gadget: no USB device controller found"
-  exit 0
+  echo "thorch-usb-gadget: no USB device controller found" >&2
+  stop_gadget
+  exit 1
 fi
 
 printf '%s' "${udc}" > "${gadget}/UDC"

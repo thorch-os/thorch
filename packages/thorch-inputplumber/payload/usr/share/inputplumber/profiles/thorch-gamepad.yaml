@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+version: 1
+kind: DeviceProfile
+name: Thorch Gamepad
+description: Native Steam Deck gamepad profile with AYN button routed to Thorch Control Center (KeyF24)
+target_devices:
+  - deck-uhid
+  - keyboard
+
+mapping:
+  - name: QuickAccess Control Center
+    source_event:
+      gamepad:
+        button: QuickAccess
+    target_events:
+      - keyboard: KeyF24

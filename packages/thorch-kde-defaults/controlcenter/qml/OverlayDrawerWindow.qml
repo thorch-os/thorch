@@ -7,6 +7,10 @@ import org.thorch.controlcenter 1.0
 
 Window {
     id: overlayWindow
+
+    property var backend: thorchShell.backend
+    readonly property bool panelOpen: thorchShell.overlayOpen
+
     width: 620
     height: 540
     visible: false
@@ -14,45 +18,32 @@ Window {
     title: "Thorch Control Center"
     flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
 
-    property var backend: thorchShell.backend
-    readonly property bool panelOpen: thorchShell.overlayOpen
-
     Rectangle {
         id: backdrop
+
         anchors.fill: parent
         color: overlayWindow.backend.isLightTheme ? "#141921" : "#000000"
-        opacity: overlayWindow.panelOpen ? (overlayWindow.backend.isLightTheme ? 0.36 : 0.62) : 0.0
+        opacity: overlayWindow.panelOpen ? (overlayWindow.backend.isLightTheme ? 0.36 : 0.62) : 0
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: thorchShell.closeOverlay()
+        }
+
         Behavior on opacity {
             NumberAnimation {
                 duration: 160
                 easing.type: Easing.OutQuad
             }
         }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: thorchShell.closeOverlay()
-        }
     }
 
     Item {
         id: sheetContainer
+
         width: parent.width
         height: parent.height
         y: overlayWindow.panelOpen ? 0 : -height
-
-        Behavior on y {
-            NumberAnimation {
-                id: slideAnim
-                duration: 180
-                easing.type: Easing.OutCubic
-                onRunningChanged: {
-                    if (!running && !overlayWindow.panelOpen) {
-                        thorchShell.notifyOverlayHidden();
-                    }
-                }
-            }
-        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -73,9 +64,10 @@ Window {
                 }
 
                 MouseArea {
-                    anchors.fill: parent
                     property real startY: 0
                     property bool swiped: false
+
+                    anchors.fill: parent
                     onPressed: function (mouse) {
                         startY = mouse.y;
                         swiped = false;
@@ -87,9 +79,8 @@ Window {
                         }
                     }
                     onClicked: {
-                        if (!swiped) {
+                        if (!swiped)
                             thorchShell.closeOverlay();
-                        }
                     }
                 }
 
@@ -107,6 +98,7 @@ Window {
 
                     Text {
                         id: homeBtnTxt
+
                         anchors.centerIn: parent
                         text: "Hide Bottom Apps"
                         color: overlayWindow.backend.textPrimary
@@ -116,6 +108,7 @@ Window {
 
                     MouseArea {
                         id: homeBtnMouse
+
                         anchors.fill: parent
                         onClicked: {
                             overlayWindow.backend.windowAction("minimize-bottom");
@@ -160,6 +153,7 @@ Window {
 
                     Text {
                         id: doneBtnTxt
+
                         anchors.centerIn: parent
                         text: "Done"
                         color: overlayWindow.backend.isLightTheme ? overlayWindow.backend.accentColor : overlayWindow.backend.textPrimary
@@ -184,6 +178,19 @@ Window {
                     thorchShell.currentTab = idx;
                 }
                 onCloseRequested: thorchShell.closeOverlay()
+            }
+        }
+
+        Behavior on y {
+            NumberAnimation {
+                id: slideAnim
+
+                duration: 180
+                easing.type: Easing.OutCubic
+                onRunningChanged: {
+                    if (!running && !overlayWindow.panelOpen)
+                        thorchShell.notifyOverlayHidden();
+                }
             }
         }
     }
