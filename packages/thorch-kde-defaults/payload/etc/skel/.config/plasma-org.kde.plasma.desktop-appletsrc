@@ -16,7 +16,7 @@ plugin=org.kde.plasma.folder
 wallpaperplugin=org.kde.image
 
 [Containments][1][Wallpaper][org.kde.image][General]
-Image=file:///usr/share/wallpapers/ThorchConvergence/
+Image=file:///usr/share/wallpapers/ThorchCobalt/
 
 [Containments][2]
 ItemGeometries-620x540=
@@ -31,7 +31,7 @@ plugin=org.kde.plasma.folder
 wallpaperplugin=org.kde.image
 
 [Containments][2][Wallpaper][org.kde.image][General]
-Image=file:///usr/share/wallpapers/ThorchConvergence/
+Image=file:///usr/share/wallpapers/ThorchCobalt/
 
 [Containments][3]
 activityId=

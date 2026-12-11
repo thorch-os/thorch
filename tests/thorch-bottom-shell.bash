@@ -106,11 +106,15 @@ if command -v qmlscene6 >/dev/null 2>&1; then
   fi
 fi
 
-# Verify thorch-themectl live theme & accent updates in isolated XDG_CONFIG_HOME
+# Verify thorch-themectl live theme, accent & wallpaper sync in isolated XDG_CONFIG_HOME
 theme_cfg="${tmp}/theme-cfg"
 mkdir -p "${theme_cfg}"
+cp "${kde_dir}/payload/etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc" \
+  "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc"
+
 THORCH_THEMECTL_NO_PLASMA=1 \
 THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
 XDG_CONFIG_HOME="${theme_cfg}" \
   "${themectl_script}" set-theme paper-light
 grep -Fqx 'ColorScheme=ThorchPaperLight' "${theme_cfg}/kdeglobals" ||
@@ -120,10 +124,13 @@ grep -Fqx 'Theme=breeze' "${theme_cfg}/kdeglobals" ||
 
 THORCH_THEMECTL_NO_PLASMA=1 \
 THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
 XDG_CONFIG_HOME="${theme_cfg}" \
-  "${themectl_script}" set-accent '#F45D48'
-grep -Fqx 'AccentColor=244,93,72' "${theme_cfg}/kdeglobals" ||
+  "${themectl_script}" set-accent '#E54D6E'
+grep -Fqx 'AccentColor=229,77,110' "${theme_cfg}/kdeglobals" ||
   fail "thorch-themectl failed to apply custom accent"
+grep -Fq 'ThorchCrimson/' "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc" ||
+  fail "thorch-themectl did not sync built-in wallpaper to ThorchCrimson"
 
 status_json="$(
   THORCH_THEMECTL_NO_PLASMA=1 \
@@ -132,8 +139,26 @@ status_json="$(
 )"
 printf '%s\n' "${status_json}" | grep -Fq '"theme": "paper-light"' ||
   fail "thorch-themectl status-json missing theme: ${status_json}"
-printf '%s\n' "${status_json}" | grep -Fq '"accent": "#F45D48"' ||
+printf '%s\n' "${status_json}" | grep -Fq '"accent": "#E54D6E"' ||
   fail "thorch-themectl status-json missing accent: ${status_json}"
+printf '%s\n' "${status_json}" | grep -Fq '"wallpaper": "ThorchCrimson"' ||
+  fail "thorch-themectl status-json missing wallpaper: ${status_json}"
+
+# Verify custom user wallpapers are never overwritten by thorch-themectl
+sed -i 's|Image=.*|Image=file:///home/thorch/Pictures/custom.jpg|' \
+  "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc"
+THORCH_THEMECTL_NO_PLASMA=1 \
+THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
+XDG_CONFIG_HOME="${theme_cfg}" \
+  "${themectl_script}" set-accent '#12B59A'
+grep -Fq 'Image=file:///home/thorch/Pictures/custom.jpg' "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc" ||
+  fail "thorch-themectl overwrote a custom user wallpaper"
+THORCH_THEMECTL_NO_PLASMA=1 \
+THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
+XDG_CONFIG_HOME="${theme_cfg}" \
+  "${themectl_script}" set-accent '#E54D6E'
 
 # Also verify the plasma-apply-colorscheme branch splits scheme + accent calls and repairs corrupted palettes
 fake_bin="${tmp}/fake-bin"
@@ -147,11 +172,12 @@ chmod 0755 "${fake_bin}/plasma-apply-colorscheme"
 PATH="${fake_bin}:${PATH}" \
 DBUS_SESSION_BUS_ADDRESS="unix:path=${tmp}/nonexistent-bus" \
 THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
 XDG_CONFIG_HOME="${theme_cfg}" \
   "${themectl_script}" set-theme oled-black
 grep -Fqx 'ThorchOLED' "${tmp}/plasma-apply.log" ||
   fail "thorch-themectl did not invoke plasma-apply-colorscheme with standalone scheme argument"
-grep -Fqx -- '--accent-color #F45D48' "${tmp}/plasma-apply.log" ||
+grep -Fqx -- '--accent-color #E54D6E' "${tmp}/plasma-apply.log" ||
   fail "thorch-themectl did not invoke plasma-apply-colorscheme with standalone --accent-color argument"
 grep -Fqx 'ColorScheme=ThorchOLED' "${theme_cfg}/kdeglobals" ||
   fail "thorch-themectl plasma branch did not update ColorScheme"

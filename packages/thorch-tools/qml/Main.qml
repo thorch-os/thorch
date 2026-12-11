@@ -705,20 +705,49 @@ ApplicationWindow {
                                     spacing: 10
 
                                     Repeater {
-                                        model: ["#3B82F6", "#00A8E8", "#10B981", "#F45D48", "#8B5CF6", "#F59E0B"]
+                                        model: [
+                                            {
+                                                hex: "#12B59A",
+                                                name: qsTr("Aurora")
+                                            },
+                                            {
+                                                hex: "#4C82FB",
+                                                name: qsTr("Cobalt")
+                                            },
+                                            {
+                                                hex: "#8B6CF6",
+                                                name: qsTr("Iris")
+                                            },
+                                            {
+                                                hex: "#E54D6E",
+                                                name: qsTr("Crimson")
+                                            },
+                                            {
+                                                hex: "#E07838",
+                                                name: qsTr("Ember")
+                                            },
+                                            {
+                                                hex: "#7E90A8",
+                                                name: qsTr("Frost")
+                                            }
+                                        ]
                                         delegate: Rectangle {
-                                            required property string modelData
-                                            readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.toUpperCase()
+                                            required property var modelData
+                                            readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.hex
                                             Layout.preferredWidth: 28
                                             Layout.preferredHeight: 28
                                             radius: 14
-                                            color: modelData
+                                            color: modelData.hex
                                             border.color: chosen ? win.backend.textPrimary : "transparent"
                                             border.width: chosen ? 2.5 : 0
+                                            ToolTip.visible: toolsSwatchMouse.containsMouse
+                                            ToolTip.text: modelData.name
 
                                             MouseArea {
+                                                id: toolsSwatchMouse
                                                 anchors.fill: parent
-                                                onClicked: win.backend.setAccentColor(modelData)
+                                                hoverEnabled: true
+                                                onClicked: win.backend.setAccentColor(modelData.hex)
                                             }
                                         }
                                     }
@@ -745,7 +774,7 @@ ApplicationWindow {
                                         id: customAccentField
                                         Layout.fillWidth: true
                                         implicitHeight: 32
-                                        placeholderText: qsTr("Custom hex, e.g. #3B82F6")
+                                        placeholderText: qsTr("Custom hex, e.g. #4C82FB")
                                         onAccepted: win.backend.setAccentColor(text)
                                     }
 

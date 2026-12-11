@@ -34,8 +34,16 @@ grep -q 'matches!(name, "InputPlumber Keyboard" | "gpio-keys" | "pmic_resin")' "
 # Issue #36: KDE activity wallpaper + portal on first launch
 grep -qx 'currentActivity=13154e3b-b7ed-4b2c-84d5-5928e5cad640' "${kde_dir}/payload/etc/skel/.config/kactivitymanagerdrc" ||
   fail "Issue #36 kactivitymanagerdrc does not pin currentActivity"
-[[ "$(grep -c 'Image=file:///usr/share/wallpapers/ThorchConvergence/' "${kde_dir}/payload/etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc")" -ge 2 ]] ||
-  fail "Issue #36 appletsrc does not assign ThorchConvergence wallpaper to both panels"
+[[ "$(grep -c 'Image=file:///usr/share/wallpapers/ThorchCobalt/' "${kde_dir}/payload/etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc")" -ge 2 ]] ||
+  fail "Issue #36 appletsrc does not assign ThorchCobalt wallpaper to both panels"
+for wp in ThorchAurora ThorchCobalt ThorchIris ThorchCrimson ThorchEmber ThorchFrost; do
+  [[ -f "${kde_dir}/payload/usr/share/wallpapers/${wp}/metadata.json" ]] ||
+    fail "Adaptive wallpaper metadata missing: ${wp}"
+  [[ -f "${kde_dir}/payload/usr/share/wallpapers/${wp}/contents/images/1920x1080.jpg" ]] ||
+    fail "Adaptive wallpaper light variant missing: ${wp}"
+  [[ -f "${kde_dir}/payload/usr/share/wallpapers/${wp}/contents/images_dark/1920x1080.jpg" ]] ||
+    fail "Adaptive wallpaper dark OLED variant missing: ${wp}"
+done
 grep -q '^repair_activity_config()' "${kde_dir}/thorch-kde-defaults.install" ||
   fail "Issue #36 upgrade repair hook missing"
 grep -q 'xdg-desktop-portal-kde' "${kde_dir}/PKGBUILD" ||

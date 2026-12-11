@@ -2,7 +2,7 @@
 
 pkgname=thorch-tools
 pkgver=1.0.0
-pkgrel=7
+pkgrel=8
 pkgdesc='Unified system hub, internal installer, OpenABL updater, and gamepad calibrator for Thorch'
 arch=(aarch64)
 url='https://github.com/thorch-os/thorch'

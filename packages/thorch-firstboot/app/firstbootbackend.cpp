@@ -229,7 +229,7 @@ void FirstBootBackend::reloadThemeFromKdeglobals()
         nextBorder = QColor(QStringLiteral("#DCE3EC"));
         nextPrimary = QColor(QStringLiteral("#141921"));
         nextMuted = QColor(QStringLiteral("#5A6577"));
-        defaultAccent = QColor(QStringLiteral("#0284C7"));
+        defaultAccent = QColor(QStringLiteral("#4C82FB"));
     } else if (nextThemeId == QLatin1String("oled-black")) {
         nextCanvas = QColor(QStringLiteral("#000000"));
         nextCard = QColor(QStringLiteral("#111418"));
@@ -237,7 +237,7 @@ void FirstBootBackend::reloadThemeFromKdeglobals()
         nextBorder = QColor(QStringLiteral("#242B33"));
         nextPrimary = QColor(QStringLiteral("#F6FAFC"));
         nextMuted = QColor(QStringLiteral("#899499"));
-        defaultAccent = QColor(QStringLiteral("#00D2FF"));
+        defaultAccent = QColor(QStringLiteral("#12B59A"));
     } else {
         nextCanvas = QColor(QStringLiteral("#13161B"));
         nextCard = QColor(QStringLiteral("#1B2028"));
@@ -245,7 +245,7 @@ void FirstBootBackend::reloadThemeFromKdeglobals()
         nextBorder = QColor(QStringLiteral("#2E3745"));
         nextPrimary = QColor(QStringLiteral("#F2F5F9"));
         nextMuted = QColor(QStringLiteral("#9AA4B2"));
-        defaultAccent = QColor(QStringLiteral("#3B82F6"));
+        defaultAccent = QColor(QStringLiteral("#4C82FB"));
     }
 
     const QColor nextAccent = accent.isValid() ? accent : (selectionBg.isValid() ? selectionBg : defaultAccent);

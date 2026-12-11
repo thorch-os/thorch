@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Thorch live theme and dynamic accent manager."""
 
+import colorsys
 import configparser
 import json
 import os
@@ -10,32 +11,42 @@ import subprocess
 import sys
 from pathlib import Path
 
+CURATED_ACCENTS = [
+    {"id": "aurora", "name": "Aurora", "hex": "#12B59A", "wallpaper": "ThorchAurora"},
+    {"id": "cobalt", "name": "Cobalt", "hex": "#4C82FB", "wallpaper": "ThorchCobalt"},
+    {"id": "iris", "name": "Iris", "hex": "#8B6CF6", "wallpaper": "ThorchIris"},
+    {"id": "crimson", "name": "Crimson", "hex": "#E54D6E", "wallpaper": "ThorchCrimson"},
+    {"id": "ember", "name": "Ember", "hex": "#E07838", "wallpaper": "ThorchEmber"},
+    {"id": "frost", "name": "Frost", "hex": "#7E90A8", "wallpaper": "ThorchFrost"},
+]
+
 THEMES = {
     "slate-dark": {
         "scheme": "ThorchSlateDark",
         "name": "Thorch Slate Dark",
         "icon_theme": "breeze-dark",
-        "default_accent": "#3B82F6",
+        "default_accent": "#4C82FB",
         "dark": True,
     },
     "paper-light": {
         "scheme": "ThorchPaperLight",
         "name": "Thorch Paper Light",
         "icon_theme": "breeze",
-        "default_accent": "#0284C7",
+        "default_accent": "#4C82FB",
         "dark": False,
     },
     "oled-black": {
         "scheme": "ThorchOLED",
         "name": "Thorch OLED",
         "icon_theme": "breeze-dark",
-        "default_accent": "#00D2FF",
+        "default_accent": "#12B59A",
         "dark": True,
     },
 }
 
 SCHEME_TO_THEME = {meta["scheme"].lower(): key for key, meta in THEMES.items()}
 ALL_DEFAULT_ACCENTS = {meta["default_accent"].upper() for meta in THEMES.values()}
+EXACT_ACCENT_WALLPAPER = {item["hex"].upper(): item["wallpaper"] for item in CURATED_ACCENTS}
 
 
 def config_dir() -> Path:
@@ -51,6 +62,118 @@ def kdeglobals_path() -> Path:
 
 def plasmarc_path() -> Path:
     return config_dir() / "plasmarc"
+
+
+def appletsrc_path() -> Path:
+    return config_dir() / "plasma-org.kde.plasma.desktop-appletsrc"
+
+
+def wallpapers_root() -> Path:
+    override = os.environ.get("THORCH_WALLPAPERS_DIR")
+    if override:
+        return Path(override)
+    return Path("/usr/share/wallpapers")
+
+
+def wallpaper_for_accent(accent_rgb: tuple[int, int, int]) -> str:
+    hex_key = rgb_to_hex(accent_rgb).upper()
+    if hex_key in EXACT_ACCENT_WALLPAPER:
+        return EXACT_ACCENT_WALLPAPER[hex_key]
+    h, s, _v = colorsys.rgb_to_hsv(accent_rgb[0] / 255.0, accent_rgb[1] / 255.0, accent_rgb[2] / 255.0)
+    if s < 0.20:
+        return "ThorchFrost"
+    best_wp = "ThorchCobalt"
+    best_dist = 2.0
+    for item in CURATED_ACCENTS:
+        if item["id"] == "frost":
+            continue
+        cr, cg, cb = parse_hex_color(item["hex"])
+        ch, _cs, _cv = colorsys.rgb_to_hsv(cr / 255.0, cg / 255.0, cb / 255.0)
+        diff = abs(h - ch)
+        dist = min(diff, 1.0 - diff)
+        if dist < best_dist:
+            best_dist = dist
+            best_wp = item["wallpaper"]
+    return best_wp
+
+
+def is_builtin_thorch_wallpaper(value: str) -> bool:
+    raw = value.strip()
+    if not raw:
+        return True
+    if raw.startswith("file://"):
+        raw = raw[7:]
+    parts = Path(raw).parts
+    return any(part.startswith("Thorch") for part in parts)
+
+
+def update_appletsrc_wallpaper(wp_uri: str) -> None:
+    path = appletsrc_path()
+    if not path.is_file():
+        return
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    in_wp_section = False
+    changed = False
+    out: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_wp_section = "[Wallpaper][org.kde.image][General]" in stripped
+            out.append(line)
+            continue
+        if in_wp_section and stripped.startswith("Image="):
+            current_val = stripped.split("=", 1)[1].strip()
+            if is_builtin_thorch_wallpaper(current_val):
+                out.append(f"Image={wp_uri}\n")
+                if current_val != wp_uri:
+                    changed = True
+                continue
+        out.append(line)
+    if changed:
+        tmp = path.with_suffix(path.suffix + f".thorch.{os.getpid()}.tmp")
+        tmp.write_text("".join(out), encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def sync_accent_wallpaper(accent_rgb: tuple[int, int, int]) -> None:
+    """Switch desktop wallpaper to the accent-matched Thorch Flame pack.
+
+    Only updates desktops that currently use a built-in Thorch wallpaper (or no
+    configured wallpaper yet), so any user-chosen custom wallpaper is preserved.
+    """
+    wp_id = wallpaper_for_accent(accent_rgb)
+    wp_dir = wallpapers_root() / wp_id
+    if not wp_dir.is_dir():
+        return
+
+    path = appletsrc_path()
+    if path.is_file():
+        in_wp_section = False
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                in_wp_section = "[Wallpaper][org.kde.image][General]" in stripped
+            elif in_wp_section and stripped.startswith("Image="):
+                current_val = stripped.split("=", 1)[1].strip()
+                if not is_builtin_thorch_wallpaper(current_val):
+                    return
+
+    wp_uri = f"file://{wp_dir}/"
+    if (
+        os.environ.get("THORCH_THEMECTL_NO_PLASMA") != "1"
+        and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+        and shutil.which("plasma-apply-wallpaperimage")
+    ):
+        res = subprocess.run(
+            ["plasma-apply-wallpaperimage", str(wp_dir)],
+            env=qt_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if res.returncode == 0:
+            return
+    update_appletsrc_wallpaper(wp_uri)
 
 
 def scheme_search_paths(scheme_name: str) -> list[Path]:
@@ -155,6 +278,7 @@ def read_status() -> dict:
         "accent": rgb_to_hex(accent_rgb),
         "rgb": f"{accent_rgb[0]},{accent_rgb[1]},{accent_rgb[2]}",
         "iconTheme": icon_theme,
+        "wallpaper": wallpaper_for_accent(accent_rgb),
     }
 
 
@@ -442,6 +566,7 @@ def cmd_set_theme(theme_key: str, reset_accent: bool) -> int:
         notify_plasma_change()
 
     sync_gtk_theme(meta["dark"], meta["icon_theme"])
+    sync_accent_wallpaper(accent_rgb)
     notify_bottom_shell_theme()
     return 0
 
@@ -470,6 +595,7 @@ def cmd_set_accent(hex_color: str) -> int:
     else:
         apply_scheme_fallback(current["colorScheme"], accent_rgb, theme_meta["icon_theme"])
         notify_plasma_change()
+    sync_accent_wallpaper(accent_rgb)
     notify_bottom_shell_theme()
     return 0
 

@@ -341,20 +341,49 @@ ApplicationWindow {
                             RowLayout {
                                 spacing: 8
                                 Repeater {
-                                    model: ["#3B82F6", "#00A8E8", "#10B981", "#F45D48", "#8B5CF6", "#F59E0B"]
+                                    model: [
+                                        {
+                                            hex: "#12B59A",
+                                            name: qsTr("Aurora")
+                                        },
+                                        {
+                                            hex: "#4C82FB",
+                                            name: qsTr("Cobalt")
+                                        },
+                                        {
+                                            hex: "#8B6CF6",
+                                            name: qsTr("Iris")
+                                        },
+                                        {
+                                            hex: "#E54D6E",
+                                            name: qsTr("Crimson")
+                                        },
+                                        {
+                                            hex: "#E07838",
+                                            name: qsTr("Ember")
+                                        },
+                                        {
+                                            hex: "#7E90A8",
+                                            name: qsTr("Frost")
+                                        }
+                                    ]
                                     Rectangle {
-                                        required property string modelData
-                                        readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.toUpperCase()
+                                        required property var modelData
+                                        readonly property bool chosen: win.backend.accentHex.toUpperCase() === modelData.hex
                                         Layout.preferredWidth: 24
                                         Layout.preferredHeight: 24
                                         radius: 12
-                                        color: modelData
+                                        color: modelData.hex
                                         border.color: chosen ? win.backend.textPrimary : "transparent"
                                         border.width: chosen ? 2.5 : 0
+                                        ToolTip.visible: swatchMouse.containsMouse
+                                        ToolTip.text: modelData.name
 
                                         MouseArea {
+                                            id: swatchMouse
                                             anchors.fill: parent
-                                            onClicked: win.backend.setAccentColor(modelData)
+                                            hoverEnabled: true
+                                            onClicked: win.backend.setAccentColor(modelData.hex)
                                         }
                                     }
                                 }
