@@ -76,7 +76,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.valueText
                 color: root.valueColor
-                font.pixelSize: 13
+                font.pixelSize: Math.max(14, Math.round(ringBox.width * 0.22))
                 font.bold: true
             }
 
@@ -84,7 +84,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.unitText
                 color: root.mutedColor
-                font.pixelSize: 9
+                font.pixelSize: Math.max(10, Math.round(ringBox.width * 0.12))
                 font.weight: Font.Medium
             }
         }
@@ -92,11 +92,11 @@ Item {
 
     Text {
         anchors.top: ringBox.bottom
-        anchors.topMargin: 3
+        anchors.topMargin: 4
         anchors.horizontalCenter: parent.horizontalCenter
         text: root.labelText
         color: root.mutedColor
-        font.pixelSize: 10
+        font.pixelSize: 12
         font.weight: Font.DemiBold
         font.letterSpacing: 0.5
     }

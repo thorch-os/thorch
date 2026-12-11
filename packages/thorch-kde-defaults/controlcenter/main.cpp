@@ -248,10 +248,6 @@ int main(int argc, char *argv[])
     LayerShellQt::Shell::useLayerShell();
 
     QGuiApplication app(argc, argv);
-    // LayerShellQt::Shell::useLayerShell() sets QT_WAYLAND_SHELL_INTEGRATION=layer-shell
-    // for this process; clear it immediately after Qt initializes so child Qt apps
-    // (Konsole, Thorch Tools, System Settings, Dolphin, etc.) never inherit layer-shell.
-    qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     app.setApplicationName(QStringLiteral("thorch-bottom-shell"));
     app.setDesktopFileName(QStringLiteral("org.thorch.BottomShell"));
     app.setQuitOnLastWindowClosed(false);
@@ -322,6 +318,9 @@ int main(int argc, char *argv[])
     }
 
     controller.attachWindows(barWindow, homeWindow, overlayWindow);
+    // Clear QT_WAYLAND_SHELL_INTEGRATION after LayerShell surfaces are attached so
+    // child Qt apps launched later never inherit layer-shell.
+    qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     QProcess::startDetached(QStringLiteral("/usr/bin/thorch-mousectl"), {QStringLiteral("apply")});
 
     QObject::connect(&app, &QGuiApplication::screenAdded, &controller, [&controller](QScreen *) {

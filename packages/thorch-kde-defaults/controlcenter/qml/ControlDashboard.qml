@@ -1311,52 +1311,52 @@ Item {
                             RingGauge {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                title: "CPU"
+                                labelText: "CPU"
                                 valueText: root.backend ? root.backend.cpuFreqGhz.toFixed(2) : "0.00"
                                 unitText: "GHz"
                                 progress: root.backend ? Math.max(0.08, Math.min(1.0, root.backend.cpuFreqGhz / 3.3)) : 0.1
                                 accentColor: root.accent
                                 trackColor: root.bgElevated
-                                labelColor: root.fgPrimary
+                                valueColor: root.fgPrimary
                                 mutedColor: root.fgMuted
                             }
 
                             RingGauge {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                title: "GPU"
+                                labelText: "GPU"
                                 valueText: root.backend ? String(root.backend.gpuFreqMhz) : "0"
                                 unitText: "MHz"
                                 progress: root.backend && root.backend.gpuMaxMhz > 0 ? Math.max(0.08, Math.min(1.0, root.backend.gpuFreqMhz / root.backend.gpuMaxMhz)) : 0.1
                                 accentColor: root.colCyan
                                 trackColor: root.bgElevated
-                                labelColor: root.fgPrimary
+                                valueColor: root.fgPrimary
                                 mutedColor: root.fgMuted
                             }
 
                             RingGauge {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                title: "PWR"
+                                labelText: "PWR"
                                 valueText: root.backend ? Math.abs(root.backend.powerWatts).toFixed(1) : "0.0"
                                 unitText: "W"
                                 progress: root.backend ? Math.max(0.06, Math.min(1.0, Math.abs(root.backend.powerWatts) / 14.0)) : 0.08
                                 accentColor: root.colAmber
                                 trackColor: root.bgElevated
-                                labelColor: root.fgPrimary
+                                valueColor: root.fgPrimary
                                 mutedColor: root.fgMuted
                             }
 
                             RingGauge {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                title: "RAM"
+                                labelText: "RAM"
                                 valueText: root.backend ? root.backend.ramUsedGb.toFixed(1) : "0.0"
                                 unitText: "GB"
                                 progress: root.backend && root.backend.ramTotalGb > 0 ? Math.max(0.06, Math.min(1.0, root.backend.ramUsedGb / root.backend.ramTotalGb)) : 0.08
                                 accentColor: root.colGreen
                                 trackColor: root.bgElevated
-                                labelColor: root.fgPrimary
+                                valueColor: root.fgPrimary
                                 mutedColor: root.fgMuted
                             }
                         }
