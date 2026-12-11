@@ -122,6 +122,7 @@ public:
     Q_INVOKABLE void launchApp(const QString &appId);
     Q_INVOKABLE void toggleBottomOverlay();
     Q_INVOKABLE void cycleTheme();
+    Q_INVOKABLE void suspendSystem();
 
 Q_SIGNALS:
     void activeChanged();

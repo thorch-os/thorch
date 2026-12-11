@@ -23,6 +23,13 @@ const REL_WHEEL: u16 = 8;
 const REL_WHEEL_HI_RES: u16 = 11;
 const REL_HWHEEL_HI_RES: u16 = 12;
 
+const KEY_F14: u16 = 184;
+const KEY_F15: u16 = 185;
+const KEY_F16: u16 = 186;
+const KEY_F17: u16 = 187;
+const KEY_F18: u16 = 188;
+const KEY_F19: u16 = 189;
+const KEY_F20: u16 = 190;
 const KEY_VOLUMEDOWN: u16 = 114;
 const KEY_VOLUMEUP: u16 = 115;
 
@@ -1424,6 +1431,41 @@ fn main() {
             let has_window_modifier = pressed
                 .iter()
                 .any(|pressed_code| config.window_modifiers.contains(pressed_code));
+
+            if value == 1 && !is_controller {
+                match code {
+                    KEY_F14 => {
+                        spawn_user_action(&config.windowctl, &["snap-left"]);
+                        continue;
+                    }
+                    KEY_F15 => {
+                        spawn_user_action(&config.windowctl, &["snap-right"]);
+                        continue;
+                    }
+                    KEY_F16 => {
+                        spawn_user_action(&config.windowctl, &["swap-screens"]);
+                        continue;
+                    }
+                    KEY_F17 => {
+                        spawn_user_action(&config.windowctl, &["toggle-maximize"]);
+                        continue;
+                    }
+                    KEY_F18 => {
+                        cached_mouse_enabled = !cached_mouse_enabled;
+                        spawn_user_action(&config.mousectl, &["toggle"]);
+                        continue;
+                    }
+                    KEY_F19 => {
+                        spawn_user_action(&config.bottom_shell_ctl, &["toggle-keyboard"]);
+                        continue;
+                    }
+                    KEY_F20 => {
+                        spawn_user_action(&config.bottom_shell_ctl, &["toggle"]);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
 
             if value == 1 && has_brightness_modifier {
                 if config.dpad_events {

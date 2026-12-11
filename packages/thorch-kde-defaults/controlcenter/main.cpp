@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QLockFile>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -316,6 +317,7 @@ int main(int argc, char *argv[])
     }
 
     controller.attachWindows(barWindow, homeWindow, overlayWindow);
+    QProcess::startDetached(QStringLiteral("/usr/bin/thorch-mousectl"), {QStringLiteral("apply")});
 
     QObject::connect(&app, &QGuiApplication::screenAdded, &controller, [&controller](QScreen *) {
         controller.syncScreens();

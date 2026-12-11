@@ -168,6 +168,38 @@ run_with_fex_binfmt_suspended() {
   return "${rc}"
 }
 
+link_system_compat_tools() {
+  local sysd name target
+  local sys_dir="${THORCH_SYSTEM_COMPAT_DIR:-/usr/share/steam/compatibilitytools.d}"
+  local compat_dir="${steam_root}/compatibilitytools.d"
+
+  [[ -d "${sys_dir}" ]] || return 0
+  mkdir -p "${compat_dir}"
+  shopt -s nullglob
+  for sysd in "${sys_dir}"/*; do
+    [[ -d "${sysd}" && -x "${sysd}/proton" && -d "${sysd}/files/bin-arm64" ]] || continue
+    name="$(basename "${sysd}")"
+    target="${compat_dir}/${name}"
+    if [[ ! -e "${target}" && ! -L "${target}" ]]; then
+      ln -s -- "${sysd}" "${target}" || true
+    fi
+  done
+  shopt -u nullglob
+}
+
+has_community_proton() {
+  local candidate
+  shopt -s nullglob
+  for candidate in "${steam_root}/compatibilitytools.d"/*; do
+    if [[ -d "${candidate}" && -x "${candidate}/proton" && -d "${candidate}/files/bin-arm64" ]]; then
+      shopt -u nullglob
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
 if [[ ! -x "${steam_root}/steamrtarm64/steam" ]]; then
   if [[ "${THORCH_STEAM_NO_AUTO_BOOTSTRAP:-0}" != "1" ]] &&
       [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] &&
@@ -179,6 +211,16 @@ fi
 if [[ ! -x "${steam_root}/steamrtarm64/steam" ]]; then
   echo "Steam ARM64 is not installed. Run thorch-install-steam-arm64 first." >&2
   exit 1
+fi
+
+link_system_compat_tools
+if ! has_community_proton; then
+  if [[ "${THORCH_STEAM_NO_AUTO_BOOTSTRAP:-0}" != "1" ]] &&
+      [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] &&
+      [[ -x /usr/bin/thorch-tools ]]; then
+    /usr/bin/thorch-tools --bootstrap-proton || true
+    link_system_compat_tools
+  fi
 fi
 
 repair_steam_install

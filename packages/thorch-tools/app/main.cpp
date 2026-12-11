@@ -46,6 +46,9 @@ QString bootstrapTargetFromArgs(const QStringList &args)
     if (args.contains(QStringLiteral("--bootstrap-steam"))) {
         return QStringLiteral("steam");
     }
+    if (args.contains(QStringLiteral("--bootstrap-proton"))) {
+        return QStringLiteral("proton");
+    }
     if (args.contains(QStringLiteral("--bootstrap-heroic"))) {
         return QStringLiteral("heroic");
     }

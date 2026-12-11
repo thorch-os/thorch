@@ -168,6 +168,8 @@ void FirstBootBackend::reloadThemeFromKdeglobals()
             if (section == QLatin1String("[General]")) {
                 if (key == QLatin1String("ColorScheme")) {
                     colorScheme = val;
+                } else if (key == QLatin1String("Name") && colorScheme.isEmpty()) {
+                    colorScheme = val;
                 } else if (key == QLatin1String("AccentColor")) {
                     accent = parseRgbTriplet(val);
                 }
@@ -180,7 +182,7 @@ void FirstBootBackend::reloadThemeFromKdeglobals()
     }
 
     QString nextThemeId = QStringLiteral("slate-dark");
-    const QString lowerScheme = colorScheme.toLower();
+    const QString lowerScheme = colorScheme.toLower().remove(QLatin1Char(' '));
     if (lowerScheme == QLatin1String("thorchpaperlight") || lowerScheme.contains(QLatin1String("light"))) {
         nextThemeId = QStringLiteral("paper-light");
     } else if (lowerScheme == QLatin1String("thorcholed") || lowerScheme.contains(QLatin1String("oled"))) {

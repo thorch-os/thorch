@@ -1,0 +1,172 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+version: 1
+kind: DeviceProfile
+name: Thorch Desktop Mouse
+description: Smooth handheld desktop mouse, scroll, and one-tap Thorch window controls
+target_devices:
+  - deck-uhid
+  - keyboard
+  - mouse
+
+mapping:
+  - name: Left Stick Mouse
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+    target_events:
+      - mouse:
+          motion:
+            speed_pps: 900
+
+  - name: Right Stick Scroll Up
+    source_event:
+      gamepad:
+        axis:
+          name: RightStick
+          direction: up
+          deadzone: 0.25
+    target_events:
+      - mouse:
+          wheel:
+            direction: up
+
+  - name: Right Stick Scroll Down
+    source_event:
+      gamepad:
+        axis:
+          name: RightStick
+          direction: down
+          deadzone: 0.25
+    target_events:
+      - mouse:
+          wheel:
+            direction: down
+
+  - name: Right Trigger Left Click
+    source_event:
+      gamepad:
+        trigger:
+          name: RightTrigger
+          deadzone: 0.2
+    target_events:
+      - mouse:
+          button: Left
+
+  - name: Left Trigger Right Click
+    source_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
+          deadzone: 0.2
+    target_events:
+      - mouse:
+          button: Right
+
+  - name: A Left Click
+    source_event:
+      gamepad:
+        button: South
+    target_events:
+      - mouse:
+          button: Left
+
+  - name: B Right Click
+    source_event:
+      gamepad:
+        button: East
+    target_events:
+      - mouse:
+          button: Right
+
+  - name: X Middle Click
+    source_event:
+      gamepad:
+        button: West
+    target_events:
+      - mouse:
+          button: Middle
+
+  - name: Y Swap Window Screens
+    source_event:
+      gamepad:
+        button: North
+    target_events:
+      - keyboard: KeyF16
+
+  - name: L1 Snap Window Left
+    source_event:
+      gamepad:
+        button: LeftBumper
+    target_events:
+      - keyboard: KeyF14
+
+  - name: R1 Snap Window Right
+    source_event:
+      gamepad:
+        button: RightBumper
+    target_events:
+      - keyboard: KeyF15
+
+  - name: L3 Toggle Maximize
+    source_event:
+      gamepad:
+        button: LeftStick
+    target_events:
+      - keyboard: KeyF17
+
+  - name: R3 Toggle Mouse Mode
+    source_event:
+      gamepad:
+        button: RightStick
+    target_events:
+      - keyboard: KeyF18
+
+  - name: Select Toggle Keyboard
+    source_event:
+      gamepad:
+        button: Select
+    target_events:
+      - keyboard: KeyF19
+
+  - name: Start Enter
+    source_event:
+      gamepad:
+        button: Start
+    target_events:
+      - keyboard: KeyEnter
+
+  - name: QuickAccess Control Center
+    source_event:
+      gamepad:
+        button: QuickAccess
+    target_events:
+      - keyboard: KeyF20
+
+  - name: DPad Up
+    source_event:
+      gamepad:
+        button: DPadUp
+    target_events:
+      - keyboard: KeyUp
+
+  - name: DPad Down
+    source_event:
+      gamepad:
+        button: DPadDown
+    target_events:
+      - keyboard: KeyDown
+
+  - name: DPad Left
+    source_event:
+      gamepad:
+        button: DPadLeft
+    target_events:
+      - keyboard: KeyLeft
+
+  - name: DPad Right
+    source_event:
+      gamepad:
+        button: DPadRight
+    target_events:
+      - keyboard: KeyRight

@@ -3,10 +3,17 @@ set -euo pipefail
 
 steam_root="${THORCH_STEAM_ROOT:-${STEAM_STORAGE_ROOT:-${HOME}}/.local/share/Steam}"
 compat_dir="${steam_root}/compatibilitytools.d"
+system_compat_dir="${THORCH_SYSTEM_COMPAT_DIR:-/usr/share/steam/compatibilitytools.d}"
 # Community Proton archives are larger than Thorch's bounded ~/.cache tmpfs.
 # Keep resumable partial downloads on persistent Steam storage and remove the
 # verified archive immediately after an atomic install.
 download_dir="${THORCH_PROTON_DOWNLOAD_DIR:-${steam_root}/.thorch-downloads}"
+
+armada_version="${THORCH_PROTON_ARMADA_VERSION:-v11.0-20261203-4}"
+armada_archive="${THORCH_PROTON_ARMADA_ARCHIVE:-armada-proton.tar.gz}"
+armada_dir="${THORCH_PROTON_ARMADA_DIR:-armada-proton}"
+armada_url="${THORCH_PROTON_ARMADA_URL:-https://github.com/armada-os/armada-proton/releases/download/${armada_version}/${armada_archive}}"
+armada_sha256="${THORCH_PROTON_ARMADA_SHA256:-f4c9cfce11bab6eb72dabcc4ff7da7e234bf469ab75b3cee218696d05f057057}"
 
 cachyos_version="${THORCH_PROTON_CACHYOS_VERSION:-11.0-20261015-slr}"
 cachyos_archive="${THORCH_PROTON_CACHYOS_ARCHIVE:-proton-cachyos-${cachyos_version}-arm64.tar.xz}"
@@ -65,6 +72,49 @@ path.write_text(
 PY
 }
 
+patch_cachyos_dxvk_probe() {
+  local proton_script="${1}/proton"
+
+  [[ -f "${proton_script}" ]] || return 0
+  python3 - "${proton_script}" <<'PY'
+import pathlib
+import re
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8", errors="surrogateescape")
+pattern = re.compile(
+    r"^([ \t]*MODERN_DXVK_FEATURES[ \t]*=[ \t]*)"
+    r"\[[ \t]*(['\"])descriptorIndexing\2[ \t]*\]([ \t]*(?:#.*)?)$",
+    re.MULTILINE,
+)
+updated, count = pattern.subn(
+    r"\1['descriptorIndexing', 'storageBuffer8BitAccess']\3",
+    text,
+)
+if count > 0 and updated != text:
+    path.write_text(updated, encoding="utf-8", errors="surrogateescape")
+PY
+}
+
+link_system_compat_tools() {
+  local sysd name target
+
+  [[ -d "${system_compat_dir}" ]] || return 0
+  mkdir -p "${compat_dir}"
+  shopt -s nullglob
+  for sysd in "${system_compat_dir}"/*; do
+    [[ -d "${sysd}" ]] || continue
+    valid_variant "${sysd}" || continue
+    name="$(basename "${sysd}")"
+    target="${compat_dir}/${name}"
+    if [[ ! -e "${target}" && ! -L "${target}" ]]; then
+      ln -s -- "${sysd}" "${target}"
+    fi
+  done
+  shopt -u nullglob
+}
+
 download_archive() {
   local archive_path part_path sha256 url
 
@@ -103,18 +153,44 @@ download_archive() {
   fi
 }
 
+find_extracted_variant() {
+  local staging="$1" expected="$2" candidate found=""
+
+  if valid_variant "${staging}/${expected}"; then
+    printf '%s\n' "${staging}/${expected}"
+    return 0
+  fi
+
+  shopt -s nullglob
+  for candidate in "${staging}"/*; do
+    [[ -d "${candidate}" ]] || continue
+    if valid_variant "${candidate}"; then
+      found="${candidate}"
+      break
+    fi
+  done
+  shopt -u nullglob
+
+  [[ -n "${found}" ]] || return 1
+  printf '%s\n' "${found}"
+}
+
 install_variant() {
-  local archive_name archive_path backup candidate directory_name label sha256 staging url
+  local archive_name archive_path backup candidate directory_name extracted label patch_dxvk sha256 staging url
 
   label="$1"
   directory_name="$2"
   archive_name="$3"
   url="$4"
   sha256="$5"
+  patch_dxvk="${6:-0}"
   candidate="${compat_dir}/${directory_name}"
 
   if valid_variant "${candidate}"; then
     strip_runtime_requirement "${candidate}"
+    if [[ "${patch_dxvk}" == "1" ]]; then
+      patch_cachyos_dxvk_probe "${candidate}"
+    fi
     echo "${label} is already installed."
     return 0
   fi
@@ -127,10 +203,13 @@ install_variant() {
   staging_dirs+=("${staging}")
   tar -xf "${archive_path}" -C "${staging}"
 
-  valid_variant "${staging}/${directory_name}" ||
+  extracted="$(find_extracted_variant "${staging}" "${directory_name}")" ||
     fail "${label} archive does not contain the expected ARM64 Proton layout"
 
-  strip_runtime_requirement "${staging}/${directory_name}"
+  strip_runtime_requirement "${extracted}"
+  if [[ "${patch_dxvk}" == "1" ]]; then
+    patch_cachyos_dxvk_probe "${extracted}"
+  fi
 
   if [[ -e "${candidate}" || -L "${candidate}" ]]; then
     backup="${candidate}.incomplete.$(date +%s)"
@@ -138,7 +217,7 @@ install_variant() {
     echo "Preserved incomplete ${label} directory as ${backup}." >&2
   fi
 
-  mv -- "${staging}/${directory_name}" "${candidate}"
+  mv -- "${extracted}" "${candidate}"
   rm -f -- "${archive_path}"
   echo "Installed ${label}."
 }
@@ -184,17 +263,59 @@ unregister_legacy_valve_tool() {
   fi
 }
 
+print_status() {
+  local dir
+  shopt -s nullglob
+  for dir in "${compat_dir}"/*; do
+    [[ -d "${dir}" ]] || continue
+    valid_variant "${dir}" || continue
+    basename "${dir}"
+  done
+  shopt -u nullglob
+}
+
+only_variant=""
 case "${1:-}" in
   "")
     ;;
+  --status)
+    link_system_compat_tools
+    print_status
+    exit 0
+    ;;
+  --only)
+    only_variant="${2:-}"
+    case "${only_variant}" in
+      armada|cachyos|ge) ;;
+      *)
+        echo "usage: thorch-install-proton-community [--status | --only armada|cachyos|ge]" >&2
+        exit 2
+        ;;
+    esac
+    ;;
   *)
-    echo "usage: thorch-install-proton-community" >&2
+    echo "usage: thorch-install-proton-community [--status | --only armada|cachyos|ge]" >&2
     exit 2
     ;;
 esac
 
-install_variant "Proton-CachyOS ARM64" "${cachyos_dir}" "${cachyos_archive}" "${cachyos_url}" "${cachyos_sha256}"
-install_variant "GE-Proton ARM64" "${ge_dir}" "${ge_archive}" "${ge_url}" "${ge_sha256}"
+if [[ -z "${only_variant}" || "${only_variant}" == "armada" ]]; then
+  if [[ "${THORCH_PROTON_SKIP_ARMADA:-0}" != "1" ]]; then
+    install_variant "Armada Proton (${armada_version})" "${armada_dir}" "${armada_archive}" "${armada_url}" "${armada_sha256}" 0
+  fi
+fi
+if [[ -z "${only_variant}" || "${only_variant}" == "cachyos" ]]; then
+  if [[ "${THORCH_PROTON_SKIP_CACHYOS:-0}" != "1" ]]; then
+    install_variant "Proton-CachyOS ARM64" "${cachyos_dir}" "${cachyos_archive}" "${cachyos_url}" "${cachyos_sha256}" 1
+  fi
+fi
+if [[ -z "${only_variant}" || "${only_variant}" == "ge" ]]; then
+  if [[ "${THORCH_PROTON_SKIP_GE:-0}" != "1" ]]; then
+    install_variant "GE-Proton ARM64" "${ge_dir}" "${ge_archive}" "${ge_url}" "${ge_sha256}" 0
+  fi
+fi
+
+link_system_compat_tools
 unregister_legacy_valve_tool
 
 echo "Community ARM64 Proton setup complete. Restart Steam to refresh its compatibility-tool list."

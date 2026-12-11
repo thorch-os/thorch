@@ -317,6 +317,13 @@ Canvas {
             ctx.lineTo(18, 9);
             ctx.stroke();
             break;
+        case "sleep":
+            ctx.beginPath();
+            ctx.arc(13.2, 12, 7.2, Math.PI * 0.35, Math.PI * 1.75);
+            ctx.arc(16.0, 9.8, 5.6, Math.PI * 1.55, Math.PI * 0.55, true);
+            ctx.closePath();
+            ctx.stroke();
+            break;
         }
     }
 }

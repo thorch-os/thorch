@@ -3,12 +3,26 @@ set -euo pipefail
 
 cmd="${1:-toggle}"
 case "${cmd}" in
-  open|close|toggle) ;;
+  open|close|toggle|toggle-keyboard) ;;
   *)
-    printf 'Usage: %s [open|close|toggle]\n' "$0" >&2
+    printf 'Usage: %s [open|close|toggle|toggle-keyboard]\n' "$0" >&2
     exit 2
     ;;
 esac
+
+if [[ "${cmd}" == "toggle-keyboard" ]]; then
+  if ! command -v qdbus6 >/dev/null 2>&1; then
+    echo "qdbus6 not found" >&2
+    exit 1
+  fi
+  active="$(qdbus6 org.kde.KWin /VirtualKeyboard org.freedesktop.DBus.Properties.Get org.kde.kwin.VirtualKeyboard active 2>/dev/null || echo false)"
+  if [[ "${active}" == "true" ]]; then
+    qdbus6 org.kde.KWin /VirtualKeyboard org.freedesktop.DBus.Properties.Set org.kde.kwin.VirtualKeyboard active false >/dev/null 2>&1 || true
+  else
+    qdbus6 org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard.forceActivate >/dev/null 2>&1 || true
+  fi
+  exit 0
+fi
 
 if ! command -v dbus-send >/dev/null 2>&1; then
   echo "dbus-send not found" >&2

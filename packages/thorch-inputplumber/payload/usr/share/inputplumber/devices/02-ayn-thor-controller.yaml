@@ -35,3 +35,4 @@ options:
 target_devices:
   - deck-uhid
   - keyboard
+  - mouse

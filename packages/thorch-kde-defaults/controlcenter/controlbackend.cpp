@@ -187,6 +187,8 @@ void ControlBackend::reloadThemeFromKdeglobals()
             if (section == QLatin1String("[General]")) {
                 if (key == QLatin1String("ColorScheme")) {
                     colorScheme = val;
+                } else if (key == QLatin1String("Name") && colorScheme.isEmpty()) {
+                    colorScheme = val;
                 } else if (key == QLatin1String("AccentColor")) {
                     accent = parseRgbTriplet(val);
                 }
@@ -199,7 +201,7 @@ void ControlBackend::reloadThemeFromKdeglobals()
     }
 
     QString nextThemeId = QStringLiteral("slate-dark");
-    const QString lowerScheme = colorScheme.toLower();
+    const QString lowerScheme = colorScheme.toLower().remove(QLatin1Char(' '));
     if (lowerScheme == QLatin1String("thorchpaperlight") || lowerScheme.contains(QLatin1String("light"))) {
         nextThemeId = QStringLiteral("paper-light");
     } else if (lowerScheme == QLatin1String("thorcholed") || lowerScheme.contains(QLatin1String("oled"))) {
@@ -443,14 +445,14 @@ void ControlBackend::pollFastTelemetry()
         m_powerWatts = (voltageUv * currentUa) / 1e12;
     }
 
-    // RAM usage from /proc/meminfo
+    // RAM usage from /proc/meminfo (readAll avoids QFile::atEnd() == true on 0-byte procfs files)
     {
         QFile meminfo(QStringLiteral("/proc/meminfo"));
         if (meminfo.open(QIODevice::ReadOnly | QIODevice::Text)) {
             quint64 totalKb = 0;
             quint64 availKb = 0;
-            while (!meminfo.atEnd()) {
-                const QString line = QString::fromUtf8(meminfo.readLine());
+            const QStringList lines = QString::fromUtf8(meminfo.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &line : lines) {
                 if (line.startsWith(QLatin1String("MemTotal:"))) {
                     totalKb = line.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
                 } else if (line.startsWith(QLatin1String("MemAvailable:"))) {
@@ -472,8 +474,9 @@ void ControlBackend::pollFastTelemetry()
         QFile netDev(QStringLiteral("/proc/net/dev"));
         if (netDev.open(QIODevice::ReadOnly | QIODevice::Text)) {
             quint64 totalBytes = 0;
-            while (!netDev.atEnd()) {
-                const QString line = QString::fromUtf8(netDev.readLine()).trimmed();
+            const QStringList lines = QString::fromUtf8(netDev.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &rawLine : lines) {
+                const QString line = rawLine.trimmed();
                 const int colon = line.indexOf(QLatin1Char(':'));
                 if (colon <= 0) {
                     continue;
@@ -854,4 +857,9 @@ void ControlBackend::cycleTheme()
     const int idx = order.indexOf(m_themeId);
     const QString next = order[(idx >= 0 ? idx + 1 : 0) % order.size()];
     runDetached(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-theme"), next}, true);
+}
+
+void ControlBackend::suspendSystem()
+{
+    runDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")}, false);
 }

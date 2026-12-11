@@ -106,8 +106,17 @@ def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
 
 def read_status() -> dict:
     cfg = parse_ini(kdeglobals_path())
-    scheme = cfg.get("General", "ColorScheme", fallback="ThorchSlateDark").strip()
-    theme = SCHEME_TO_THEME.get(scheme.lower())
+    scheme = cfg.get("General", "ColorScheme", fallback="").strip()
+    name = cfg.get("General", "Name", fallback="").strip()
+    ident = (scheme or name).lower().replace(" ", "")
+    theme = SCHEME_TO_THEME.get(ident)
+    if not theme:
+        if "light" in ident:
+            theme = "paper-light"
+        elif "oled" in ident:
+            theme = "oled-black"
+        elif "slatedark" in ident:
+            theme = "slate-dark"
     if not theme:
         win_bg = parse_rgb_triplet(cfg.get("Colors:Window", "BackgroundNormal", fallback="19,22,27"))
         if win_bg and (0.299 * win_bg[0] + 0.587 * win_bg[1] + 0.114 * win_bg[2]) > 140:

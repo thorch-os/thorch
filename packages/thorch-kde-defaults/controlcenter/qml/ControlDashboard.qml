@@ -273,6 +273,7 @@ Item {
 
                 // Left Hero Card
                 Rectangle {
+                    Layout.fillWidth: false
                     Layout.preferredWidth: Math.round((parent.width - 8) * 0.44)
                     Layout.fillHeight: true
                     radius: 14
@@ -483,15 +484,15 @@ Item {
                                     TileButton {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        label: root.backend.lavdEnabled ? "LAVD On" : "CFS"
-                                        iconName: "lavd"
-                                        activeState: root.backend.lavdEnabled
-                                        onTriggered: root.backend.toggleLavd()
+                                        label: "Swap Win"
+                                        iconName: "swap"
+                                        activeState: false
+                                        onTriggered: root.backend.windowAction("swap-screens")
                                     }
                                 }
                             }
 
-                            // Page 2: Instant Window Management & Audio
+                            // Page 2: Window Management, Audio & Sleep
                             Item {
                                 GridLayout {
                                     anchors.fill: parent
@@ -502,19 +503,10 @@ Item {
                                     TileButton {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        label: "Swap Win"
-                                        iconName: "swap"
-                                        activeState: true
-                                        onTriggered: root.backend.windowAction("swap-screens")
-                                    }
-
-                                    TileButton {
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
                                         label: "Send Top"
                                         iconName: "move-top"
                                         activeState: false
-                                        onTriggered: root.backend.windowAction("move-top")
+                                        onTriggered: root.backend.windowAction("move-active-top")
                                     }
 
                                     TileButton {
@@ -523,16 +515,7 @@ Item {
                                         label: "Send Bot"
                                         iconName: "move-bot"
                                         activeState: false
-                                        onTriggered: root.backend.windowAction("move-bottom")
-                                    }
-
-                                    TileButton {
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        label: "Maximize"
-                                        iconName: "maximize"
-                                        activeState: false
-                                        onTriggered: root.backend.windowAction("toggle-maximize")
+                                        onTriggered: root.backend.windowAction("move-active-bottom")
                                     }
 
                                     TileButton {
@@ -556,10 +539,10 @@ Item {
                                     TileButton {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        label: root.backend.volumeMuted ? "Unmute" : "Mute"
-                                        iconName: root.backend.volumeMuted ? "mute" : "volume"
-                                        activeState: root.backend.volumeMuted
-                                        onTriggered: root.backend.toggleMute()
+                                        label: "Maximize"
+                                        iconName: "maximize"
+                                        activeState: false
+                                        onTriggered: root.backend.windowAction("toggle-maximize")
                                     }
 
                                     TileButton {
@@ -569,6 +552,29 @@ Item {
                                         iconName: "close"
                                         dangerState: true
                                         onTriggered: root.backend.windowAction("close-active")
+                                    }
+
+                                    TileButton {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        label: root.backend.volumeMuted ? "Unmute" : "Mute"
+                                        iconName: root.backend.volumeMuted ? "mute" : "volume"
+                                        activeState: root.backend.volumeMuted
+                                        onTriggered: root.backend.toggleMute()
+                                    }
+
+                                    TileButton {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        label: "Sleep"
+                                        iconName: "sleep"
+                                        activeState: false
+                                        onTriggered: {
+                                            if (root.isOverlay) {
+                                                root.closeRequested();
+                                            }
+                                            root.backend.suspendSystem();
+                                        }
                                     }
                                 }
                             }
@@ -610,7 +616,8 @@ Item {
 
                 // Temp + Fan Cards
                 RowLayout {
-                    Layout.preferredWidth: Math.round((parent.width - 8) * 0.44)
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: Math.round((parent.width - 8) * 0.42)
                     Layout.fillHeight: true
                     spacing: 8
 
@@ -725,6 +732,7 @@ Item {
                 // 4 Ring Gauges: CPU, GPU, PWR, RAM
                 Rectangle {
                     Layout.fillWidth: true
+                    Layout.preferredWidth: Math.round((parent.width - 8) * 0.58)
                     Layout.fillHeight: true
                     radius: 14
                     color: root.backend.surfaceCard

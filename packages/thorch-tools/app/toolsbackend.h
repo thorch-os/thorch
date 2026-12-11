@@ -45,6 +45,7 @@ class ToolsBackend : public QObject
     Q_PROPERTY(bool serviceToggleBusy READ serviceToggleBusy NOTIFY overviewChanged)
     Q_PROPERTY(bool bazaarAvailable READ bazaarAvailable NOTIFY overviewChanged)
     Q_PROPERTY(bool waydroidInstalled READ waydroidInstalled NOTIFY overviewChanged)
+    Q_PROPERTY(QString communityProtonSummary READ communityProtonSummary NOTIFY overviewChanged)
     Q_PROPERTY(QString perfProfile READ perfProfile NOTIFY overviewChanged)
     Q_PROPERTY(bool controllerMouseEnabled READ controllerMouseEnabled NOTIFY overviewChanged)
     Q_PROPERTY(QString actionStatus READ actionStatus NOTIFY actionStatusChanged)
@@ -142,6 +143,7 @@ public:
     bool serviceToggleBusy() const { return m_serviceToggleBusy; }
     bool bazaarAvailable() const { return m_bazaarAvailable; }
     bool waydroidInstalled() const { return m_waydroidInstalled; }
+    QString communityProtonSummary() const { return m_communityProtonSummary; }
     QString perfProfile() const { return m_perfProfile; }
     bool controllerMouseEnabled() const { return m_controllerMouseEnabled; }
     QString actionStatus() const { return m_actionStatus; }
@@ -239,6 +241,7 @@ public:
     Q_INVOKABLE void launchBazaar();
     Q_INVOKABLE void launchSteam();
     Q_INVOKABLE void installGamingStack();
+    Q_INVOKABLE void installCommunityProton();
     Q_INVOKABLE void launchHeroic();
     Q_INVOKABLE void installHeroic();
     Q_INVOKABLE void installWaydroid();
@@ -311,6 +314,7 @@ private:
     bool m_serviceToggleBusy = false;
     bool m_bazaarAvailable = false;
     bool m_waydroidInstalled = false;
+    QString m_communityProtonSummary;
     QString m_perfProfile = QStringLiteral("balanced");
     bool m_controllerMouseEnabled = true;
     QString m_actionStatus;

@@ -8,6 +8,10 @@ usage() {
 
 command_name="${1:-}"
 case "${command_name}" in
+  move-top) command_name="move-active-top" ;;
+  move-bottom) command_name="move-active-bottom" ;;
+esac
+case "${command_name}" in
   move-active-top|move-active-bottom|swap-active|swap-screens|snap-left|snap-right|toggle-maximize|toggle-fullscreen|close-active|cycle-window) ;;
   *) usage ;;
 esac

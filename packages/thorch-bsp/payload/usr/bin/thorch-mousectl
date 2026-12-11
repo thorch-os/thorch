@@ -2,10 +2,12 @@
 set -euo pipefail
 
 state_file="${THORCH_MOUSE_STATE_FILE:-/run/thorch/controller-mouse.state}"
+desktop_profile="${THORCH_MOUSE_PROFILE:-/usr/share/inputplumber/profiles/thorch-desktop-mouse.yaml}"
+gamepad_profile="${THORCH_GAMEPAD_PROFILE:-/usr/share/inputplumber/profiles/default.yaml}"
 cmd="${1:-status}"
 
 usage() {
-  echo "usage: thorch-mousectl status|is-enabled|on|off|toggle" >&2
+  echo "usage: thorch-mousectl status|is-enabled|on|off|toggle|apply" >&2
   exit 2
 }
 
@@ -18,6 +20,31 @@ read_state() {
     off|0|false|disabled) printf 'off\n' ;;
     *) printf 'on\n' ;;
   esac
+}
+
+apply_inputplumber_profile() {
+  local value="$1"
+  [[ "${THORCH_MOUSECTL_NO_INPUTPLUMBER:-0}" != "1" ]] || return 0
+  command -v busctl >/dev/null 2>&1 || return 0
+
+  local profile="${gamepad_profile}"
+  if [[ "${value}" == "on" && -f "${desktop_profile}" ]]; then
+    profile="${desktop_profile}"
+  fi
+  [[ -f "${profile}" ]] || return 0
+
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if busctl call org.shadowblip.InputPlumber \
+        /org/shadowblip/InputPlumber/CompositeDevice0 \
+        org.shadowblip.Input.CompositeDevice \
+        LoadProfilePath s "${profile}" >/dev/null 2>&1; then
+      return 0
+    fi
+    [[ "${cmd}" == "apply" ]] || break
+    sleep 0.4
+  done
+  return 0
 }
 
 emit_osd() {
@@ -44,7 +71,7 @@ emit_osd() {
     label="Controller Mouse: ON"
     icon="input-mouse"
   else
-    label="Controller Mouse: OFF"
+    label="Controller Mouse: OFF (Gamepad)"
     icon="input-gaming"
   fi
   DBUS_SESSION_BUS_ADDRESS="${bus_addr}" \
@@ -63,6 +90,7 @@ write_state() {
   printf '%s\n' "${value}" > "${state_file}"
   chmod 0664 "${state_file}" 2>/dev/null || true
   chown root:wheel "${state_file}" 2>/dev/null || true
+  apply_inputplumber_profile "${value}"
   emit_osd "${value}"
 }
 
@@ -72,6 +100,9 @@ case "${cmd}" in
     ;;
   is-enabled)
     [[ "$(read_state)" == "on" ]]
+    ;;
+  apply)
+    apply_inputplumber_profile "$(read_state)"
     ;;
   on|off)
     write_state "${cmd}"

@@ -25,7 +25,7 @@ ApplicationWindow {
     height: isBootstrapMode ? 360 : 460
     minimumWidth: 480
     minimumHeight: 340
-    title: isBootstrapMode ? (bootstrapTarget === "heroic" ? qsTr("Setting up Heroic") : qsTr("Setting up Steam")) : qsTr("Thorch Tools")
+    title: isBootstrapMode ? (bootstrapTarget === "heroic" ? qsTr("Setting up Heroic") : (bootstrapTarget === "proton" ? qsTr("Setting up Community Proton") : qsTr("Setting up Steam"))) : qsTr("Thorch Tools")
     color: win.backend.surfaceCanvas
 
     readonly property color dangerColor: "#EF4444"
@@ -1456,7 +1456,7 @@ ApplicationWindow {
                                     color: win.backend.textMuted
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
-                                    text: qsTr("Left Stick cursor (L1 slow, R1 fast), Right Stick scroll, R2/A left click, L2/B right click, X middle click. Chords: Guide+R3 Stick Mouse \u00B7 Guide+A Control Center \u00B7 Select+D-Pad Move/Snap \u00B7 Select+Y Swap Screens \u00B7 Select+X Maximize \u00B7 Select+B Keyboard.")
+                                    text: qsTr("Desktop Mouse Mode: Left Stick cursor, Right Stick scroll, A/R2 left click, B/L2 right click, X middle click, D-Pad arrows, Start Enter. One-tap window controls: L1/R1 Snap Left/Right \u00B7 Y Swap Top/Bottom \u00B7 L3 Maximize \u00B7 Select Keyboard \u00B7 AYN Control Center \u00B7 R3 Switch to Pure Gamepad.")
                                 }
                             }
                         }
@@ -1541,6 +1541,62 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     text: qsTr("Hardware Settings")
                                     onClicked: win.backend.openHardwareSettings()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: protonCol.implicitHeight + 20
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+                            radius: 14
+
+                            ColumnLayout {
+                                id: protonCol
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 6
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Label {
+                                            text: qsTr("Community ARM64 Proton")
+                                            color: win.backend.textPrimary
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Installed: %1").arg(win.backend.communityProtonSummary)
+                                            color: win.backend.textMuted
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    ThorchButton {
+                                        primary: true
+                                        implicitHeight: 34
+                                        text: qsTr("Install / Update")
+                                        enabled: !win.backend.bootstrapRunning
+                                        onClicked: win.backend.installCommunityProton()
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Installs Armada Proton, Proton-CachyOS (Adreno patched), and GE-Proton ARM64 into Steam. Restart Steam to select them per game. ProtonPlus is also available in Bazaar.")
+                                    color: win.backend.textMuted
+                                    font.pixelSize: 10
+                                    wrapMode: Text.Wrap
                                 }
                             }
                         }

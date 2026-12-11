@@ -221,6 +221,8 @@ void ToolsBackend::reloadThemeFromKdeglobals()
             if (section == QLatin1String("[General]")) {
                 if (key == QLatin1String("ColorScheme")) {
                     colorScheme = val;
+                } else if (key == QLatin1String("Name") && colorScheme.isEmpty()) {
+                    colorScheme = val;
                 } else if (key == QLatin1String("AccentColor")) {
                     accent = parseRgbTriplet(val);
                 }
@@ -233,7 +235,7 @@ void ToolsBackend::reloadThemeFromKdeglobals()
     }
 
     QString nextThemeId = QStringLiteral("slate-dark");
-    const QString lowerScheme = colorScheme.toLower();
+    const QString lowerScheme = colorScheme.toLower().remove(QLatin1Char(' '));
     if (lowerScheme == QLatin1String("thorchpaperlight") || lowerScheme.contains(QLatin1String("light"))) {
         nextThemeId = QStringLiteral("paper-light");
     } else if (lowerScheme == QLatin1String("thorcholed") || lowerScheme.contains(QLatin1String("oled"))) {
@@ -459,6 +461,44 @@ void ToolsBackend::refreshOverview()
     m_usbNetworkEnabled = serviceActive(QStringLiteral("thorch-usb-gadget.service"));
     m_bazaarAvailable = QFileInfo(QStringLiteral("/usr/bin/bazaar")).isExecutable();
     m_waydroidInstalled = QFileInfo(QStringLiteral("/usr/bin/waydroid")).isExecutable();
+
+    {
+        QStringList installedProtons;
+        const QString homeDir = QDir::homePath();
+        const QStringList searchRoots = {
+            homeDir + QStringLiteral("/.local/share/Steam/compatibilitytools.d"),
+            QStringLiteral("/usr/share/steam/compatibilitytools.d"),
+        };
+        for (const QString &rootPath : searchRoots) {
+            QDir dir(rootPath);
+            if (!dir.exists()) {
+                continue;
+            }
+            const QFileInfoList entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+            for (const QFileInfo &entry : entries) {
+                const QString path = entry.absoluteFilePath();
+                if (!QFileInfo(path + QStringLiteral("/proton")).isExecutable()
+                    || !QFileInfo::exists(path + QStringLiteral("/files/bin-arm64"))) {
+                    continue;
+                }
+                const QString name = entry.fileName();
+                QString label = name;
+                if (name == QLatin1String("armada-proton")) {
+                    label = QStringLiteral("Armada Proton");
+                } else if (name.startsWith(QLatin1String("proton-cachyos"))) {
+                    label = QStringLiteral("Proton-CachyOS");
+                } else if (name.startsWith(QLatin1String("GE-Proton"))) {
+                    label = QStringLiteral("GE-Proton");
+                }
+                if (!installedProtons.contains(label)) {
+                    installedProtons.append(label);
+                }
+            }
+        }
+        m_communityProtonSummary = installedProtons.isEmpty()
+            ? tr("Not installed yet")
+            : installedProtons.join(QStringLiteral(", "));
+    }
 
     QProcess hwProc;
     hwProc.start(QStringLiteral("/usr/bin/thorch-hardwarectl"), {QStringLiteral("status-json")});
@@ -1057,6 +1097,11 @@ void ToolsBackend::installGamingStack()
     startBootstrap(QStringLiteral("steam"), false);
 }
 
+void ToolsBackend::installCommunityProton()
+{
+    startBootstrap(QStringLiteral("proton"), false);
+}
+
 void ToolsBackend::launchHeroic()
 {
     if (!QProcess::startDetached(QStringLiteral("/usr/bin/thorch-start-heroic"), {})) {
@@ -1163,20 +1208,36 @@ void ToolsBackend::startBootstrap(const QString &target, bool exitOnSuccess)
             0.12,
             0.96,
         });
-    } else {
-        m_bootstrapTitle = tr("Setting up Steam + FEX");
+    } else if (target == QLatin1String("proton")) {
+        m_bootstrapTitle = tr("Setting up Community ARM64 Proton");
         m_bootstrapQueue.append({
-            tr("Step 1/2: Fetching compressed FEX ArchLinux SquashFS rootfs..."),
+            tr("Installing Armada Proton, Proton-CachyOS, and GE-Proton (ARM64)..."),
+            QStringLiteral("/usr/bin/thorch-install-proton-community"),
+            {},
+            0.10,
+            0.96,
+        });
+    } else {
+        m_bootstrapTitle = tr("Setting up Steam + FEX + Proton");
+        m_bootstrapQueue.append({
+            tr("Step 1/3: Fetching compressed FEX ArchLinux SquashFS rootfs..."),
             QStringLiteral("/usr/bin/thorch-install-fex"),
             {},
-            0.08,
-            0.52,
+            0.06,
+            0.34,
         });
         m_bootstrapQueue.append({
-            tr("Step 2/2: Installing Steam ARM64 runtime and launcher..."),
+            tr("Step 2/3: Installing Steam ARM64 runtime and launcher..."),
             QStringLiteral("/usr/bin/thorch-install-steam-arm64"),
-            {QStringLiteral("--yes")},
-            0.55,
+            {QStringLiteral("--yes"), QStringLiteral("--skip-proton")},
+            0.36,
+            0.64,
+        });
+        m_bootstrapQueue.append({
+            tr("Step 3/3: Installing Community ARM64 Protons (Armada, CachyOS, GE)..."),
+            QStringLiteral("/usr/bin/thorch-install-proton-community"),
+            {},
+            0.66,
             0.96,
         });
     }
@@ -1191,9 +1252,12 @@ void ToolsBackend::runNextBootstrapStep()
         m_bootstrapRunning = false;
         m_bootstrapSucceeded = true;
         m_bootstrapProgress = 1.0;
-        m_bootstrapStepLabel = tr("Setup complete! Launching...");
+        m_bootstrapStepLabel = tr("Setup complete!");
         Q_EMIT bootstrapChanged();
+        refreshOverview();
         if (m_bootstrapExitOnSuccess) {
+            m_bootstrapStepLabel = tr("Setup complete! Launching...");
+            Q_EMIT bootstrapChanged();
             QTimer::singleShot(800, this, [this]() {
                 Q_EMIT bootstrapExitRequested(0);
             });
