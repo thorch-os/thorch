@@ -8,12 +8,12 @@ pkgname=thorch-plasma-keyboard
 _upstream=plasma-keyboard
 epoch=1
 pkgver=6.8.4
-pkgrel=6
+pkgrel=7
 pkgdesc='Thorch-tuned Plasma on-screen keyboard (compact bottom-display layout & chords)'
 arch=(aarch64)
 url='https://invent.kde.org/plasma/plasma-keyboard'
 license=(GPL-2.0-or-later GPL-3.0-only)
-provides=("plasma-keyboard=${epoch}:${pkgver}-${pkgrel}")
+provides=("plasma-keyboard=${pkgver}-${pkgrel}")
 conflicts=(plasma-keyboard)
 replaces=(plasma-keyboard)
 depends=(

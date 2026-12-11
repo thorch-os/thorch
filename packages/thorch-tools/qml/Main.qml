@@ -32,12 +32,22 @@ ApplicationWindow {
 
     readonly property color dangerColor: win.backend.isLightTheme ? "#DC2626" : "#EF4444"
     readonly property color okColor: win.backend.isLightTheme ? "#059669" : "#10B981"
+    readonly property bool criticalOpRunning: win.backend.installRunning || win.backend.ablBusy
 
     property int keepGib: 32
+
+    onClosing: close => {
+        if (win.criticalOpRunning) {
+            close.accepted = false;
+        }
+    }
 
     Shortcut {
         sequence: StandardKey.Cancel
         onActivated: {
+            if (win.criticalOpRunning) {
+                return;
+            }
             if (win.isBootstrapMode && win.backend.bootstrapRunning) {
                 win.backend.cancelBootstrap();
             } else {
@@ -448,6 +458,8 @@ ApplicationWindow {
                     border.color: win.backend.borderHairline
                     border.width: 1
 
+                    opacity: win.criticalOpRunning ? 0.35 : 1.0
+
                     Text {
                         anchors.centerIn: parent
                         text: "\u2715"
@@ -459,6 +471,7 @@ ApplicationWindow {
                     MouseArea {
                         id: closeHubMouse
                         anchors.fill: parent
+                        enabled: !win.criticalOpRunning
                         onClicked: win.close()
                     }
                 }

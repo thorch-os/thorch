@@ -228,6 +228,7 @@ private:
     bool m_bluezQueryKnown = false;
     bool m_controllerMouseEnabled = true;
     bool m_caffeineEnabled = false;
+    quint32 m_caffeineGeneration = 0;
     quint32 m_screensaverCookie = 0;
     quint32 m_powerPolicyCookie = 0;
     int m_topRefreshHz = 120;

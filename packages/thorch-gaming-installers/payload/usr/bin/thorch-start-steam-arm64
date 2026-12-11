@@ -141,6 +141,10 @@ run_with_fex_binfmt_suspended() {
   # integration. System-wide binfmt remains enabled for normal Thorch use and
   # is restored as soon as this Steam process exits, including failures.
   if [[ "${#control[@]}" -eq 0 ]] || ! "${control[@]}" disable; then
+    if [[ "${restore_mouse_on_exit:-0}" -eq 1 ]]; then
+      "$@"
+      return $?
+    fi
     exec "$@"
   fi
 
@@ -154,11 +158,18 @@ run_with_fex_binfmt_suspended() {
 
   "$@" &
   child_pid=$!
-  if wait "${child_pid}"; then
-    rc=0
-  else
-    rc=$?
-  fi
+  rc=0
+  while true; do
+    if wait "${child_pid}"; then
+      rc=0
+      break
+    else
+      rc=$?
+      if ! kill -0 "${child_pid}" 2>/dev/null; then
+        break
+      fi
+    fi
+  done
 
   trap - TERM INT HUP
   "${control[@]}" enable || {

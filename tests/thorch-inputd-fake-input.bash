@@ -291,29 +291,37 @@ done
 [[ "$(cat "${tmp}/window.log" 2>/dev/null || true)" == "bottomshell toggle" ]] ||
   fail "KEY_F24 on InputPlumber Keyboard did not toggle bottom shell: $(cat "${tmp}/window.log" 2>/dev/null || true)"
 
-# Verify InputPlumber keeps BTN_BACK on Steam QuickAccess and decouples AYN KEY_F24.
+# Verify InputPlumber keeps BTN_BACK on Steam QuickAccess and decouples AYN KEY_F24
+# using Python stdlib only so this test also runs inside minimal builder images.
 python3 - "${root}" <<'PY'
 import pathlib
+import re
 import sys
-import yaml
 
 root = pathlib.Path(sys.argv[1])
 ip_root = root / "packages/thorch-inputplumber/payload/usr/share/inputplumber"
 
-cap = yaml.safe_load((ip_root / "capability_maps/thor-gamepad.yaml").read_text())
-by_code = {
-    entry["source_events"][0]["evdev"]["event_code"]: entry["target_event"]
-    for entry in cap["mapping"]
-    if len(entry.get("source_events", [])) == 1 and "evdev" in entry["source_events"][0]
-}
-assert by_code.get("BTN_BACK") == {"gamepad": {"button": "QuickAccess"}}, f"BTN_BACK mapping wrong: {by_code.get('BTN_BACK')}"
-assert by_code.get("KEY_F24") == {"keyboard": "KeyF24"}, f"KEY_F24 mapping wrong: {by_code.get('KEY_F24')}"
+cap_text = (ip_root / "capability_maps/thor-gamepad.yaml").read_text(encoding="utf-8")
+blocks = re.split(r"(?m)^\s*-\s+name:\s+", cap_text)[1:]
+by_code = {}
+for block in blocks:
+    m_code = re.search(r"event_code:\s*([A-Z0-9_]+)", block)
+    m_target = re.search(r"(?m)^\s*target_event:\s*\n\s*([^\n#]+)", block)
+    if m_code and m_target:
+        by_code[m_code.group(1)] = " ".join(m_target.group(1).split())
+
+assert by_code.get("BTN_BACK") == "gamepad: {button: QuickAccess}", (
+    f"BTN_BACK mapping wrong: {by_code.get('BTN_BACK')!r}"
+)
+assert by_code.get("KEY_F24") == "keyboard: KeyF24", (
+    f"KEY_F24 mapping wrong: {by_code.get('KEY_F24')!r}"
+)
 
 for profile_name in ("thorch-gamepad.yaml", "thorch-desktop-mouse.yaml"):
-    prof = yaml.safe_load((ip_root / "profiles" / profile_name).read_text())
-    for item in prof.get("mapping", []):
-        targets = item.get("target_events", [])
-        assert {"keyboard": "KeyF24"} not in targets, f"{profile_name} still remaps to KeyF24: {item}"
+    prof_text = (ip_root / "profiles" / profile_name).read_text(encoding="utf-8")
+    assert not re.search(r"(?m)^[^#]*\bkeyboard:\s*KeyF24\b", prof_text), (
+        f"{profile_name} still remaps to keyboard: KeyF24"
+    )
 PY
 
 printf 'ok\n'

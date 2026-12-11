@@ -21,6 +21,7 @@
 #include <QTimer>
 
 #include <cstdio>
+#include <memory>
 
 namespace
 {
@@ -175,14 +176,22 @@ public:
         }
 
         if (m_barWindow) {
-            const bool needShow = !m_barWindow->isVisible() || m_barWindow->screen() != screen;
+            const bool screenChanged = m_barWindow->isVisible() && m_barWindow->screen() != screen;
+            if (screenChanged) {
+                m_barWindow->hide();
+            }
+            const bool needShow = !m_barWindow->isVisible();
             configureStatusBarLayer(m_barWindow, screen);
             if (needShow) {
                 m_barWindow->show();
             }
         }
         if (m_homeWindow) {
-            const bool needShow = !m_homeWindow->isVisible() || m_homeWindow->screen() != screen;
+            const bool screenChanged = m_homeWindow->isVisible() && m_homeWindow->screen() != screen;
+            if (screenChanged) {
+                m_homeWindow->hide();
+            }
+            const bool needShow = !m_homeWindow->isVisible();
             configureHomeDashboardLayer(m_homeWindow, screen);
             if (needShow) {
                 m_homeWindow->show();
@@ -330,15 +339,15 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    auto *barWindow = qobject_cast<QQuickWindow *>(statusComp.create());
-    auto *homeWindow = qobject_cast<QQuickWindow *>(homeComp.create());
-    auto *overlayWindow = qobject_cast<QQuickWindow *>(overlayComp.create());
+    std::unique_ptr<QQuickWindow> barWindow(qobject_cast<QQuickWindow *>(statusComp.create()));
+    std::unique_ptr<QQuickWindow> homeWindow(qobject_cast<QQuickWindow *>(homeComp.create()));
+    std::unique_ptr<QQuickWindow> overlayWindow(qobject_cast<QQuickWindow *>(overlayComp.create()));
     if (!barWindow || !homeWindow || !overlayWindow) {
         std::fprintf(stderr, "thorch-bottom-shell: failed to create bottom shell windows\n");
         return 1;
     }
 
-    controller.attachWindows(barWindow, homeWindow, overlayWindow);
+    controller.attachWindows(barWindow.get(), homeWindow.get(), overlayWindow.get());
     // Keep QT_WAYLAND_SHELL_INTEGRATION intact for future layer-shell screen hotplugs;
     // child processes launched by ControlBackend strip it via cleanChildEnvironment().
     {

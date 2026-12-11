@@ -129,6 +129,7 @@ struct UinputSetup {
 
 #[link(name = "c")]
 extern "C" {
+    fn geteuid() -> u32;
     fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
     fn ioctl(fd: i32, request: usize, ...) -> i32;
     fn inotify_init1(flags: i32) -> i32;
@@ -757,7 +758,7 @@ fn spawn_user_action(program: &str, args: &[&str]) {
     let arg_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     thread::spawn(move || {
         let refs: Vec<&str> = arg_vec.iter().map(String::as_str).collect();
-        if !run_as_user(&prog, &refs) {
+        if !run_as_user(&prog, &refs) && unsafe { geteuid() != 0 } {
             run_command(&prog, &refs);
         }
     });
@@ -790,14 +791,15 @@ fn run_wifi(config: &Config, enabled: bool) {
 
 fn run_volume(config: &Config, direction: &str) {
     let value = if direction == "up" { "+5%" } else { "-5%" };
+    let allow_direct = unsafe { geteuid() != 0 };
     if direction == "up" {
         let mute_args = ["set-sink-mute", "@DEFAULT_SINK@", "false"];
-        if !run_as_user(&config.volume, &mute_args) {
+        if !run_as_user(&config.volume, &mute_args) && allow_direct {
             run_command(&config.volume, &mute_args);
         }
     }
     let args = ["set-sink-volume", "@DEFAULT_SINK@", value];
-    if !run_as_user(&config.volume, &args) {
+    if !run_as_user(&config.volume, &args) && allow_direct {
         run_command(&config.volume, &args);
     }
 }

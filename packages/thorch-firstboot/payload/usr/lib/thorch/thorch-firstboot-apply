@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-done_file="${THORCH_FIRSTBOOT_DONE_FILE:-/var/lib/thorch/firstboot.done}"
-zoneinfo_dir="${THORCH_FIRSTBOOT_ZONEINFO_DIR:-/usr/share/zoneinfo}"
-regdom_file="${THORCH_FIRSTBOOT_REGDOM_FILE:-/etc/conf.d/wireless-regdom}"
-timedatectl_cmd="${THORCH_FIRSTBOOT_TIMEDATECTL:-timedatectl}"
-hostnamectl_cmd="${THORCH_FIRSTBOOT_HOSTNAMECTL:-hostnamectl}"
-chpasswd_cmd="${THORCH_FIRSTBOOT_CHPASSWD:-chpasswd}"
-iw_cmd="${THORCH_FIRSTBOOT_IW:-iw}"
-passwd_file="${THORCH_FIRSTBOOT_PASSWD_FILE:-/etc/passwd}"
-group_file="${THORCH_FIRSTBOOT_GROUP_FILE:-/etc/group}"
+if [[ "${EUID}" -eq 0 ]]; then
+  done_file="/var/lib/thorch/firstboot.done"
+  zoneinfo_dir="/usr/share/zoneinfo"
+  regdom_file="/etc/conf.d/wireless-regdom"
+  timedatectl_cmd="timedatectl"
+  hostnamectl_cmd="hostnamectl"
+  chpasswd_cmd="chpasswd"
+  iw_cmd="iw"
+  passwd_file="/etc/passwd"
+  group_file="/etc/group"
+else
+  done_file="${THORCH_FIRSTBOOT_DONE_FILE:-/var/lib/thorch/firstboot.done}"
+  zoneinfo_dir="${THORCH_FIRSTBOOT_ZONEINFO_DIR:-/usr/share/zoneinfo}"
+  regdom_file="${THORCH_FIRSTBOOT_REGDOM_FILE:-/etc/conf.d/wireless-regdom}"
+  timedatectl_cmd="${THORCH_FIRSTBOOT_TIMEDATECTL:-timedatectl}"
+  hostnamectl_cmd="${THORCH_FIRSTBOOT_HOSTNAMECTL:-hostnamectl}"
+  chpasswd_cmd="${THORCH_FIRSTBOOT_CHPASSWD:-chpasswd}"
+  iw_cmd="${THORCH_FIRSTBOOT_IW:-iw}"
+  passwd_file="${THORCH_FIRSTBOOT_PASSWD_FILE:-/etc/passwd}"
+  group_file="${THORCH_FIRSTBOOT_GROUP_FILE:-/etc/group}"
+fi
 
 timezone=""
 hostname_val=""
@@ -19,15 +31,18 @@ password_stdin=0
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --timezone)
-      timezone="${2:-}"
+      [[ "$#" -ge 2 ]] || { printf 'thorch-firstboot-apply: --timezone requires a value\n' >&2; exit 2; }
+      timezone="$2"
       shift 2
       ;;
     --hostname)
-      hostname_val="${2:-}"
+      [[ "$#" -ge 2 ]] || { printf 'thorch-firstboot-apply: --hostname requires a value\n' >&2; exit 2; }
+      hostname_val="$2"
       shift 2
       ;;
     --user)
-      user_val="${2:-}"
+      [[ "$#" -ge 2 ]] || { printf 'thorch-firstboot-apply: --user requires a value\n' >&2; exit 2; }
+      user_val="$2"
       shift 2
       ;;
     --password-stdin)
@@ -81,7 +96,18 @@ if [[ "${password_stdin}" -eq 1 ]]; then
   }
   uid="$(awk -F: -v u="${user_val}" '$1 == u { print $3; exit }' "${passwd_file}")"
   if [[ ! "${uid}" =~ ^[0-9]+$ ]] || (( uid < 1000 )) ||
-     ! awk -F: -v u="${user_val}" '$1 == "wheel" && ("," $4 "," ~ "," u ",") { ok=1 } END { exit !ok }' "${group_file}"; then
+     [[ -n "${PKEXEC_UID:-}" && "${PKEXEC_UID}" != "${uid}" ]] ||
+     ! awk -F: -v u="${user_val}" '
+       $1 == "wheel" {
+         n = split($4, members, ",")
+         for (i = 1; i <= n; i++) {
+           if (members[i] == u) {
+             ok = 1
+           }
+         }
+       }
+       END { exit !ok }
+     ' "${group_file}"; then
     printf 'thorch-firstboot-apply: refusing password update for non-wheel or system user %s\n' "${user_val}" >&2
     exit 1
   fi

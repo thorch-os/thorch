@@ -462,9 +462,15 @@ if [[ ! -x "${steam_root}/steamrtarm64/steam" ]]; then
   manifest="$(curl -fsSL "${manifest_url}" | strings)"
   target_file="$(printf '%s\n' "${manifest}" | grep -Eo 'bins_linuxarm64_linuxarm64\.zip\.[^"]+' | grep -v '\.vz\.' | head -n1)"
   [[ -n "${target_file}" ]] || { echo "Could not find ARM64 Steam zip in Valve manifest" >&2; exit 1; }
+  zip_target_file="${steam_root}/.linuxarm64.zip.target"
+  if [[ -f "${steam_root}/linuxarm64.zip" ]] &&
+     [[ "$(cat "${zip_target_file}" 2>/dev/null || true)" != "${target_file}" ]]; then
+    rm -f -- "${steam_root}/linuxarm64.zip"
+  fi
+  printf '%s\n' "${target_file}" > "${zip_target_file}"
   wget -c "${wget_retry[@]}" -O "${steam_root}/linuxarm64.zip" "https://client-update.steamstatic.com/${target_file}"
   unzip -o "${steam_root}/linuxarm64.zip" -d "${steam_root}"
-  rm -f "${steam_root}/linuxarm64.zip"
+  rm -f -- "${steam_root}/linuxarm64.zip" "${zip_target_file}"
   cleanup_windows_backslash_dirs
   chmod +x "${steam_root}/steamrtarm64/steam"
 fi

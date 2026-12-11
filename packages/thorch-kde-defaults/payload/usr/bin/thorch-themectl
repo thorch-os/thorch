@@ -3,6 +3,8 @@
 
 import colorsys
 import configparser
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import re
@@ -47,6 +49,25 @@ THEMES = {
 SCHEME_TO_THEME = {meta["scheme"].lower(): key for key, meta in THEMES.items()}
 ALL_DEFAULT_ACCENTS = {meta["default_accent"].upper() for meta in THEMES.values()}
 EXACT_ACCENT_WALLPAPER = {item["hex"].upper(): item["wallpaper"] for item in CURATED_ACCENTS}
+BUILTIN_WALLPAPER_IDS = {item["wallpaper"] for item in CURATED_ACCENTS} | {
+    "Thorch",
+    "ThorchConvergence",
+    "ThorchDuality",
+}
+
+
+@contextmanager
+def themectl_lock():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    lock_base = Path(runtime) if runtime and Path(runtime).is_dir() else config_dir()
+    lock_base.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_base / "thorch-themectl.lock"
+    with lock_path.open("a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def config_dir() -> Path:
@@ -103,8 +124,48 @@ def is_builtin_thorch_wallpaper(value: str) -> bool:
         return True
     if raw.startswith("file://"):
         raw = raw[7:]
-    parts = Path(raw).parts
-    return any(part.startswith("Thorch") for part in parts)
+    candidate = Path(raw)
+    roots = [wallpapers_root(), Path("/usr/share/wallpapers")]
+    for root in roots:
+        try:
+            rel = candidate.relative_to(root)
+        except ValueError:
+            continue
+        if rel.parts and rel.parts[0] in BUILTIN_WALLPAPER_IDS:
+            return True
+    return False
+
+
+def appletsrc_allows_builtin_wallpaper_sync(path: Path) -> bool:
+    if not path.is_file():
+        return True
+    cur_section = ""
+    containment_plugins: dict[str, str] = {}
+    containment_wp_plugins: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            cur_section = stripped
+            continue
+        m_root = re.fullmatch(r"\[Containments\]\[(\d+)\]", cur_section)
+        if m_root:
+            cid = m_root.group(1)
+            if stripped.startswith("plugin="):
+                containment_plugins[cid] = stripped.split("=", 1)[1].strip()
+            elif stripped.startswith("wallpaperplugin="):
+                containment_wp_plugins[cid] = stripped.split("=", 1)[1].strip()
+            continue
+        if "[Wallpaper][org.kde.image][General]" in cur_section and stripped.startswith("Image="):
+            current_val = stripped.split("=", 1)[1].strip()
+            if not is_builtin_thorch_wallpaper(current_val):
+                return False
+
+    for cid, plugin in containment_plugins.items():
+        if plugin in ("org.kde.plasma.folder", "org.kde.desktopcontainment"):
+            wp_plugin = containment_wp_plugins.get(cid, "org.kde.image")
+            if wp_plugin and wp_plugin != "org.kde.image":
+                return False
+    return True
 
 
 def update_appletsrc_wallpaper(wp_uri: str) -> None:
@@ -147,16 +208,8 @@ def sync_accent_wallpaper(accent_rgb: tuple[int, int, int]) -> None:
         return
 
     path = appletsrc_path()
-    if path.is_file():
-        in_wp_section = False
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("[") and stripped.endswith("]"):
-                in_wp_section = "[Wallpaper][org.kde.image][General]" in stripped
-            elif in_wp_section and stripped.startswith("Image="):
-                current_val = stripped.split("=", 1)[1].strip()
-                if not is_builtin_thorch_wallpaper(current_val):
-                    return
+    if not appletsrc_allows_builtin_wallpaper_sync(path):
+        return
 
     wp_uri = f"file://{wp_dir}/"
     if (
@@ -190,23 +243,49 @@ def find_scheme_file(scheme_name: str) -> Path | None:
     return next((p for p in scheme_search_paths(scheme_name) if p.is_file()), None)
 
 
-def parse_ini(path: Path) -> configparser.RawConfigParser:
-    cfg = configparser.RawConfigParser(interpolation=None, strict=False)
+def parse_ini(path: Path, strict_existing: bool = False) -> configparser.RawConfigParser:
+    cfg = configparser.RawConfigParser(
+        interpolation=None,
+        strict=False,
+        delimiters=("=",),
+        allow_no_value=True,
+        comment_prefixes=("#", ";"),
+    )
     cfg.optionxform = str
     if path.is_file():
         try:
-            cfg.read(path, encoding="utf-8")
+            text = path.read_text(encoding="utf-8", errors="replace")
+            # Strip any leading blank/comment lines; if KConfig wrote bare keys before
+            # the first [Group], anchor them under [General] instead of failing and
+            # wiping the file on rewrite.
+            lines = text.splitlines(keepends=True)
+            first_non_comment = next(
+                (i for i, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith(("#", ";"))),
+                None,
+            )
+            if first_non_comment is not None and not lines[first_non_comment].lstrip().startswith("["):
+                lines.insert(first_non_comment, "[General]\n")
+                text = "".join(lines)
+            cfg.read_string(text, source=str(path))
         except Exception:
-            pass
+            if strict_existing:
+                raise
     return cfg
 
 
 def write_ini_atomic(path: Path, cfg: configparser.RawConfigParser) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".thorch.{os.getpid()}.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        cfg.write(fh, space_around_delimiters=False)
-    os.replace(tmp, path)
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            cfg.write(fh, space_around_delimiters=False)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def parse_hex_color(value: str) -> tuple[int, int, int]:
@@ -284,7 +363,7 @@ def read_status() -> dict:
 
 def apply_scheme_fallback(scheme_name: str, accent_rgb: tuple[int, int, int], icon_theme: str) -> None:
     kg_path = kdeglobals_path()
-    cfg = parse_ini(kg_path)
+    cfg = parse_ini(kg_path, strict_existing=True)
 
     scheme_file = find_scheme_file(scheme_name)
     if scheme_file is not None:
@@ -402,7 +481,7 @@ def ensure_adaptive_plasma_theme() -> None:
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
-        cfg = parse_ini(pm)
+        cfg = parse_ini(pm, strict_existing=True)
         if cfg.get("Theme", "name", fallback="").strip() != "default":
             if not cfg.has_section("Theme"):
                 cfg.add_section("Theme")
@@ -508,7 +587,7 @@ def run_plasma_apply_split(scheme: str | None, accent_hex: str) -> bool:
         # [Colors:Window] palette, clear ColorScheme first so plasma-apply-colorscheme
         # does not short-circuit with "already active".
         if not palette_matches_scheme(scheme):
-            cfg = parse_ini(kdeglobals_path())
+            cfg = parse_ini(kdeglobals_path(), strict_existing=True)
             if cfg.has_option("General", "ColorScheme") and cfg.get("General", "ColorScheme").strip() == scheme:
                 cfg.remove_option("General", "ColorScheme")
                 write_ini_atomic(kdeglobals_path(), cfg)
@@ -548,7 +627,7 @@ def cmd_set_theme(theme_key: str, reset_accent: bool) -> int:
     ensure_adaptive_plasma_theme()
     used_plasma = run_plasma_apply_split(meta["scheme"], accent_hex)
     if used_plasma and palette_matches_scheme(meta["scheme"]):
-        cfg = parse_ini(kdeglobals_path())
+        cfg = parse_ini(kdeglobals_path(), strict_existing=True)
         if not cfg.has_section("Icons"):
             cfg.add_section("Icons")
         cfg.set("Icons", "Theme", meta["icon_theme"])
@@ -585,7 +664,7 @@ def cmd_set_accent(hex_color: str) -> int:
     scheme_to_apply = None if palette_matches_scheme(current["colorScheme"]) else current["colorScheme"]
     used_plasma = run_plasma_apply_split(scheme_to_apply, accent_hex)
     if used_plasma and palette_matches_scheme(current["colorScheme"]):
-        cfg = parse_ini(kdeglobals_path())
+        cfg = parse_ini(kdeglobals_path(), strict_existing=True)
         if not cfg.has_section("General"):
             cfg.add_section("General")
         cfg.set("General", "ColorScheme", current["colorScheme"])
@@ -625,9 +704,11 @@ def main(argv: list[str]) -> int:
         return 0
     if sub == "set-theme" and len(argv) >= 3:
         reset_accent = "--reset-accent" in argv[3:]
-        return cmd_set_theme(argv[2], reset_accent)
+        with themectl_lock():
+            return cmd_set_theme(argv[2], reset_accent)
     if sub == "set-accent" and len(argv) >= 3:
-        return cmd_set_accent(argv[2])
+        with themectl_lock():
+            return cmd_set_accent(argv[2])
     if sub == "sync-rgb":
         return cmd_sync_rgb()
     print(f"error: unknown arguments: {' '.join(argv[1:])}", file=sys.stderr)

@@ -945,6 +945,8 @@ void ControlBackend::pollSlowStatus()
                 m_bluetoothEnabled = effectiveBt;
                 changed = true;
             }
+        } else {
+            m_rfkillBtUnblocked = true;
         }
     }
 
@@ -1121,7 +1123,7 @@ void ControlBackend::pollSlowStatus()
         });
         proc->start(QStringLiteral("/bin/sh"),
                     {QStringLiteral("-c"),
-                     QStringLiteral("pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null; printf '\\n---SEP---\\n'; pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null; printf '\\n---SEP---\\n'; pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null")});
+                     QStringLiteral("LC_ALL=C pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null; printf '\\n---SEP---\\n'; LC_ALL=C pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null; printf '\\n---SEP---\\n'; LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null")});
     }
 
     // Async top display (DSI-2) refresh rate discovery
@@ -1518,6 +1520,7 @@ void ControlBackend::releaseCaffeineInhibits()
 
 void ControlBackend::toggleCaffeine()
 {
+    ++m_caffeineGeneration;
     if (m_caffeineEnabled) {
         m_caffeineEnabled = false;
         releaseCaffeineInhibits();
@@ -1525,7 +1528,9 @@ void ControlBackend::toggleCaffeine()
         return;
     }
 
+    releaseCaffeineInhibits();
     m_caffeineEnabled = true;
+    const quint32 gen = m_caffeineGeneration;
     Q_EMIT controlsChanged();
 
     auto bus = QDBusConnection::sessionBus();
@@ -1537,16 +1542,22 @@ void ControlBackend::toggleCaffeine()
             QStringLiteral("Inhibit"));
         msg << QStringLiteral("Thorch Control Center") << QStringLiteral("Caffeine keep-awake active");
         auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, gen]() {
             watcher->deleteLater();
             const QDBusReply<quint32> reply(watcher->reply());
-            if (reply.isValid()) {
-                if (m_caffeineEnabled) {
-                    m_screensaverCookie = reply.value();
-                } else {
-                    m_screensaverCookie = reply.value();
-                    releaseCaffeineInhibits();
-                }
+            if (!reply.isValid()) {
+                return;
+            }
+            if (m_caffeineEnabled && m_caffeineGeneration == gen) {
+                m_screensaverCookie = reply.value();
+            } else {
+                QDBusMessage un = QDBusMessage::createMethodCall(
+                    QStringLiteral("org.freedesktop.ScreenSaver"),
+                    QStringLiteral("/ScreenSaver"),
+                    QStringLiteral("org.freedesktop.ScreenSaver"),
+                    QStringLiteral("UnInhibit"));
+                un << reply.value();
+                QDBusConnection::sessionBus().asyncCall(un);
             }
         });
     }
@@ -1561,16 +1572,22 @@ void ControlBackend::toggleCaffeine()
             << QStringLiteral("Thorch Control Center")
             << QStringLiteral("Caffeine keep-awake active");
         auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, gen]() {
             watcher->deleteLater();
             const QDBusReply<quint32> reply(watcher->reply());
-            if (reply.isValid()) {
-                if (m_caffeineEnabled) {
-                    m_powerPolicyCookie = reply.value();
-                } else {
-                    m_powerPolicyCookie = reply.value();
-                    releaseCaffeineInhibits();
-                }
+            if (!reply.isValid()) {
+                return;
+            }
+            if (m_caffeineEnabled && m_caffeineGeneration == gen) {
+                m_powerPolicyCookie = reply.value();
+            } else {
+                QDBusMessage un = QDBusMessage::createMethodCall(
+                    QStringLiteral("org.kde.Solid.PowerManagement.PolicyAgent"),
+                    QStringLiteral("/org/kde/Solid/PowerManagement/PolicyAgent"),
+                    QStringLiteral("org.kde.Solid.PowerManagement.PolicyAgent"),
+                    QStringLiteral("ReleaseInhibition"));
+                un << reply.value();
+                QDBusConnection::sessionBus().asyncCall(un);
             }
         });
     }

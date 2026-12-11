@@ -342,19 +342,33 @@ restore_controller_mouse_for_mode() {
 }
 
 run_mode() {
-  local attempt elapsed rc started_at
+  local attempt elapsed rc started_at child_pid="" stop_requested=0
 
   ensure_session_env
   install -d -m 0755 "${log_dir}"
   echo "$$" > "${pid_file}"
-  trap 'pkill -TERM -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true; unload_kwin_mode_script; set_second_screen_for_mode on; restore_controller_mouse_for_mode; rm -f "${pid_file}"' EXIT
+  cleanup_mode() {
+    pkill -TERM -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
+    unload_kwin_mode_script
+    set_second_screen_for_mode on
+    restore_controller_mouse_for_mode
+    rm -f "${pid_file}"
+  }
+  handle_stop_signal() {
+    stop_requested=1
+    if [[ -n "${child_pid}" ]]; then
+      kill -TERM "${child_pid}" >/dev/null 2>&1 || true
+    fi
+  }
+  trap cleanup_mode EXIT
+  trap handle_stop_signal TERM INT HUP
   set_second_screen_for_mode off
   suspend_controller_mouse_for_mode
 
   for attempt in 1 2 3; do
     echo "Starting SteamOS mode attempt ${attempt} on ${steam_output}..."
     started_at="$(date +%s)"
-    if env \
+    env \
       XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR}" \
       DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS}" \
       WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
@@ -373,21 +387,31 @@ run_mode() {
       THORCH_STEAM_MANGOHUD="${THORCH_STEAM_MANGOHUD:-auto}" \
       THORCH_STEAM_SKIP_BOOTSTRAP="${THORCH_STEAM_SKIP_BOOTSTRAP:-1}" \
       THORCH_STEAM_SKIP_ICON=1 \
-      "${launcher}"; then
-      rc=0
-    else
-      rc=$?
-    fi
+      "${launcher}" &
+    child_pid="$!"
+    rc=0
+    while true; do
+      if wait "${child_pid}"; then
+        rc=0
+        break
+      else
+        rc=$?
+        if ! kill -0 "${child_pid}" >/dev/null 2>&1; then
+          break
+        fi
+      fi
+    done
+    child_pid=""
     elapsed="$(( $(date +%s) - started_at ))"
     echo "SteamOS mode attempt ${attempt} exited with ${rc} after ${elapsed}s."
 
-    if [[ "${rc}" -eq 0 ]]; then
+    if [[ "${stop_requested}" -eq 1 || "${rc}" -eq 0 ]]; then
       break
     fi
 
     sleep 3
 
-    if [[ "${attempt}" -lt 3 && "${elapsed}" -lt 120 ]]; then
+    if [[ "${stop_requested}" -eq 0 && "${attempt}" -lt 3 && "${elapsed}" -lt 120 ]]; then
       echo "Relaunching SteamOS mode after Steam updater/client handoff..."
     else
       break
@@ -398,12 +422,23 @@ run_mode() {
 }
 
 start_mode() {
-  local launch_pid launch_status=0 tick wait_ticks
+  local launch_pid launch_status=0 tick wait_ticks start_lock lock_open=0
   ensure_session_env
   install -d -m 0755 "${log_dir}"
+  start_lock="${runtime_dir}/thorch-steamos-mode.lock"
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"${start_lock}"
+    lock_open=1
+    if ! flock -n 9; then
+      exec 9>&-
+      echo "SteamOS mode startup is already in progress."
+      return 0
+    fi
+  fi
 
   if supervisor_running || pgrep -u "${uid}" -x gamescope-wl >/dev/null 2>&1 || pgrep -u "${uid}" -x gamescope >/dev/null 2>&1; then
     echo "SteamOS mode already appears to be running."
+    [[ "${lock_open}" -eq 1 ]] && exec 9>&-
     return 0
   fi
 
@@ -439,7 +474,7 @@ start_mode() {
     THORCH_STEAM_MANGOHUD="${THORCH_STEAM_MANGOHUD:-auto}" \
     THORCH_STEAM_SKIP_BOOTSTRAP="${THORCH_STEAM_SKIP_BOOTSTRAP:-1}" \
     THORCH_STEAM_SDL_VIDEODRIVER="${THORCH_STEAM_SDL_VIDEODRIVER:-${SDL_VIDEODRIVER:-x11}}" \
-    "${self_command}" run >>"${log_file}" 2>&1 < /dev/null &
+    "${self_command}" run >>"${log_file}" 2>&1 < /dev/null 9>&- &
   launch_pid="$!"
   echo "${launch_pid}" > "${pid_file}"
 
@@ -448,6 +483,7 @@ start_mode() {
     if ! kill -0 "${launch_pid}" >/dev/null 2>&1; then
       wait "${launch_pid}" || launch_status=$?
       rm -f "${pid_file}"
+      [[ "${lock_open}" -eq 1 ]] && exec 9>&-
       if [[ "${launch_status}" -eq 0 ]]; then
         launch_status=1
       fi
@@ -457,30 +493,40 @@ start_mode() {
     sleep 0.1
   done
 
+  [[ "${lock_open}" -eq 1 ]] && exec 9>&-
   echo "Started SteamOS mode on ${steam_output}; log: ${log_file}"
 }
 
 stop_mode() {
+  local sup_pid=""
   ensure_session_env
 
   if supervisor_running; then
-    kill "$(cat "${pid_file}")" >/dev/null 2>&1 || true
+    sup_pid="$(cat "${pid_file}" 2>/dev/null || true)"
+    if [[ "${sup_pid}" =~ ^[0-9]+$ ]]; then
+      kill -TERM -- "-${sup_pid}" >/dev/null 2>&1 || true
+      kill -TERM "${sup_pid}" >/dev/null 2>&1 || true
+    fi
   fi
   pkill -TERM -u "${uid}" -x steam >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -x steamwebhelper >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -x gamescope-wl >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -x gamescope >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
-  pkill -TERM -u "${uid}" -x thorch-start-steam-arm64 >/dev/null 2>&1 || true
+  pkill -TERM -u "${uid}" -f '[t]horch-start-steam-arm64' >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -f '[s]team-runtime-launcher-service --alongside-steam' >/dev/null 2>&1 || true
   pkill -TERM -u "${uid}" -f '/usr/bin/FEX .*/\.local/share/Steam/steamapps/common/' >/dev/null 2>&1 || true
   sleep 2
+  if [[ "${sup_pid}" =~ ^[0-9]+$ ]]; then
+    kill -KILL -- "-${sup_pid}" >/dev/null 2>&1 || true
+    kill -KILL "${sup_pid}" >/dev/null 2>&1 || true
+  fi
   pkill -KILL -u "${uid}" -x steam >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -x steamwebhelper >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -x gamescope-wl >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -x gamescope >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -x gamescopereaper >/dev/null 2>&1 || true
-  pkill -KILL -u "${uid}" -x thorch-start-steam-arm64 >/dev/null 2>&1 || true
+  pkill -KILL -u "${uid}" -f '[t]horch-start-steam-arm64' >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -f '[s]team-runtime-launcher-service --alongside-steam' >/dev/null 2>&1 || true
   pkill -KILL -u "${uid}" -f '/usr/bin/FEX .*/\.local/share/Steam/steamapps/common/' >/dev/null 2>&1 || true
   rm -f "${pid_file}"

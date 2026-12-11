@@ -20,10 +20,12 @@ for bin in "${cli}" "${restore}" "${tester}"; do
   [[ -x "${bin}" ]] || fail "missing executable: ${bin}"
 done
 
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+
 bash -n "${restore}"
 bash -n "${tester}"
-python3 -m py_compile "${cli}"
-rm -rf "${pkg}/payload/usr/bin/__pycache__"
+PYTHONPYCACHEPREFIX="${tmp}/pycache" python3 -m py_compile "${cli}"
 
 desktop-file-validate "${desktop}" || fail "invalid desktop file: ${desktop}"
 [[ -s "${html}" ]] || fail "missing offline gamepad tester HTML"

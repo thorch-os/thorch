@@ -424,7 +424,7 @@ void FirstBootBackend::refreshDisplay()
 {
     QProcess proc;
     const QString cmd = backlightCommand();
-    if (!QFileInfo::exists(cmd) && !cmd.contains(QLatin1Char('/'))) {
+    if (cmd.contains(QLatin1Char('/')) && !QFileInfo::exists(cmd)) {
         return;
     }
     proc.start(cmd, {QStringLiteral("status")});

@@ -157,9 +157,9 @@ is_removable_root() {
 
 reject_android_partition() {
   local dev="$1" allow_system="${2:-0}" text android_names
-  android_names='abl|boot_[ab]|vendor|system|super|metadata|userdata|dtbo|vbmeta|persist|modem|bluetooth|dsp|xbl|tz|hyp|keymaster|recovery'
+  android_names='(abl|boot|vendor|vendor_boot|init_boot|system|super|metadata|userdata|dtbo|vbmeta|vbmeta_system|persist|modem|bluetooth|dsp|xbl|xbl_config|tz|hyp|keymaster|recovery|aop|devcfg|qupfw|shrm|cpucp)(_[ab])?|modemst[12]|fsc|fsg|misc|frp|ssd|uefivarstore|ddr|cdt|logfs'
   if [[ "${allow_system}" -eq 1 ]]; then
-    android_names='abl|boot_[ab]|vendor|super|metadata|userdata|dtbo|vbmeta|persist|modem|bluetooth|dsp|xbl|tz|hyp|keymaster|recovery'
+    android_names='(abl|boot|vendor|vendor_boot|init_boot|super|metadata|userdata|dtbo|vbmeta|vbmeta_system|persist|modem|bluetooth|dsp|xbl|xbl_config|tz|hyp|keymaster|recovery|aop|devcfg|qupfw|shrm|cpucp)(_[ab])?|system_[ab]|modemst[12]|fsc|fsg|misc|frp|ssd|uefivarstore|ddr|cdt|logfs'
   fi
   text="$(lsblk -no NAME,LABEL,PARTLABEL "${dev}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   if grep -Eq "(^|[[:space:]])(${android_names})([[:space:]]|$)" <<<"${text}"; then
@@ -524,7 +524,8 @@ EOF
   [[ -b "${ud_node}" ]] || fail "recreated userdata partition did not appear: ${ud_node}"
   dd if=/dev/zero of="${ud_node}" bs=1M count=8 status=none
 
-  create_target_in_free_space_after_userdata "${disk}" "${new_ud_end_mib}" "${disk_mib}"
+  userdata_bounds "${disk}"
+  create_target_in_free_space_after_userdata "${disk}" "${ud_after_mib}" "${disk_mib}"
 }
 
 scan_existing_internal_candidates() {
@@ -807,19 +808,21 @@ prepare_target_dir() {
 }
 
 backup_existing_boot() {
-  local dev="$1" stamp tmp backup
+  local dev="$1" stamp tmp backup rc=0
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   backup="/var/lib/thorch-installer/boot-backups/${stamp}"
   tmp="$(mktemp -d)"
   mkdir -p "${backup}"
   if mount -o ro "${dev}" "${tmp}" 2>/dev/null; then
-    rsync -a "${tmp}/" "${backup}/"
-    umount "${tmp}"
+    rsync -a "${tmp}/" "${backup}/" || rc=$?
+    umount "${tmp}" || true
+    rmdir "${tmp}" || true
+    (( rc == 0 )) || fail "failed backing up existing boot files from ${dev}"
     echo "existing boot files backed up to ${backup}"
   else
+    rmdir "${tmp}" || true
     echo "no readable existing boot filesystem found on ${dev}; skipping boot backup"
   fi
-  rmdir "${tmp}"
 }
 
 source_cache_tmpfs_fstab_entries() {
@@ -864,6 +867,14 @@ fi
 
 [[ -b "${boot_device}" ]] || fail "boot device is not a block device: ${boot_device}"
 [[ -b "${root_device}" ]] || fail "root device is not a block device: ${root_device}"
+boot_device="$(readlink -f "${boot_device}")"
+root_device="$(readlink -f "${root_device}")"
+[[ -b "${boot_device}" ]] || fail "boot device is not a block device: ${boot_device}"
+[[ -b "${root_device}" ]] || fail "root device is not a block device: ${root_device}"
+[[ "$(lsblk -dnro TYPE "${boot_device}" 2>/dev/null || true)" == "part" ]] ||
+  fail "boot device is not a partition: ${boot_device}"
+[[ "$(lsblk -dnro TYPE "${root_device}" 2>/dev/null || true)" == "part" ]] ||
+  fail "root device is not a partition: ${root_device}"
 [[ "${boot_device}" != "${root_device}" ]] || fail "boot and root devices must differ"
 
 reject_android_boot_partition "${boot_device}"
@@ -885,6 +896,10 @@ backup_existing_boot "${boot_device}"
 
 require_target_clear
 prepare_target_dir
+
+# Ignore SIGPIPE during destructive format/copy/deploy phases so a closed GUI
+# stdout pipe never aborts mid-install.
+trap '' PIPE
 
 echo ":: thorch-install phase=format"
 mkfs.vfat -F 32 -n THORCH "${boot_device}"
@@ -924,7 +939,7 @@ install -d -m 0755 "${target}/var/lib/thorch"
 : > "${target}/var/lib/thorch/root-expanded"
 ensure_cache_tmpfs_mountpoints "${cache_tmpfs_fstab_entries}"
 echo ":: thorch-install phase=copy-boot"
-rsync -a "${rsync_progress_args[@]}" /boot/ "${target}/boot/"
+rsync -rt --no-perms --no-owner --no-group --modify-window=1 "${rsync_progress_args[@]}" /boot/ "${target}/boot/"
 
 root_partuuid="$(blkid -s PARTUUID -o value "${root_device}" 2>/dev/null || true)"
 [[ -n "${root_partuuid}" ]] || fail "could not determine PARTUUID for ${root_device}"

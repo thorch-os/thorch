@@ -182,6 +182,13 @@ apply_touch_ui_defaults() {
   local skel_breeze="${install_root}/etc/skel/.config/breezerc"
   local user_dir cfg_dir cfg temporary version_comparison
 
+  if [ -n "${old_version}" ] && command -v vercmp >/dev/null 2>&1; then
+    version_comparison="$(vercmp "${old_version}" '1-55' 2>/dev/null || printf -- '-1\n')"
+    if [ "${version_comparison}" -ge 0 ]; then
+      return 0
+    fi
+  fi
+
   for user_dir in "${home_root}"/*; do
     [ -d "${user_dir}/.config" ] || continue
     cfg_dir="${user_dir}/.config"
@@ -194,18 +201,21 @@ apply_touch_ui_defaults() {
 
     if [ -f "${cfg_dir}/plasmarc" ] && grep -Fqx 'name=thorch-oled' "${cfg_dir}/plasmarc"; then
       temporary="$(mktemp "${cfg_dir}/plasmarc.thorch.XXXXXX")" || continue
-      sed 's/^name=thorch-oled$/name=default/' "${cfg_dir}/plasmarc" >"${temporary}"
-      preserve_file_metadata "${cfg_dir}/plasmarc" "${temporary}"
-      mv -f -- "${temporary}" "${cfg_dir}/plasmarc"
+      if sed 's/^name=thorch-oled$/name=default/' "${cfg_dir}/plasmarc" >"${temporary}" && [ -s "${temporary}" ]; then
+        preserve_file_metadata "${cfg_dir}/plasmarc" "${temporary}"
+        mv -f -- "${temporary}" "${cfg_dir}/plasmarc"
+      else
+        rm -f -- "${temporary}"
+      fi
     fi
 
     cfg="${cfg_dir}/kwinrc"
     if [ -f "${cfg}" ]; then
       temporary="$(mktemp "${cfg}.thorch.XXXXXX")" || continue
-      awk '
+      if ! awk '
         {
           lines[NR] = $0
-          if ($0 ~ /^\[[^]]+\]$/) {
+          if ($0 ~ /^\[/) {
             section = $0
             group_seen[section] = 1
           }
@@ -242,7 +252,10 @@ apply_touch_ui_defaults() {
             print "Placement=Maximizing"
           }
         }
-      ' "${cfg}" >"${temporary}"
+      ' "${cfg}" >"${temporary}" || [ ! -s "${temporary}" ]; then
+        rm -f -- "${temporary}"
+        continue
+      fi
       if cmp -s -- "${cfg}" "${temporary}"; then
         rm -f -- "${temporary}"
       else
@@ -559,7 +572,7 @@ apply_kwin_input_defaults() {
     [ -f "${config}" ] || continue
     temporary="$(mktemp "${config}.thorch.XXXXXX")" || continue
 
-    awk '
+    if ! awk '
       function append_group(name, entry) {
         if (output_lines > 0) {
           print ""
@@ -571,7 +584,7 @@ apply_kwin_input_defaults() {
 
       {
         lines[NR] = $0
-        if ($0 ~ /^\[[^]]+\]$/) {
+        if ($0 ~ /^\[/) {
           section = $0
           group_seen[section] = 1
         }
@@ -638,7 +651,10 @@ apply_kwin_input_defaults() {
           append_group("[Effect-overview]", "TouchBorderActivate=6")
         }
       }
-    ' "${config}" >"${temporary}"
+    ' "${config}" >"${temporary}" || [ ! -s "${temporary}" ]; then
+      rm -f -- "${temporary}"
+      continue
+    fi
 
     if cmp -s -- "${config}" "${temporary}"; then
       rm -f -- "${temporary}"

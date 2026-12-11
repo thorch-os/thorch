@@ -609,6 +609,7 @@ else
   [[ -x "${rootfs_dir}/usr/bin/pacman" && -d "${rootfs_dir}/var/lib/pacman" ]] || die "cannot reuse missing rootfs: ${rootfs_dir}"
   repair_alarm_usrmerge_links "${rootfs_dir}"
   configure_chroot_resolver "${rootfs_dir}"
+  configure_alarm_pacman "${rootfs_dir}"
   log "reusing populated rootfs ${rootfs_dir}"
   stage_image_repository
   log "refreshing the full system and local Thorch packages in reused rootfs"

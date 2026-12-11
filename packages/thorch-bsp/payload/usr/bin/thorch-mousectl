@@ -110,8 +110,16 @@ write_state() {
   parent="$(dirname "${state_file}")"
   if [[ ! -d "${parent}" ]]; then
     mkdir -p "${parent}"
-    chmod 0775 "${parent}" 2>/dev/null || true
-    chown root:wheel "${parent}" 2>/dev/null || true
+    chmod 0755 "${parent}" 2>/dev/null || true
+    chown root:root "${parent}" 2>/dev/null || true
+  fi
+  if [[ -L "${state_file}" ]]; then
+    if [[ "${EUID}" -eq 0 ]]; then
+      rm -f -- "${state_file}"
+    else
+      echo "thorch-mousectl: refusing to write symlink ${state_file}" >&2
+      return 1
+    fi
   fi
   if ! apply_inputplumber_profile "${value}"; then
     return 1

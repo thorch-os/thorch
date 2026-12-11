@@ -147,9 +147,13 @@ if [[ "${once}" -eq 1 ]]; then
   if [[ "${part_start_sectors:-}" =~ ^[0-9]+$ ]]; then
     tail_bytes=$(( disk_bytes - (part_start_sectors * 512 + part_size_before) ))
     if (( tail_bytes < 67108864 )); then
+      case "${root_fstype}" in
+        ext4) resize2fs "${root_dev}" >/dev/null 2>&1 || true ;;
+        btrfs) btrfs filesystem resize max / >/dev/null 2>&1 || true ;;
+      esac
       install -d -m 0755 "$(dirname "${stamp_file}")"
       : > "${stamp_file}"
-      echo "Root partition already fills ${disk}; skipping expansion."
+      echo "Root partition already fills ${disk}; ensured filesystem fills partition."
       exit 0
     fi
   fi
@@ -177,6 +181,7 @@ echo "Growing partition ${partno} to the end of ${disk}..."
 printf ',+\n' | sfdisk --no-reread -N "${partno}" "${disk}"
 
 partprobe "${disk}" >/dev/null 2>&1 || true
+partx -u "${disk}" >/dev/null 2>&1 || true
 udevadm settle
 blockdev --rereadpt "${disk}" >/dev/null 2>&1 || true
 udevadm settle

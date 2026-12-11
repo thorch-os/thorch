@@ -6,11 +6,12 @@ run_dir="${THORCH_SLEEP_RUN_DIR:-/run/thorch}"
 
 case "${1:-}" in
   pre)
-    mkdir -p "${run_dir}"
+    mkdir -p -m 0755 "${run_dir}"
     for role_file in "${sysfs_root}"/class/usb_role/*-role-switch/role; do
       [ -w "${role_file}" ] || continue
       dev_name="$(basename "$(dirname "${role_file}")")"
       saved_file="${run_dir}/usb-role.${dev_name}"
+      rm -f -- "${saved_file}"
       cat "${role_file}" > "${saved_file}" 2>/dev/null || printf 'none\n' > "${saved_file}"
       printf 'none\n' > "${role_file}" 2>/dev/null || true
       sleep 0.3

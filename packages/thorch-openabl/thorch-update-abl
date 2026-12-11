@@ -94,6 +94,21 @@ shipped_ver="$(cat "${kit_dir}/version" 2>/dev/null || echo unknown)"
 sum_elf="$(sha256sum "${elf}" | awk '{print $1}')"
 elf_size="$(stat -c%s "${elf}")"
 
+verify_elf_integrity() {
+  local expected_sum=""
+  if [[ -f "${elf}.sha256" ]]; then
+    expected_sum="$(awk 'NF {print $1; exit}' "${elf}.sha256")"
+    [[ -n "${expected_sum}" && "${sum_elf}" == "${expected_sum}" ]] ||
+      die "${elf} failed checksum verification against ${elf}.sha256"
+  elif [[ -b "${abl_a:-}" || -b "${abl_b:-}" ]]; then
+    die "missing checksum file ${elf}.sha256"
+  fi
+  if [[ -b "${abl_a:-}" || -b "${abl_b:-}" ]]; then
+    grep -aFq "OABLIMG1" "${elf}" || die "${elf} missing OABLIMG1 image tag"
+    grep -aFq "SM8550" "${elf}" || die "${elf} does not match SM8550 target tag"
+  fi
+}
+
 abl_a="${THORCH_ABL_A:-$(blkid -t PARTLABEL=abl_a -o device 2>/dev/null | head -n1 || true)}"
 abl_b="${THORCH_ABL_B:-$(blkid -t PARTLABEL=abl_b -o device 2>/dev/null | head -n1 || true)}"
 if [[ -z "${abl_a:-}" && -e /dev/disk/by-partlabel/abl_a ]]; then
@@ -171,8 +186,14 @@ if [[ "${state}" == "uptodate" ]]; then
 fi
 
 if [[ "${mode}" == "stage" ]]; then
+  verify_elf_integrity
   [[ -n "${running}" ]] || die "--stage requires booting through OpenABL first; use --direct to switch from stock/ROCKNIX ABL"
   exec "${openabl_update_bin}" --esp "${boot_dir}" "${elf}"
+fi
+
+verify_elf_integrity
+if [[ ( -b "${abl_a}" || -b "${abl_b}" ) && "${EUID}" -ne 0 ]]; then
+  die "direct ABL flashing requires root privileges"
 fi
 
 # Verify power safety before direct slot writes: >=30%, or >=15% while actively charging.
@@ -184,15 +205,21 @@ for ps in "${ps_dir}"/*; do
   [[ -r "${ps}/type" ]] || continue
   [[ "$(cat "${ps}/type" 2>/dev/null || true)" == "Battery" ]] || continue
   [[ "$(cat "${ps}/present" 2>/dev/null || echo 1)" == "1" ]] || continue
-  battery="$(cat "${ps}/capacity" 2>/dev/null || true)"
-  [[ -n "${battery}" ]] || continue
-  battery_state="$(cat "${ps}/status" 2>/dev/null || true)"
+  [[ -r "${ps}/capacity" ]] || continue
+  battery="$(tr -d '[:space:]' < "${ps}/capacity" 2>/dev/null || true)"
+  [[ "${battery}" =~ ^[0-9]+$ ]] || { battery=""; continue; }
+  if [[ -r "${ps}/status" ]]; then
+    battery_state="$(tr -d '[:space:]' < "${ps}/status" 2>/dev/null || true)"
+  fi
   case "${battery_state}" in
     Charging|Full) min_needed=15 ;;
   esac
   break
 done
 shopt -u nullglob
+if [[ -z "${battery}" && ( -b "${abl_a}" || -b "${abl_b}" ) && "${THORCH_ABL_ALLOW_UNKNOWN_BATTERY:-0}" != "1" ]]; then
+  die "unable to read battery capacity from ${ps_dir}; refusing direct ABL flash"
+fi
 if [[ -n "${battery}" ]] && (( battery < min_needed )); then
   die "battery at ${battery}% (${battery_state:-Discharging}); charge to ${min_needed}% first"
 fi
@@ -207,6 +234,9 @@ WARN
   [[ "${ans}" == "FLASH" ]] || die "aborted"
 fi
 
+# Ignore SIGPIPE during backup & slot writes so a closed GUI pipe cannot abort mid-flash.
+trap '' PIPE
+
 backup_dir="${boot_dir}/openabl"
 if [[ "${THORCH_ABL_BACKUP_REQUIRE_MOUNT:-1}" != "0" ]] && ! mountpoint -q "${boot_dir}" 2>/dev/null; then
   die "${boot_dir} is not mounted; mount /boot first so abl_a/abl_b can be backed up before flashing"
@@ -214,12 +244,22 @@ fi
 install -d "${backup_dir}"
 for slot in a b; do
   dev_var="abl_${slot}"
+  size_var="size_${slot}"
   dst="${backup_dir}/abl_${slot}.img"
-  if [[ -f "${dst}" ]]; then
+  if [[ -f "${dst}" && -s "${dst}" ]]; then
     say "preserving existing backup ${dst}"
   else
     say "backing up abl_${slot} -> ${dst}"
-    dd if="${!dev_var}" of="${dst}" bs=1M conv=fsync status=none
+    tmp_dst="${dst}.tmp.$$"
+    rm -f -- "${tmp_dst}"
+    dd if="${!dev_var}" of="${tmp_dst}" bs=1M conv=fsync status=none
+    backup_size="$(stat -c%s "${tmp_dst}")"
+    if (( backup_size != ${!size_var} )); then
+      rm -f -- "${tmp_dst}"
+      die "incomplete backup for abl_${slot} (${backup_size} != ${!size_var} bytes)"
+    fi
+    sync
+    mv -f -- "${tmp_dst}" "${dst}"
   fi
 done
 
@@ -228,6 +268,9 @@ flash_slot() {
   say "writing ${name} (${dev})..."
   dd if="${elf}" of="${dev}" bs=1M conv=fsync,notrunc status=none
   sync
+  if [[ -b "${dev}" ]] && command -v blockdev >/dev/null 2>&1; then
+    blockdev --flushbufs "${dev}" 2>/dev/null || true
+  fi
   got="$(slot_sum "${dev}")"
   [[ "${got}" == "${sum_elf}" ]] || die "${name} readback mismatch (${got:0:7} != ${sum_elf:0:7})"
   say "${name} verified (${got:0:7})"

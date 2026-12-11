@@ -10,7 +10,8 @@ saved_file="${run_dir}/cpuidle-state1"
 
 case "${1:-}" in
   pre)
-    mkdir -p "${run_dir}"
+    mkdir -p -m 0755 "${run_dir}"
+    rm -f -- "${saved_file}"
     cat "${state1_file}" > "${saved_file}" 2>/dev/null || printf '1\n' > "${saved_file}"
     printf '0\n' > "${state1_file}" 2>/dev/null || true
     ;;

@@ -408,20 +408,27 @@ def atomically_write(path, text):
             pass
 
 
-def recover_locked(params):
+def recover_locked(params, apply_saved=False):
     """True if it wrote values back (the caller restarts InputPlumber)."""
+    had_mark = False
     try:
         path = INTERCEPT_MARK.read_text().strip()
+        had_mark = True
     except OSError:
+        path = ""
+    if not had_mark and not apply_saved:
         return False
     if path:
         set_intercept(path, INTERCEPT_NONE)
-    INTERCEPT_MARK.unlink(missing_ok=True)
+    if had_mark:
+        INTERCEPT_MARK.unlink(missing_ok=True)
     if not params:
         return False
     try:
         values = parse_kv(CONF.read_text())
     except OSError:
+        if not had_mark:
+            return False
         values = defaults(params)
     values = {k: v for k, v in values.items() if k in all_keys() and (params / k).exists()}
     if values:
@@ -651,7 +658,7 @@ def cmd_recover():
     need_root()
     lock = lock_or_busy()
     try:
-        if recover_locked(driver()[2]):
+        if recover_locked(driver()[2], apply_saved=True):
             restart_inputplumber()
     finally:
         os.close(lock)

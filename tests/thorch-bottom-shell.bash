@@ -144,16 +144,34 @@ printf '%s\n' "${status_json}" | grep -Fq '"accent": "#E54D6E"' ||
 printf '%s\n' "${status_json}" | grep -Fq '"wallpaper": "ThorchCrimson"' ||
   fail "thorch-themectl status-json missing wallpaper: ${status_json}"
 
-# Verify custom user wallpapers are never overwritten by thorch-themectl
-sed -i 's|Image=.*|Image=file:///home/thorch/Pictures/custom.jpg|' \
+# Verify custom user wallpapers (including filenames starting with "Thorch") and
+# non-image wallpaper plugins are never overwritten by thorch-themectl
+sed -i 's|Image=.*|Image=file:///home/thorch/Pictures/ThorchPhoto.jpg|' \
   "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc"
 THORCH_THEMECTL_NO_PLASMA=1 \
 THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
 THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
 XDG_CONFIG_HOME="${theme_cfg}" \
   "${themectl_script}" set-accent '#12B59A'
-grep -Fq 'Image=file:///home/thorch/Pictures/custom.jpg' "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc" ||
-  fail "thorch-themectl overwrote a custom user wallpaper"
+grep -Fq 'Image=file:///home/thorch/Pictures/ThorchPhoto.jpg' "${theme_cfg}/plasma-org.kde.plasma.desktop-appletsrc" ||
+  fail "thorch-themectl overwrote a custom user wallpaper matching Thorch*"
+
+# Verify KConfig tombstones (Key[$d]) and leading bare keys do not wipe kdeglobals
+cat > "${theme_cfg}/kdeglobals.tombstone" <<'EOF'
+LeadingKey=preserve-me
+[KScreen]
+ScaleFactor=2
+DeletedKey[$d]
+EOF
+mv -f "${theme_cfg}/kdeglobals.tombstone" "${theme_cfg}/kdeglobals"
+THORCH_THEMECTL_NO_PLASMA=1 \
+THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
+THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
+XDG_CONFIG_HOME="${theme_cfg}" \
+  "${themectl_script}" set-theme paper-light
+grep -Fqx 'ScaleFactor=2' "${theme_cfg}/kdeglobals" ||
+  fail "thorch-themectl wiped [KScreen] ScaleFactor when kdeglobals had leading key / tombstone"
+
 THORCH_THEMECTL_NO_PLASMA=1 \
 THORCH_COLOR_SCHEMES_DIR="${kde_dir}/payload/usr/share/color-schemes" \
 THORCH_WALLPAPERS_DIR="${kde_dir}/payload/usr/share/wallpapers" \
