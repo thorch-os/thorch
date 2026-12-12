@@ -125,7 +125,7 @@ jobs:
                  grep -Eq '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)' <<<"${sig_status}"; then
                 echo "::error::GPG signature invalid, revoked, or expired for ${base} in ${src}"
                 exit 1
-              }
+              fi
             done
 
             # Verify staged public key matches committed config/thorch-repo.gpg
