@@ -11,7 +11,10 @@ Item {
 
     property var backend
     property bool isOverlay: false
+    property bool shellVisible: true
     property int currentTab: 0
+    readonly property bool builtInKeyboardVisible: root.shellVisible && (root.currentTab === 2 || (root.currentTab === 1 && root.backend && root.backend.laptopSplitMode))
+    property string systemSection: "appearance"
     property string appFilter: "Pinned"
     property var contextApp: null
     property string powerConfirmAction: ""
@@ -100,7 +103,36 @@ Item {
         return out;
     }
 
+    function openSystemSection(sectionId) {
+        root.systemSection = sectionId;
+        root.tabSelected(6);
+    }
+
     function openSettingsSheet(target) {
+        if (target === "perf" || target === "lavd") {
+            openSystemSection("performance");
+            return;
+        }
+        if (target === "fan" || target === "rgb") {
+            openSystemSection("cooling");
+            return;
+        }
+        if (target === "haptics") {
+            openSystemSection("haptics");
+            return;
+        }
+        if (target === "keyboard") {
+            openSystemSection("keyboard");
+            return;
+        }
+        if (target === "mouse" || target === "trackpad") {
+            openSystemSection("trackpad");
+            return;
+        }
+        if (target === "theme" || target === "refresh" || target === "nightlight" || target === "caffeine") {
+            openSystemSection("appearance");
+            return;
+        }
         if (root.backend)
             root.backend.openToggleSettings(target);
 
@@ -114,6 +146,19 @@ Item {
 
         if (root.isOverlay)
             root.closeRequested();
+    }
+
+    function syncBuiltInKeyboardVisible() {
+        if (root.backend)
+            root.backend.setBuiltInKeyboardVisible(root.builtInKeyboardVisible, root.isOverlay);
+    }
+
+    onBuiltInKeyboardVisibleChanged: syncBuiltInKeyboardVisible()
+    onBackendChanged: syncBuiltInKeyboardVisible()
+    Component.onCompleted: syncBuiltInKeyboardVisible()
+    Component.onDestruction: {
+        if (root.backend)
+            root.backend.setBuiltInKeyboardVisible(false, root.isOverlay);
     }
 
     // Background canvas
@@ -417,8 +462,23 @@ Item {
                                         Layout.fillHeight: true
                                         glyphName: "kb-screen"
                                         titleText: "KB Screen"
-                                        subText: (root.backend && root.backend.keyboardOnTop) ? "Top" : "Bottom"
-                                        activeState: root.backend ? root.backend.keyboardOnTop : false
+                                        subText: {
+                                            if (!root.backend)
+                                                return "Bottom";
+
+                                            const out = root.backend.oskPanelOutput;
+                                            if (out === "DSI-2")
+                                                return "Top";
+
+                                            if (out === "auto")
+                                                return "Active";
+
+                                            if (out === "opposite")
+                                                return "Opposite";
+
+                                            return "Bottom";
+                                        }
+                                        activeState: root.backend ? root.backend.oskPanelOutput !== "DSI-1" : false
                                         onTapped: {
                                             if (root.backend)
                                                 root.backend.toggleKeyboardScreen();
@@ -500,19 +560,25 @@ Item {
                                                 root.closeRequested();
                                         }
                                         onHeld: {
-                                            root.tabSelected(2);
+                                            root.tabSelected(4);
                                         }
                                     }
 
                                     QuickToggleTile {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        glyphName: "tools"
-                                        titleText: "Tools"
-                                        subText: "Thorch Hub"
+                                        glyphName: "settings"
+                                        titleText: "Settings"
+                                        subText: "Thorch Menu"
                                         activeState: false
-                                        onTapped: root.openSettingsSheet("theme")
-                                        onHeld: root.openSettingsSheet("systemsettings")
+                                        onTapped: root.openSystemSection("appearance")
+                                        onHeld: {
+                                            if (root.backend)
+                                                root.backend.openToggleSettings("systemsettings");
+
+                                            if (root.isOverlay)
+                                                root.closeRequested();
+                                        }
                                     }
 
                                     QuickToggleTile {
@@ -527,7 +593,7 @@ Item {
                                                 root.backend.suspendSystem();
                                         }
                                         onHeld: {
-                                            root.tabSelected(4);
+                                            root.openSystemSection("power");
                                         }
                                     }
                                 }
@@ -573,7 +639,12 @@ Item {
 
                                         MouseArea {
                                             anchors.fill: parent
-                                            onClicked: togglePager.currentIndex = dotWrap.index
+                                            onClicked: {
+                                                if (root.backend)
+                                                    root.backend.hapticClick();
+
+                                                togglePager.currentIndex = dotWrap.index;
+                                            }
                                         }
                                     }
                                 }
@@ -678,6 +749,9 @@ Item {
                                             onPressed: didHold = false
                                             onPressAndHold: {
                                                 didHold = true;
+                                                if (root.backend)
+                                                    root.backend.hapticHeavy();
+
                                                 const hc = winDockBtn.modelData.holdCmd;
                                                 if (hc === "overview") {
                                                     if (root.backend)
@@ -686,14 +760,18 @@ Item {
                                                     if (root.isOverlay)
                                                         root.closeRequested();
                                                 } else if (hc === "windows-tab") {
-                                                    root.tabSelected(2);
+                                                    root.tabSelected(4);
                                                 } else {
                                                     root.runWindowCommand(hc);
                                                 }
                                             }
                                             onClicked: {
-                                                if (!didHold)
+                                                if (!didHold) {
+                                                    if (root.backend)
+                                                        root.backend.hapticClick();
+
                                                     root.runWindowCommand(winDockBtn.modelData.cmd);
+                                                }
                                             }
                                         }
 
@@ -712,7 +790,45 @@ Item {
             }
 
             // ================================================================
-            // TAB 1: APPS (Big Bottom-Screen App Launcher — Opens on DSI-1!)
+            // TAB 1: TRACKPAD (Lazy-loaded Full-Size Precision Glass Trackpad)
+            // ================================================================
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: root.shellVisible && root.currentTab === 1
+                sourceComponent: Component {
+                    LaptopInputView {
+                        backend: root.backend
+                        viewMode: "trackpad"
+                        activeTab: root.shellVisible && root.currentTab === 1
+                        onOpenSystemSection: function (sectionId) {
+                            root.openSystemSection(sectionId);
+                        }
+                    }
+                }
+            }
+
+            // ================================================================
+            // TAB 2: KEYBOARD (Lazy-loaded Thorch OSK-Matched Keyboard + Split)
+            // ================================================================
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: root.shellVisible && root.currentTab === 2
+                sourceComponent: Component {
+                    LaptopInputView {
+                        backend: root.backend
+                        viewMode: "keyboard"
+                        activeTab: root.shellVisible && root.currentTab === 2
+                        onOpenSystemSection: function (sectionId) {
+                            root.openSystemSection(sectionId);
+                        }
+                    }
+                }
+            }
+
+            // ================================================================
+            // TAB 2: APPS (Big Bottom-Screen App Launcher — Opens on DSI-1!)
             // ================================================================
             Item {
                 ColumnLayout {
@@ -754,7 +870,12 @@ Item {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: root.appFilter = catPill.modelData
+                                    onClicked: {
+                                        if (root.backend)
+                                            root.backend.hapticClick();
+
+                                        root.appFilter = catPill.modelData;
+                                    }
                                 }
                             }
                         }
@@ -779,7 +900,7 @@ Item {
                         clip: true
                         cellWidth: Math.floor(width / 3)
                         cellHeight: 112
-                        model: root.filteredApps()
+                        model: (root.shellVisible && root.currentTab === 3) ? root.filteredApps() : []
 
                         delegate: Item {
                             id: appCell
@@ -813,6 +934,7 @@ Item {
 
                                             anchors.fill: parent
                                             visible: status === Image.Ready
+                                            asynchronous: true
                                             source: appCell.modelData.iconUrl || ""
                                             sourceSize.width: 92
                                             sourceSize.height: 92
@@ -860,11 +982,18 @@ Item {
                                     onPressed: didHold = false
                                     onPressAndHold: {
                                         didHold = true;
+                                        if (root.backend)
+                                            root.backend.hapticHeavy();
+
                                         root.contextApp = appCell.modelData;
                                     }
                                     onClicked: {
-                                        if (!didHold)
+                                        if (!didHold) {
+                                            if (root.backend)
+                                                root.backend.hapticClick();
+
                                             root.launchAppEntry(appCell.modelData.exec, !root.isGameApp(appCell.modelData));
+                                        }
                                     }
                                 }
 
@@ -881,7 +1010,7 @@ Item {
             }
 
             // ================================================================
-            // TAB 2: WINDOWS (Touch Task Switcher with Giant Close & Move!)
+            // TAB 3: WINDOWS (Touch Task Switcher with Giant Close & Move!)
             // ================================================================
             Item {
                 ColumnLayout {
@@ -956,6 +1085,7 @@ Item {
                                         if (!root.backend)
                                             return;
 
+                                        root.backend.hapticClick();
                                         if (winQuickBtn.modelData.cmd === "overview") {
                                             root.backend.openOverview();
                                             if (root.isOverlay)
@@ -1002,9 +1132,10 @@ Item {
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: {
-                                    if (root.backend)
+                                    if (root.backend) {
+                                        root.backend.hapticClick();
                                         root.backend.focusWindow(winRow.modelData.id);
-
+                                    }
                                     if (root.isOverlay)
                                         root.closeRequested();
                                 }
@@ -1075,8 +1206,10 @@ Item {
                                     MouseArea {
                                         anchors.fill: parent
                                         onClicked: {
-                                            if (root.backend)
+                                            if (root.backend) {
+                                                root.backend.hapticClick();
                                                 root.backend.moveWindow(winRow.modelData.id);
+                                            }
                                         }
                                     }
                                 }
@@ -1101,360 +1234,9 @@ Item {
                                     MouseArea {
                                         anchors.fill: parent
                                         onClicked: {
-                                            if (root.backend)
+                                            if (root.backend) {
+                                                root.backend.hapticClick();
                                                 root.backend.closeWindow(winRow.modelData.id);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ================================================================
-            // TAB 3: VITALS (Big Readable Hardware Gauges & Fan Curve)
-            // ================================================================
-            Item {
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 10
-                    spacing: 10
-
-                    // Top card: 4 Huge Ring Gauges
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: false
-                        Layout.preferredHeight: 192
-                        radius: 22
-                        color: root.bgCard
-                        border.color: root.borderSubtle
-                        border.width: 1
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            spacing: 8
-
-                            RingGauge {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                labelText: "CPU"
-                                valueText: root.backend ? root.backend.cpuFreqGhz.toFixed(2) : "0.00"
-                                unitText: "GHz"
-                                progress: root.backend ? Math.max(0.08, Math.min(1, root.backend.cpuFreqGhz / 3.3)) : 0.1
-                                accentColor: root.accent
-                                trackColor: root.bgElevated
-                                valueColor: root.fgPrimary
-                                mutedColor: root.fgMuted
-                            }
-
-                            RingGauge {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                labelText: "GPU"
-                                valueText: root.backend ? String(root.backend.gpuFreqMhz) : "0"
-                                unitText: "MHz"
-                                progress: root.backend && root.backend.gpuMaxMhz > 0 ? Math.max(0.08, Math.min(1, root.backend.gpuFreqMhz / root.backend.gpuMaxMhz)) : 0.1
-                                accentColor: root.colCyan
-                                trackColor: root.bgElevated
-                                valueColor: root.fgPrimary
-                                mutedColor: root.fgMuted
-                            }
-
-                            RingGauge {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                labelText: "PWR"
-                                valueText: root.backend ? Math.abs(root.backend.powerWatts).toFixed(1) : "0.0"
-                                unitText: "W"
-                                progress: root.backend ? Math.max(0.06, Math.min(1, Math.abs(root.backend.powerWatts) / 14)) : 0.08
-                                accentColor: root.colAmber
-                                trackColor: root.bgElevated
-                                valueColor: root.fgPrimary
-                                mutedColor: root.fgMuted
-                            }
-
-                            RingGauge {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                labelText: "RAM"
-                                valueText: root.backend ? root.backend.ramUsedGb.toFixed(1) : "0.0"
-                                unitText: "GB"
-                                progress: root.backend && root.backend.ramTotalGb > 0 ? Math.max(0.06, Math.min(1, root.backend.ramUsedGb / root.backend.ramTotalGb)) : 0.08
-                                accentColor: root.colGreen
-                                trackColor: root.bgElevated
-                                valueColor: root.fgPrimary
-                                mutedColor: root.fgMuted
-                            }
-                        }
-                    }
-
-                    // Middle Row: Temp, Fan, Net/Battery big stat cards
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: false
-                        Layout.preferredHeight: 130
-                        spacing: 10
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 20
-                            color: root.bgCard
-                            border.color: root.borderSubtle
-                            border.width: 1
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 4
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "TEMPERATURE"
-                                    color: root.fgMuted
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: (root.backend ? root.backend.tempCelsius : 0) + "°C"
-                                    color: root.fgPrimary
-                                    font.pixelSize: 32
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: (root.backend && root.backend.tempCelsius >= 80) ? "WARM" : "COOL"
-                                    color: (root.backend && root.backend.tempCelsius >= 80) ? root.colAmber : root.colGreen
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 20
-                            color: root.bgCard
-                            border.color: root.borderSubtle
-                            border.width: 1
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 4
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "FAN SPEED"
-                                    color: root.fgMuted
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: (root.backend ? root.backend.fanPercent : 0) + "%"
-                                    color: root.fgPrimary
-                                    font.pixelSize: 32
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: (root.backend ? root.backend.fanRpm : 0) + " RPM"
-                                    color: root.fgMuted
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 20
-                            color: root.bgCard
-                            border.color: root.borderSubtle
-                            border.width: 1
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 4
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "BATTERY · NET"
-                                    color: root.fgMuted
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: (root.backend ? root.backend.batteryPercent : 0) + "%"
-                                    color: (root.backend && root.backend.batteryCharging) ? root.colGreen : root.fgPrimary
-                                    font.pixelSize: 32
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: root.backend ? root.backend.netRateText : "0 KB/s"
-                                    color: root.fgMuted
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-                            }
-                        }
-                    }
-
-                    // Bottom Card: Fan Curve Picker + Hardware Settings shortcut
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: 20
-                        color: root.bgCard
-                        border.color: root.borderSubtle
-                        border.width: 1
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            spacing: 8
-
-                            Repeater {
-                                model: [
-                                    {
-                                        "id": "quiet",
-                                        "label": "Fan: Quiet"
-                                    },
-                                    {
-                                        "id": "moderate",
-                                        "label": "Fan: Auto"
-                                    },
-                                    {
-                                        "id": "aggressive",
-                                        "label": "Fan: Max"
-                                    }
-                                ]
-
-                                Rectangle {
-                                    id: fanSelBtn
-
-                                    required property var modelData
-                                    readonly property bool selected: root.backend && (root.backend.fanProfile === modelData.id || (modelData.id === "moderate" && root.backend.fanProfile === "auto"))
-
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    radius: 16
-                                    color: selected ? root.accent : root.bgElevated
-                                    border.color: selected ? root.accent : root.borderSubtle
-                                    border.width: 1
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: fanSelBtn.modelData.label
-                                        color: fanSelBtn.selected ? root.accentText : root.fgPrimary
-                                        font.pixelSize: 14
-                                        font.bold: true
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            if (root.backend)
-                                                root.backend.setFanProfile(fanSelBtn.modelData.id);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ================================================================
-            // TAB 4: SYSTEM (Themes, Settings Launchers on DSI-1, Power)
-            // ================================================================
-            Item {
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 10
-                    spacing: 10
-
-                    // Theme Selector Card
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: false
-                        Layout.preferredHeight: 104
-                        radius: 22
-                        color: root.bgCard
-                        border.color: root.borderSubtle
-                        border.width: 1
-
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            spacing: 8
-
-                            Text {
-                                text: "Appearance Theme"
-                                color: root.fgMuted
-                                font.pixelSize: 12
-                                font.bold: true
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                spacing: 8
-
-                                Repeater {
-                                    model: [
-                                        {
-                                            "id": "slate-dark",
-                                            "label": "Slate Dark"
-                                        },
-                                        {
-                                            "id": "paper-light",
-                                            "label": "Paper Light"
-                                        },
-                                        {
-                                            "id": "oled-black",
-                                            "label": "OLED Black"
-                                        }
-                                    ]
-
-                                    Rectangle {
-                                        id: themeBtn
-
-                                        required property var modelData
-                                        readonly property bool selected: root.backend && root.backend.themeId === modelData.id
-
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        radius: 16
-                                        color: selected ? root.accent : root.bgElevated
-                                        border.color: selected ? root.accent : root.borderSubtle
-                                        border.width: 1
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: themeBtn.modelData.label
-                                            color: themeBtn.selected ? root.accentText : root.fgPrimary
-                                            font.pixelSize: 14
-                                            font.bold: true
-                                        }
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: {
-                                                if (root.backend)
-                                                    root.backend.setTheme(themeBtn.modelData.id);
                                             }
                                         }
                                     }
@@ -1462,225 +1244,50 @@ Item {
                             }
                         }
                     }
+                }
+            }
 
-                    // Tools & Settings 2x2 Grid (all open directly on DSI-1!)
-                    GridLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        columns: 2
-                        columnSpacing: 10
-                        rowSpacing: 10
-
-                        Repeater {
-                            model: [
-                                {
-                                    "target": "theme",
-                                    "glyph": "tools",
-                                    "label": "Thorch Tools",
-                                    "sub": "Accent, Steam, Proton, ABL"
-                                },
-                                {
-                                    "target": "fan",
-                                    "glyph": "perf",
-                                    "label": "Hardware Settings",
-                                    "sub": "CPU, GPU, Fan, Stick RGB"
-                                },
-                                {
-                                    "target": "keyboard",
-                                    "glyph": "keyboard",
-                                    "label": "Keyboard Settings",
-                                    "sub": "Screen, height & rows"
-                                },
-                                {
-                                    "target": "systemsettings",
-                                    "glyph": "settings",
-                                    "label": "System Settings",
-                                    "sub": "KDE Plasma preferences"
-                                }
-                            ]
-
-                            Rectangle {
-                                id: sysCard
-
-                                required property var modelData
-
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                radius: 20
-                                color: root.bgCard
-                                border.color: sysMouse.pressed ? root.accent : root.borderSubtle
-                                border.width: 1
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 14
-                                    spacing: 12
-
-                                    Rectangle {
-                                        Layout.preferredWidth: 46
-                                        Layout.preferredHeight: 46
-                                        radius: 15
-                                        color: root.accentSoft
-
-                                        GlyphIcon {
-                                            anchors.centerIn: parent
-                                            width: 24
-                                            height: 24
-                                            name: sysCard.modelData.glyph
-                                            iconColor: root.accent
-                                        }
-                                    }
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: sysCard.modelData.label
-                                            color: root.fgPrimary
-                                            font.pixelSize: 15
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: sysCard.modelData.sub
-                                            color: root.fgMuted
-                                            font.pixelSize: 11
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: sysMouse
-
-                                    anchors.fill: parent
-                                    onClicked: root.openSettingsSheet(sysCard.modelData.target)
-                                }
-                            }
+            // ================================================================
+            // TAB 5: VITALS (Lazy-loaded GPU-accelerated Telemetry Dashboard)
+            // ================================================================
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: root.shellVisible && root.currentTab === 5
+                sourceComponent: Component {
+                    VitalsView {
+                        backend: root.backend
+                        onOpenSystemSection: function (sectionId) {
+                            root.openSystemSection(sectionId);
                         }
                     }
+                }
+            }
 
-                    // Power Row: Sleep | Reboot | Power Off
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: false
-                        Layout.preferredHeight: 68
-                        spacing: 10
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 20
-                            color: root.bgCard
-                            border.color: sleepMouse.pressed ? root.accent : root.borderSubtle
-                            border.width: 1
-
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 10
-
-                                GlyphIcon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 22
-                                    height: 22
-                                    name: "sleep"
-                                    iconColor: root.fgPrimary
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "Sleep"
-                                    color: root.fgPrimary
-                                    font.pixelSize: 15
-                                    font.bold: true
-                                }
-                            }
-
-                            MouseArea {
-                                id: sleepMouse
-
-                                anchors.fill: parent
-                                onClicked: {
-                                    if (root.backend)
-                                        root.backend.suspendSystem();
-                                }
-                            }
+            // ================================================================
+            // TAB 6: SYSTEM (Lazy-loaded Built-In Thorch Settings Menu)
+            // ================================================================
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: root.shellVisible && root.currentTab === 6
+                sourceComponent: Component {
+                    SystemSettingsView {
+                        backend: root.backend
+                        activeSection: root.systemSection
+                        onActiveSectionChanged: {
+                            if (root.systemSection !== activeSection)
+                                root.systemSection = activeSection;
                         }
+                        onOpenExternalSettings: function (target) {
+                            if (root.backend)
+                                root.backend.openToggleSettings(target);
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 20
-                            color: root.bgCard
-                            border.color: rebootMouse.pressed ? root.colAmber : root.borderSubtle
-                            border.width: 1
-
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 10
-
-                                GlyphIcon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 22
-                                    height: 22
-                                    name: "reboot"
-                                    iconColor: root.colAmber
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "Reboot"
-                                    color: root.fgPrimary
-                                    font.pixelSize: 15
-                                    font.bold: true
-                                }
-                            }
-
-                            MouseArea {
-                                id: rebootMouse
-
-                                anchors.fill: parent
-                                onClicked: root.powerConfirmAction = "reboot"
-                            }
+                            if (root.isOverlay)
+                                root.closeRequested();
                         }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 20
-                            color: Qt.rgba(root.colDanger.r, root.colDanger.g, root.colDanger.b, 0.14)
-                            border.color: root.colDanger
-                            border.width: 1
-
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 10
-
-                                GlyphIcon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 22
-                                    height: 22
-                                    name: "power"
-                                    iconColor: root.colDanger
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "Power Off"
-                                    color: root.colDanger
-                                    font.pixelSize: 15
-                                    font.bold: true
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: root.powerConfirmAction = "poweroff"
-                            }
+                        onPowerActionRequested: function (action) {
+                            root.powerConfirmAction = action;
                         }
                     }
                 }
@@ -1688,7 +1295,7 @@ Item {
         }
 
         // ====================================================================
-        // BOTTOM 5-TAB THUMB BAR (Concept 3 style — 54px tall, full width)
+        // BOTTOM 7-TAB THUMB BAR (54px tall, full width)
         // ====================================================================
         Rectangle {
             Layout.fillWidth: true
@@ -1716,21 +1323,31 @@ Item {
                         },
                         {
                             "idx": 1,
+                            "glyph": "trackpad",
+                            "label": "Trackpad"
+                        },
+                        {
+                            "idx": 2,
+                            "glyph": "keyboard",
+                            "label": "Keyboard"
+                        },
+                        {
+                            "idx": 3,
                             "glyph": "apps",
                             "label": "Apps"
                         },
                         {
-                            "idx": 2,
+                            "idx": 4,
                             "glyph": "tasks",
                             "label": "Windows"
                         },
                         {
-                            "idx": 3,
+                            "idx": 5,
                             "glyph": "vitals",
                             "label": "Vitals"
                         },
                         {
-                            "idx": 4,
+                            "idx": 6,
                             "glyph": "settings",
                             "label": "System"
                         }
@@ -1749,7 +1366,7 @@ Item {
                             visible: tabItem.active
                             anchors.top: parent.top
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: 40
+                            width: 34
                             height: 3
                             radius: 1.5
                             color: root.accent
@@ -1761,8 +1378,8 @@ Item {
 
                             GlyphIcon {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: 21
-                                height: 21
+                                width: 20
+                                height: 20
                                 name: tabItem.modelData.glyph
                                 iconColor: tabItem.active ? root.accent : root.fgMuted
                             }
@@ -1771,14 +1388,19 @@ Item {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: tabItem.modelData.label
                                 color: tabItem.active ? root.accent : root.fgMuted
-                                font.pixelSize: 11
+                                font.pixelSize: 10
                                 font.bold: tabItem.active
                             }
                         }
 
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: root.tabSelected(tabItem.modelData.idx)
+                            onClicked: {
+                                if (root.backend)
+                                    root.backend.hapticClick();
+
+                                root.tabSelected(tabItem.modelData.idx);
+                            }
                         }
                     }
                 }
@@ -1815,6 +1437,10 @@ Item {
             border.color: root.borderSubtle
             border.width: 1
 
+            MouseArea {
+                anchors.fill: parent
+            }
+
             ColumnLayout {
                 id: ctxCol
 
@@ -1839,6 +1465,7 @@ Item {
 
                             anchors.fill: parent
                             visible: status === Image.Ready
+                            asynchronous: true
                             source: root.contextApp && root.contextApp.iconUrl ? root.contextApp.iconUrl : ""
                             sourceSize.width: 80
                             sourceSize.height: 80
@@ -1898,6 +1525,9 @@ Item {
 
                         anchors.fill: parent
                         onClicked: {
+                            if (root.backend)
+                                root.backend.hapticClick();
+
                             const app = root.contextApp;
                             root.contextApp = null;
                             if (app)
@@ -1930,6 +1560,9 @@ Item {
 
                         anchors.fill: parent
                         onClicked: {
+                            if (root.backend)
+                                root.backend.hapticClick();
+
                             const app = root.contextApp;
                             root.contextApp = null;
                             if (app)
@@ -1960,6 +1593,9 @@ Item {
 
                         anchors.fill: parent
                         onClicked: {
+                            if (root.backend)
+                                root.backend.hapticClick();
+
                             const app = root.contextApp;
                             root.contextApp = null;
                             if (app && root.backend)
@@ -2020,6 +1656,10 @@ Item {
             color: root.bgCard
             border.color: root.borderSubtle
             border.width: 1
+
+            MouseArea {
+                anchors.fill: parent
+            }
 
             ColumnLayout {
                 id: pwrCol
@@ -2113,6 +1753,9 @@ Item {
                         MouseArea {
                             anchors.fill: parent
                             onClicked: {
+                                if (root.backend)
+                                    root.backend.hapticHeavy();
+
                                 const action = root.powerConfirmAction;
                                 root.powerConfirmAction = "";
                                 if (root.backend) {
@@ -2187,18 +1830,27 @@ Item {
             MouseArea {
                 id: sliderMouse
 
+                property int lastHapticStep: -1
+
                 function updateFromY(mouseY) {
                     const pad = vslider.compact ? 10 : 16;
                     const usable = Math.max(1, height - pad * 2);
                     const norm = 1 - Math.max(0, Math.min(1, (mouseY - pad) / usable));
                     const next = Math.max(vslider.minValue, Math.min(100, Math.round(norm * 100)));
-                    if (next !== vslider.value)
+                    if (next !== vslider.value) {
+                        const step = Math.floor(next / 5);
+                        if (root.backend && (step !== lastHapticStep || next === vslider.minValue || next === 100)) {
+                            lastHapticStep = step;
+                            root.backend.hapticTick();
+                        }
                         vslider.valueEdited(next);
+                    }
                 }
 
                 anchors.fill: parent
                 preventStealing: true
                 onPressed: function (mouse) {
+                    lastHapticStep = Math.floor(vslider.value / 5);
                     updateFromY(mouse.y);
                 }
                 onPositionChanged: function (mouse) {
@@ -2225,7 +1877,12 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     enabled: vslider.topIconInteractive
-                    onClicked: vslider.topIconClicked()
+                    onClicked: {
+                        if (root.backend)
+                            root.backend.hapticClick();
+
+                        vslider.topIconClicked();
+                    }
                 }
             }
 
@@ -2268,15 +1925,22 @@ Item {
                         property bool didHold: false
 
                         anchors.fill: parent
-                        enabled: vslider.footerInteractive || vslider.hasFooterHold
+                        enabled: vslider.footerInteractive
                         pressAndHoldInterval: 500
                         onPressed: didHold = false
                         onClicked: {
-                            if (!didHold && vslider.footerInteractive)
+                            if (!didHold && vslider.footerInteractive) {
+                                if (root.backend)
+                                    root.backend.hapticClick();
+
                                 vslider.footerClicked();
+                            }
                         }
                         onPressAndHold: {
                             didHold = true;
+                            if (root.backend)
+                                root.backend.hapticHeavy();
+
                             vslider.footerHeld();
                         }
                     }
@@ -2373,11 +2037,18 @@ Item {
             onPressed: didHold = false
             onPressAndHold: {
                 didHold = true;
+                if (root.backend)
+                    root.backend.hapticHeavy();
+
                 tile.held();
             }
             onClicked: {
-                if (!didHold)
+                if (!didHold) {
+                    if (root.backend)
+                        root.backend.hapticClick();
+
                     tile.tapped();
+                }
             }
         }
 

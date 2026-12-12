@@ -2,7 +2,7 @@ diff --git a/kcm/plasmakeyboardkcm.cpp b/kcm/plasmakeyboardkcm.cpp
 index d04e451..86f9ab2 100644
 --- a/kcm/plasmakeyboardkcm.cpp
 +++ b/kcm/plasmakeyboardkcm.cpp
-@@ -8,8 +8,38 @@
+@@ -8,8 +8,41 @@
  #include "plasmakeyboardkcm.h"
  #include "../src/layoutpathhelper.h"
  
@@ -17,6 +17,9 @@ index d04e451..86f9ab2 100644
 +{
 +    if (output.compare(QLatin1StringView("auto"), Qt::CaseInsensitive) == 0) {
 +        return QStringLiteral("auto");
++    }
++    if (output.compare(QLatin1StringView("opposite"), Qt::CaseInsensitive) == 0) {
++        return QStringLiteral("opposite");
 +    }
 +    if (output == QLatin1StringView("DSI-2")) {
 +        return QStringLiteral("DSI-2");
@@ -238,10 +241,10 @@ index 00ae6de..0fbd57b 100644
 +        QQC2.ComboBox {
 +            id: panelOutput
 +            Kirigami.FormData.label: i18n("Keyboard screen:")
-+            model: [i18n("Bottom screen (DSI-1)"), i18n("Top screen (DSI-2)"), i18n("Follow active screen")]
-+            currentIndex: kcm.panelOutput === "DSI-2" ? 1 : kcm.panelOutput === "auto" ? 2 : 0
++            model: [i18n("Bottom screen (DSI-1)"), i18n("Top screen (DSI-2)"), i18n("Follow active screen"), i18n("Opposite of active screen")]
++            currentIndex: kcm.panelOutput === "DSI-2" ? 1 : kcm.panelOutput === "auto" ? 2 : kcm.panelOutput === "opposite" ? 3 : 0
 +
-+            onActivated: kcm.panelOutput = ["DSI-1", "DSI-2", "auto"][currentIndex]
++            onActivated: kcm.panelOutput = ["DSI-1", "DSI-2", "auto", "opposite"][currentIndex]
 +        }
 +
 +        QQC2.ComboBox {
@@ -314,7 +317,7 @@ index 098fd69..c26ef5b 100644
  #include <qnamespace.h>
  
  InputPanelWindow::InputPanelWindow(QWindow *parent)
-@@ -46,6 +57,76 @@ void InputPanelWindow::showSettings()
+@@ -46,6 +57,77 @@ void InputPanelWindow::showSettings()
      }
  }
  
@@ -363,7 +366,8 @@ index 098fd69..c26ef5b 100644
 +            out.write(next.toUtf8() + '\n');
 +        }
 +    }
-+    if (configured.compare(QLatin1StringView("auto"), Qt::CaseInsensitive) != 0) {
++    if (configured.compare(QLatin1StringView("auto"), Qt::CaseInsensitive) != 0
++        && configured.compare(QLatin1StringView("opposite"), Qt::CaseInsensitive) != 0) {
 +        PlasmaKeyboardSettings::self()->setPanelOutput(next);
 +        PlasmaKeyboardSettings::self()->save();
 +    }
@@ -467,7 +471,7 @@ index 74a5b3b..923569a 100644
              <default>true</default>
          </entry>
 +        <entry key="panelOutput" type="String">
-+            <label>Preferred Wayland connector for the virtual keyboard ("DSI-1", "DSI-2", or "auto").</label>
++            <label>Preferred Wayland connector for the virtual keyboard ("DSI-1", "DSI-2", "auto", or "opposite").</label>
 +            <default>DSI-1</default>
 +        </entry>
 +        <entry key="panelHeightPercent" type="Int">
@@ -652,7 +656,7 @@ index 3c31aef..47c543b 100644
 +    readonly property real thorchAvailableScreenHeight: Screen.desktopAvailableHeight > 0
 +        ? Math.min(Screen.height, Screen.desktopAvailableHeight)
 +        : Screen.height
-+    readonly property real thorchHeightCap: Screen.name === "DSI-2"
++    readonly property real thorchHeightCap: (Screen.name === "DSI-2" || (Screen.name !== "DSI-1" && Screen.height >= 900))
 +        ? thorchAvailableScreenHeight * 0.45
 +        : thorchAvailableScreenHeight
 +    readonly property real targetKeyboardHeight: Math.min(

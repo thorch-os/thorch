@@ -190,11 +190,12 @@ case "${cmd}" in
       top) selected_kbd="${top_output}" ;;
       bottom) selected_kbd="${bottom_output}" ;;
       auto) selected_kbd="auto" ;;
+      opposite) selected_kbd="opposite" ;;
       *) usage ;;
     esac
     printf '%s\n' "${selected_kbd}" > "${vkbd_state_file}"
     if [[ "${vkbd_state_file}" == "${XDG_RUNTIME_DIR}/thorch-vkbd-output" ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
-      kwriteconfig6 --file plasmakeyboardrc --group General --key panelOutput "${selected_kbd}" >/dev/null 2>&1 || true
+      kwriteconfig6 --notify --file plasmakeyboardrc --group General --key panelOutput "${selected_kbd}" >/dev/null 2>&1 || true
     fi
     ;;
   *)

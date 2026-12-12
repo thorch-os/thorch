@@ -291,6 +291,76 @@ done
 [[ "$(cat "${tmp}/window.log" 2>/dev/null || true)" == "bottomshell toggle" ]] ||
   fail "KEY_F24 on InputPlumber Keyboard did not toggle bottom shell: $(cat "${tmp}/window.log" 2>/dev/null || true)"
 
+# Verify InputPlumber Mouse click & scroll haptics respect THORCH_HAPTICS_CLICKS and THORCH_HAPTICS_STRENGTH
+kill "${daemon_pid}" 2>/dev/null || true
+wait "${daemon_pid}" 2>/dev/null || true
+daemon_pid=""
+
+rm -rf "${tmp}/sys/class/input/event1" "${tmp}/sys/class/input/event2" \
+  "${tmp}/dev/input/event1" "${tmp}/dev/inputplumber/sources/event2"
+haptics_conf="${tmp}/haptics.conf"
+haptics_log="${tmp}/haptics.log"
+printf 'THORCH_HAPTICS_CLICKS=1\nTHORCH_HAPTICS_STRENGTH=strong\n' > "${haptics_conf}"
+
+THORCH_INPUTD_DEVICE_NAMES="InputPlumber Mouse" \
+THORCH_INPUTD_INPUT_ROOT="${tmp}/sys/class/input" \
+THORCH_INPUTD_EVENT_ROOT="${tmp}/dev/input" \
+THORCH_INPUTD_MOUSE_ENABLE=0 \
+THORCH_HAPTICS_CONFIG="${haptics_conf}" \
+THORCH_HAPTICS_TEST_LOG="${haptics_log}" \
+  "${script}" &
+daemon_pid="$!"
+
+mkdir -p "${tmp}/staged-event3/device"
+printf 'InputPlumber Mouse\n' > "${tmp}/staged-event3/device/name"
+mkfifo "${tmp}/dev/input/event3"
+mv "${tmp}/staged-event3" "${tmp}/sys/class/input/event3"
+
+EVENT_MOUSE="${tmp}/dev/input/event3" HAPTICS_CONF="${haptics_conf}" python3 - <<'PY'
+import os
+import struct
+import time
+
+EV_KEY = 1
+EV_REL = 2
+REL_WHEEL = 8
+BTN_LEFT = 0x110
+BTN_RIGHT = 0x111
+
+with open(os.environ["EVENT_MOUSE"], "wb", buffering=0) as m:
+    m.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_LEFT, 1))
+    m.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_LEFT, 0))
+    time.sleep(0.06)
+    m.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_RIGHT, 1))
+    m.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_RIGHT, 0))
+    time.sleep(0.06)
+    m.write(struct.pack("llHHi", 0, 0, EV_REL, REL_WHEEL, 1))
+    time.sleep(0.08)
+    # Disable click haptics dynamically and verify subsequent clicks stay silent.
+    with open(os.environ["HAPTICS_CONF"], "w", encoding="utf-8") as cfg:
+        cfg.write("THORCH_HAPTICS_CLICKS=0\nTHORCH_HAPTICS_STRENGTH=strong\n")
+    os.utime(os.environ["HAPTICS_CONF"], (time.time() + 2, time.time() + 2))
+    time.sleep(0.06)
+    m.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_LEFT, 1))
+    m.write(struct.pack("llHHi", 0, 0, EV_KEY, BTN_LEFT, 0))
+    time.sleep(0.06)
+PY
+
+for _ in {1..30}; do
+  if [[ -r "${haptics_log}" ]] && [[ "$(wc -l < "${haptics_log}")" -ge 3 ]]; then
+    break
+  fi
+  sleep 0.05
+done
+
+haptics_actual="$(cat "${haptics_log}" 2>/dev/null || true)"
+click_lines="$(grep -c '^click 16 29184$' <<< "${haptics_actual}" || true)"
+tick_lines="$(grep -c '^tick 10 19456$' <<< "${haptics_actual}" || true)"
+[[ "${click_lines}" -eq 2 ]] ||
+  fail "expected exactly 2 strong click haptic pulses (and 0 after disable), got ${click_lines}: ${haptics_actual}"
+[[ "${tick_lines}" -eq 1 ]] ||
+  fail "expected 1 strong scroll tick haptic pulse, got ${tick_lines}: ${haptics_actual}"
+
 # Verify InputPlumber keeps BTN_BACK on Steam QuickAccess and decouples AYN KEY_F24
 # using Python stdlib only so this test also runs inside minimal builder images.
 python3 - "${root}" <<'PY'

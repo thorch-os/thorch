@@ -19,6 +19,7 @@ PlasmoidItem {
 
     ControlBackend {
         id: widgetBackend
+        active: root.expanded
     }
 
     fullRepresentation: Item {

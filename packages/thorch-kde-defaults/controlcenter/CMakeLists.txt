@@ -6,6 +6,10 @@ set(BUILD_SHARED_LIBS ON)
 add_library(thorch_controlcenter_module SHARED
     controlbackend.h
     controlbackend.cpp
+    hapticengine.h
+    hapticengine.cpp
+    virtualinput.h
+    virtualinput.cpp
 )
 
 set_target_properties(thorch_controlcenter_module PROPERTIES
@@ -29,7 +33,9 @@ target_link_libraries(thorch_controlcenter_module PRIVATE
 
 ecm_target_qml_sources(thorch_controlcenter_module SOURCES
     qml/GlyphIcon.qml
-    qml/RingGauge.qml
+    qml/LaptopInputView.qml
+    qml/VitalsView.qml
+    qml/SystemSettingsView.qml
     qml/ControlDashboard.qml
 )
 

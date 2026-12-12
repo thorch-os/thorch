@@ -13,16 +13,25 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QSet>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QTime>
 #include <QUrl>
+
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +45,102 @@ QProcessEnvironment cleanChildEnvironment()
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
     return env;
+}
+
+void pushHistorySample(QVariantList &list, double normalized, int maxSamples = 36)
+{
+    const double clamped = qBound(0.0, std::isfinite(normalized) ? normalized : 0.0, 1.0);
+    list.append(clamped);
+    while (list.size() > maxSamples) {
+        list.removeFirst();
+    }
+}
+
+QString formatDurationHm(double totalSeconds)
+{
+    if (!std::isfinite(totalSeconds) || totalSeconds < 60.0) {
+        return QStringLiteral("<1m");
+    }
+    const qint64 mins = static_cast<qint64>(totalSeconds / 60.0);
+    const qint64 days = mins / (60 * 24);
+    const qint64 hrs = (mins % (60 * 24)) / 60;
+    const qint64 remMins = mins % 60;
+    if (days > 0) {
+        return QStringLiteral("%1d %2h").arg(days).arg(hrs);
+    }
+    if (hrs > 0) {
+        return QStringLiteral("%1h %2m").arg(hrs).arg(remMins);
+    }
+    return QStringLiteral("%1m").arg(remMins);
+}
+
+QString normalizeOskOutput(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    if (trimmed.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("auto");
+    }
+    if (trimmed.compare(QLatin1String("opposite"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("opposite");
+    }
+    if (trimmed == QLatin1String("DSI-2")) {
+        return QStringLiteral("DSI-2");
+    }
+    return QStringLiteral("DSI-1");
+}
+
+void writeRuntimeVkbdOutput(const QString &output)
+{
+    const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtimeDir.isEmpty()) {
+        return;
+    }
+    QDir().mkpath(runtimeDir);
+    QFile file(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        file.write(output.toUtf8() + '\n');
+    }
+}
+
+void queryPrimaryIpv4(QString &ifaceOut, QString &ipOut)
+{
+    ifaceOut.clear();
+    ipOut.clear();
+    ifaddrs *ifaddr = nullptr;
+    if (::getifaddrs(&ifaddr) != 0 || !ifaddr) {
+        return;
+    }
+    QString fallbackIface;
+    QString fallbackIp;
+    for (ifaddrs *ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) {
+            continue;
+        }
+        char buf[INET_ADDRSTRLEN] = {};
+        const auto *sa = reinterpret_cast<const sockaddr_in *>(ifa->ifa_addr);
+        if (!::inet_ntop(AF_INET, &sa->sin_addr, buf, sizeof(buf))) {
+            continue;
+        }
+        const QString name = QString::fromLatin1(ifa->ifa_name);
+        const QString ip = QString::fromLatin1(buf);
+        if (name.startsWith(QLatin1String("wl")) || name.startsWith(QLatin1String("en")) || name.startsWith(QLatin1String("eth"))) {
+            ifaceOut = name;
+            ipOut = ip;
+            break;
+        }
+        if (fallbackIp.isEmpty() && !name.startsWith(QLatin1String("docker")) && !name.startsWith(QLatin1String("virbr"))) {
+            fallbackIface = name;
+            fallbackIp = ip;
+        }
+    }
+    ::freeifaddrs(ifaddr);
+    if (ipOut.isEmpty()) {
+        ifaceOut = fallbackIface;
+        ipOut = fallbackIp;
+    }
 }
 
 bool startCleanDetached(const QString &program, const QStringList &args)
@@ -106,14 +211,16 @@ QString formatNetRate(double bytesPerSec)
     return QString::number(kbps, 'f', kbps < 10.0 ? 1 : 0) + QStringLiteral(" KB/s");
 }
 
-int readBacklightPercent(const QString &dirPath)
+int readBacklightPercent(const QString &dirPath, int &cachedMax)
 {
-    const int cur = readIntFile(dirPath + QStringLiteral("/brightness"), 0);
-    const int max = readIntFile(dirPath + QStringLiteral("/max_brightness"), 0);
-    if (max <= 0) {
+    if (cachedMax <= 0) {
+        cachedMax = readIntFile(dirPath + QStringLiteral("/max_brightness"), 0);
+    }
+    if (cachedMax <= 0) {
         return 100;
     }
-    return qBound(1, static_cast<int>(std::lround((cur * 100.0) / max)), 100);
+    const int cur = readIntFile(dirPath + QStringLiteral("/brightness"), 0);
+    return qBound(1, static_cast<int>(std::lround((cur * 100.0) / cachedMax)), 100);
 }
 
 void writeBacklightPercent(const QString &targetName, int percent)
@@ -314,11 +421,42 @@ QString classifyCategory(const QString &categories)
     return QStringLiteral("Apps");
 }
 
+QString hardwareConfigPath()
+{
+    const QString envPath = qEnvironmentVariable("THORCH_HARDWARE_CONFIG");
+    return envPath.isEmpty() ? QStringLiteral("/etc/thorch/hardware.conf") : envPath;
+}
+
+QString normalizeHapticStrength(const QString &value)
+{
+    if (value.compare(QLatin1String("light"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("light");
+    }
+    if (value.compare(QLatin1String("strong"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("strong");
+    }
+    return QStringLiteral("medium");
+}
+
+bool parseBoolToken(const QString &value, bool fallback)
+{
+    const QString low = value.trimmed().toLower();
+    if (low == QLatin1String("1") || low == QLatin1String("true")
+        || low == QLatin1String("yes") || low == QLatin1String("on")) {
+        return true;
+    }
+    if (low == QLatin1String("0") || low == QLatin1String("false")
+        || low == QLatin1String("no") || low == QLatin1String("off")) {
+        return false;
+    }
+    return fallback;
+}
+
 bool readKeyboardOnTopState()
 {
     QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (runtimeDir.isEmpty()) {
-        runtimeDir = QStringLiteral("/run/user/%1").arg(qEnvironmentVariable("UID"));
+        runtimeDir = QStringLiteral("/run/user/%1").arg(static_cast<qulonglong>(::getuid()));
     }
     const QString rtFile = runtimeDir + QStringLiteral("/thorch-vkbd-output");
     const QString rtVal = readFirstLine(rtFile);
@@ -345,12 +483,12 @@ bool readKeyboardOnTopState()
 ControlBackend::ControlBackend(QObject *parent)
     : QObject(parent)
 {
-    m_timer.setInterval(1000);
+    m_timer.setInterval(5000);
     connect(&m_timer, &QTimer::timeout, this, [this]() {
         pollFastTelemetry();
         m_slowTickCounter = (m_slowTickCounter + 1) % 3;
         if (m_slowTickCounter == 0) {
-            pollSlowStatus();
+            pollSlowStatus(m_active);
         }
     });
 
@@ -374,16 +512,48 @@ ControlBackend::ControlBackend(QObject *parent)
         startCleanDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
     });
 
+    m_dismissOskTimer.setSingleShot(true);
+    m_dismissOskTimer.setInterval(120);
+    connect(&m_dismissOskTimer, &QTimer::timeout, this, [this]() {
+        QDBusMessage getCall = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.KWin"),
+            QStringLiteral("/VirtualKeyboard"),
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get"));
+        getCall << QStringLiteral("org.kde.kwin.VirtualKeyboard") << QStringLiteral("active");
+        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(getCall), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+            watcher->deleteLater();
+            const QDBusReply<QDBusVariant> reply(watcher->reply());
+            if (reply.isValid() && reply.value().variant().toBool()) {
+                dismissSystemKeyboard();
+            }
+        });
+    });
+
+    if (auto *guiApp = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(guiApp, &QGuiApplication::screenAdded, this, [this](QScreen *) {
+            syncTopRefreshFromScreens();
+        });
+        connect(guiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *) {
+            syncTopRefreshFromScreens();
+        });
+    }
+
     setupThemeWatcher();
-    reloadThemeFromKdeglobals();
+    setupVirtualKeyboardWatcher();
+    reloadThemeFromKdeglobals(true);
+    reloadKeyboardHapticsConfig(true);
+    loadLaptopConfig();
+    syncTopRefreshFromScreens();
     pollFastTelemetry();
-    pollSlowStatus();
-    refreshApps();
+    pollSlowStatus(true);
     updateTimer();
 }
 
 ControlBackend::~ControlBackend()
 {
+    m_virtualInput.releaseAll();
     releaseCaffeineInhibits();
 }
 
@@ -394,16 +564,24 @@ void ControlBackend::setupThemeWatcher()
         cfgDir = QDir::homePath() + QStringLiteral("/.config");
     }
     m_kdeglobalsPath = cfgDir + QStringLiteral("/kdeglobals");
+    m_keyboardRcPath = cfgDir + QStringLiteral("/plasmakeyboardrc");
+    m_bottomShellConfigPath = cfgDir + QStringLiteral("/thorch/bottom-shell.conf");
 
     m_themeReloadTimer.setSingleShot(true);
     m_themeReloadTimer.setInterval(60);
-    connect(&m_themeReloadTimer, &QTimer::timeout, this, &ControlBackend::reloadThemeFromKdeglobals);
+    connect(&m_themeReloadTimer, &QTimer::timeout, this, [this]() {
+        reloadThemeFromKdeglobals();
+        reloadKeyboardHapticsConfig();
+    });
 
     if (QDir(cfgDir).exists()) {
         m_themeWatcher.addPath(cfgDir);
     }
     if (QFile::exists(m_kdeglobalsPath)) {
         m_themeWatcher.addPath(m_kdeglobalsPath);
+    }
+    if (QFile::exists(m_keyboardRcPath)) {
+        m_themeWatcher.addPath(m_keyboardRcPath);
     }
 
     connect(&m_themeWatcher, &QFileSystemWatcher::fileChanged, this, [this]() {
@@ -414,12 +592,21 @@ void ControlBackend::setupThemeWatcher()
     });
 }
 
-void ControlBackend::reloadThemeFromKdeglobals()
+void ControlBackend::reloadThemeFromKdeglobals(bool force)
 {
     if (!m_kdeglobalsPath.isEmpty() && QFile::exists(m_kdeglobalsPath)
         && !m_themeWatcher.files().contains(m_kdeglobalsPath)) {
         m_themeWatcher.addPath(m_kdeglobalsPath);
     }
+
+    const QFileInfo fi(m_kdeglobalsPath);
+    const qint64 mtime = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : -1;
+    const qint64 sz = fi.exists() ? fi.size() : -1;
+    if (!force && mtime == m_kdeglobalsMtime && sz == m_kdeglobalsSize) {
+        return;
+    }
+    m_kdeglobalsMtime = mtime;
+    m_kdeglobalsSize = sz;
 
     QString colorScheme;
     QColor winBg;
@@ -549,8 +736,8 @@ void ControlBackend::reloadThemeFromKdeglobals()
 
 void ControlBackend::updateTimer()
 {
-    if (m_active) {
-        m_timer.setInterval(1000);
+    if (m_vitalsActive || m_active) {
+        m_timer.setInterval(1500);
         if (!m_timer.isActive()) {
             m_timer.start();
         }
@@ -575,6 +762,97 @@ void ControlBackend::setActive(bool active)
     }
     updateTimer();
     Q_EMIT activeChanged();
+}
+
+void ControlBackend::setVitalsActive(bool active)
+{
+    if (m_vitalsActive == active) {
+        return;
+    }
+    m_vitalsActive = active;
+    if (m_vitalsActive) {
+        pollFastTelemetry();
+        if (m_wifiConnected && m_wifiSsid.isEmpty()) {
+            pollSlowStatus(true);
+        }
+    }
+    updateTimer();
+}
+
+void ControlBackend::setControlsActive(bool active)
+{
+    if (m_controlsActive == active) {
+        return;
+    }
+    m_controlsActive = active;
+    if (m_controlsActive) {
+        pollFastTelemetry();
+        pollSlowStatus(true);
+    }
+}
+
+void ControlBackend::onTopRefreshRateChanged(qreal rate)
+{
+    const int nextHz = qRound(rate);
+    if (nextHz > 0 && nextHz != m_topRefreshHz) {
+        m_topRefreshHz = nextHz;
+        Q_EMIT controlsChanged();
+    }
+}
+
+void ControlBackend::syncTopRefreshFromScreens()
+{
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    for (QScreen *screen : screens) {
+        if (screen && screen->name() == QLatin1String("DSI-2")) {
+            onTopRefreshRateChanged(screen->refreshRate());
+            connect(screen, &QScreen::refreshRateChanged, this, &ControlBackend::onTopRefreshRateChanged, Qt::UniqueConnection);
+            return;
+        }
+    }
+}
+
+void ControlBackend::ensureTelemetryPathsCached()
+{
+    if (m_telemetryPathsCached) {
+        return;
+    }
+    m_telemetryPathsCached = true;
+
+    m_socThermalPaths.clear();
+    QDir thermalDir(QStringLiteral("/sys/devices/virtual/thermal"));
+    const QStringList zones = thermalDir.entryList({QStringLiteral("thermal_zone*")}, QDir::Dirs);
+    for (const QString &zone : zones) {
+        const QString type = readFirstLine(thermalDir.filePath(zone + QStringLiteral("/type")));
+        if (type == QLatin1String("battery")
+            || type.startsWith(QLatin1String("qcom-battmgr-"))
+            || (type.startsWith(QLatin1String("pm")) && type.endsWith(QLatin1String("-thermal")))) {
+            continue;
+        }
+        const QString tempPath = thermalDir.filePath(zone + QStringLiteral("/temp"));
+        if (QFile::exists(tempPath)) {
+            m_socThermalPaths.append(tempPath);
+        }
+    }
+
+    m_fanPwmPath.clear();
+    m_fanRpmPath.clear();
+    QDir hwmonDir(QStringLiteral("/sys/class/hwmon"));
+    const QStringList entries = hwmonDir.entryList({QStringLiteral("hwmon*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &entry : entries) {
+        const QString pwmPath = hwmonDir.filePath(entry + QStringLiteral("/pwm1"));
+        if (!QFile::exists(pwmPath)) {
+            continue;
+        }
+        const QString name = readFirstLine(hwmonDir.filePath(entry + QStringLiteral("/name")));
+        if (name.contains(QLatin1String("fan")) || m_fanPwmPath.isEmpty()) {
+            m_fanPwmPath = pwmPath;
+            m_fanRpmPath = hwmonDir.filePath(entry + QStringLiteral("/fan1_input"));
+            if (name.contains(QLatin1String("fan"))) {
+                break;
+            }
+        }
+    }
 }
 
 void ControlBackend::setIdleIntervalMs(int ms)
@@ -615,8 +893,8 @@ void ControlBackend::setWindowListJson(const QString &json)
 void ControlBackend::refreshNow()
 {
     pollFastTelemetry();
-    pollSlowStatus();
-    reloadThemeFromKdeglobals();
+    pollSlowStatus(true);
+    reloadThemeFromKdeglobals(false);
 }
 
 void ControlBackend::scheduleDelayedRefresh(int ms)
@@ -698,170 +976,264 @@ void ControlBackend::launchRouted(const QString &program, const QStringList &arg
 
 void ControlBackend::pollFastTelemetry()
 {
-    m_clockText = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+    ensureTelemetryPathsCached();
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const bool fullVitals = m_vitalsActive;
+    bool statusBarChanged = false;
 
-    // CPU peak active clock (policy0, policy3, policy4, policy7)
-    int peakKhz = 0;
-    for (const QString &p : {QStringLiteral("policy0"), QStringLiteral("policy3"), QStringLiteral("policy4"), QStringLiteral("policy7")}) {
-        const int cur = readIntFile(QStringLiteral("/sys/devices/system/cpu/cpufreq/%1/scaling_cur_freq").arg(p), 0);
-        if (cur > peakKhz) {
-            peakKhz = cur;
-        }
-    }
-    m_cpuFreqGhz = peakKhz > 0 ? (peakKhz / 1000000.0) : 0.0;
-
-    // CPU aggregate utilization from /proc/stat
-    {
-        const QString line = readFirstLine(QStringLiteral("/proc/stat"));
-        if (line.startsWith(QLatin1String("cpu "))) {
-            const QStringList parts = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            if (parts.size() >= 8) {
-                quint64 total = 0;
-                for (int i = 1; i < parts.size(); ++i) {
-                    total += parts[i].toULongLong();
-                }
-                const quint64 idle = parts[4].toULongLong() + parts[5].toULongLong();
-                if (m_prevCpuTotal > 0 && total > m_prevCpuTotal) {
-                    const quint64 dTotal = total - m_prevCpuTotal;
-                    const quint64 dIdle = (idle >= m_prevCpuIdle) ? (idle - m_prevCpuIdle) : 0;
-                    m_cpuUtilRatio = qBound(0.0, static_cast<double>(dTotal - dIdle) / static_cast<double>(dTotal), 1.0);
-                }
-                m_prevCpuTotal = total;
-                m_prevCpuIdle = idle;
-            }
-        }
+    const QString nextClock = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+    if (nextClock != m_clockText) {
+        m_clockText = nextClock;
+        statusBarChanged = true;
     }
 
-    // GPU cur_freq / max_freq
+    // SoC max temperature (using cached thermal zone paths — zero directory scans)
     {
-        const QString gpuDir = QStringLiteral("/sys/class/devfreq/3d00000.gpu");
-        const quint64 curHz = readUint64File(gpuDir + QStringLiteral("/cur_freq"), 0);
-        const quint64 maxHz = readUint64File(gpuDir + QStringLiteral("/max_freq"), 680000000ULL);
-        m_gpuFreqMhz = static_cast<int>(std::lround(curHz / 1000000.0));
-        m_gpuMaxMhz = qMax(100, static_cast<int>(std::lround(maxHz / 1000000.0)));
-    }
-
-    // SoC max temperature (matching thorch-fancontrol sensor filter, including pm8550vs-*-thermal)
-    {
-        QDir thermalDir(QStringLiteral("/sys/devices/virtual/thermal"));
-        const QStringList zones = thermalDir.entryList({QStringLiteral("thermal_zone*")}, QDir::Dirs);
         int maxTempMc = 0;
-        for (const QString &zone : zones) {
-            const QString type = readFirstLine(thermalDir.filePath(zone + QStringLiteral("/type")));
-            if (type == QLatin1String("battery")
-                || type.startsWith(QLatin1String("qcom-battmgr-"))
-                || (type.startsWith(QLatin1String("pm")) && type.endsWith(QLatin1String("-thermal")))) {
-                continue;
-            }
-            const int mc = readIntFile(thermalDir.filePath(zone + QStringLiteral("/temp")), 0);
+        for (const QString &tempPath : std::as_const(m_socThermalPaths)) {
+            const int mc = readIntFile(tempPath, 0);
             if (mc > maxTempMc && mc < 150000) {
                 maxTempMc = mc;
             }
         }
-        m_tempCelsius = static_cast<int>(std::lround(maxTempMc / 1000.0));
-    }
-
-    // Fan PWM + RPM
-    {
-        QDir hwmonDir(QStringLiteral("/sys/class/hwmon"));
-        const QStringList entries = hwmonDir.entryList({QStringLiteral("hwmon*")}, QDir::Dirs | QDir::NoDotAndDotDot);
-        int foundPwm = -1;
-        int foundRpm = 0;
-        for (const QString &entry : entries) {
-            const QString pwmPath = hwmonDir.filePath(entry + QStringLiteral("/pwm1"));
-            if (!QFile::exists(pwmPath)) {
-                continue;
-            }
-            const QString name = readFirstLine(hwmonDir.filePath(entry + QStringLiteral("/name")));
-            if (name.contains(QLatin1String("fan")) || foundPwm < 0) {
-                foundPwm = readIntFile(pwmPath, 0);
-                foundRpm = readIntFile(hwmonDir.filePath(entry + QStringLiteral("/fan1_input")), 0);
-                if (name.contains(QLatin1String("fan"))) {
-                    break;
-                }
-            }
+        const int nextTemp = static_cast<int>(std::lround(maxTempMc / 1000.0));
+        if (nextTemp != m_tempCelsius) {
+            m_tempCelsius = nextTemp;
+            statusBarChanged = true;
         }
-        m_fanPercent = foundPwm >= 0 ? qBound(0, static_cast<int>(std::lround((foundPwm * 100.0) / 255.0)), 100) : 0;
-        m_fanRpm = foundRpm;
     }
 
-    // Battery & instantaneous power (V * I)
-    {
-        const QString batDir = QStringLiteral("/sys/class/power_supply/battery");
-        m_batteryPercent = qBound(0, readIntFile(batDir + QStringLiteral("/capacity"), m_batteryPercent), 100);
-        const QString status = readFirstLine(batDir + QStringLiteral("/status"));
-        m_batteryCharging = (status == QLatin1String("Charging") || status == QLatin1String("Full"));
-        const double voltageUv = static_cast<double>(readIntFile(batDir + QStringLiteral("/voltage_now"), 0));
-        const double currentUa = static_cast<double>(readIntFile(batDir + QStringLiteral("/current_now"), 0));
-        m_powerWatts = (voltageUv * currentUa) / 1e12;
-    }
-
-    // RAM usage from /proc/meminfo
+    // RAM (& ZRAM/Swap when Vitals is open) from /proc/meminfo
+    // Note: /proc files report size=0 so QFile::atEnd() is true before reading; readAll() + scan!
     {
         QFile meminfo(QStringLiteral("/proc/meminfo"));
         if (meminfo.open(QIODevice::ReadOnly | QIODevice::Text)) {
             quint64 totalKb = 0;
             quint64 availKb = 0;
-            const QStringList lines = QString::fromUtf8(meminfo.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-            for (const QString &line : lines) {
-                if (line.startsWith(QLatin1String("MemTotal:"))) {
-                    totalKb = line.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
-                } else if (line.startsWith(QLatin1String("MemAvailable:"))) {
-                    availKb = line.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
+            quint64 swapTotalKb = 0;
+            quint64 swapFreeKb = 0;
+            bool gotTotal = false;
+            bool gotAvail = false;
+            const QByteArray rawAll = meminfo.readAll();
+            int pos = 0;
+            while (pos < rawAll.size()) {
+                int nl = rawAll.indexOf('\n', pos);
+                if (nl < 0) {
+                    nl = rawAll.size();
                 }
-                if (totalKb > 0 && availKb > 0) {
+                const QByteArrayView line(rawAll.constData() + pos, nl - pos);
+                pos = nl + 1;
+                if (line.startsWith("MemTotal:")) {
+                    totalKb = QString::fromLatin1(line).split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
+                    gotTotal = true;
+                } else if (line.startsWith("MemAvailable:")) {
+                    availKb = QString::fromLatin1(line).split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
+                    gotAvail = true;
+                } else if (fullVitals && line.startsWith("SwapTotal:")) {
+                    swapTotalKb = QString::fromLatin1(line).split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
+                } else if (fullVitals && line.startsWith("SwapFree:")) {
+                    swapFreeKb = QString::fromLatin1(line).split(QLatin1Char(' '), Qt::SkipEmptyParts).value(1).toULongLong();
+                }
+                if (!fullVitals && gotTotal && gotAvail) {
                     break;
                 }
             }
             if (totalKb > 0) {
-                m_ramTotalGb = totalKb / (1024.0 * 1024.0);
-                m_ramUsedGb = (totalKb > availKb ? (totalKb - availKb) : 0) / (1024.0 * 1024.0);
+                const double nextTotal = totalKb / (1024.0 * 1024.0);
+                const double nextUsed = (totalKb > availKb ? (totalKb - availKb) : 0) / (1024.0 * 1024.0);
+                if (std::abs(nextUsed - m_ramUsedGb) >= 0.05 || std::abs(nextTotal - m_ramTotalGb) >= 0.05) {
+                    m_ramTotalGb = nextTotal;
+                    m_ramUsedGb = nextUsed;
+                    statusBarChanged = true;
+                }
+            }
+            if (fullVitals) {
+                m_swapTotalGb = swapTotalKb / (1024.0 * 1024.0);
+                m_swapUsedGb = (swapTotalKb > swapFreeKb ? (swapTotalKb - swapFreeKb) : 0) / (1024.0 * 1024.0);
             }
         }
     }
 
-    // Network throughput from /proc/net/dev
-    {
-        QFile netDev(QStringLiteral("/proc/net/dev"));
-        if (netDev.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            quint64 totalBytes = 0;
-            const QStringList lines = QString::fromUtf8(netDev.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-            for (const QString &rawLine : lines) {
-                const QString line = rawLine.trimmed();
-                const int colon = line.indexOf(QLatin1Char(':'));
-                if (colon <= 0) {
-                    continue;
-                }
-                const QString iface = line.left(colon).trimmed();
-                if (iface == QLatin1String("lo")) {
-                    continue;
-                }
-                const QStringList nums = line.mid(colon + 1).split(QLatin1Char(' '), Qt::SkipEmptyParts);
-                if (nums.size() >= 9) {
-                    totalBytes += nums[0].toULongLong() + nums[8].toULongLong();
+    // Battery: full 7-file power/ETA telemetry ONLY on Vitals; minimal capacity+status every 15s during gaming/idle
+    if (fullVitals || m_lastBatteryPollMs == 0 || (nowMs - m_lastBatteryPollMs) >= 15000) {
+        m_lastBatteryPollMs = nowMs;
+        const QString batDir = QStringLiteral("/sys/class/power_supply/battery");
+        const int nextPct = qBound(0, readIntFile(batDir + QStringLiteral("/capacity"), m_batteryPercent), 100);
+        const QString status = readFirstLine(batDir + QStringLiteral("/status"));
+        const bool nextCharging = (status == QLatin1String("Charging") || status == QLatin1String("Full"));
+        if (nextPct != m_batteryPercent || nextCharging != m_batteryCharging) {
+            m_batteryPercent = nextPct;
+            m_batteryCharging = nextCharging;
+            statusBarChanged = true;
+        }
+        if (fullVitals) {
+            const double voltageUv = static_cast<double>(readIntFile(batDir + QStringLiteral("/voltage_now"), 0));
+            const double currentUa = static_cast<double>(readIntFile(batDir + QStringLiteral("/current_now"), 0));
+            const int batTempTenths = readIntFile(batDir + QStringLiteral("/temp"), 0);
+            const double chargeNowUah = static_cast<double>(readIntFile(batDir + QStringLiteral("/charge_now"), 0));
+            const double chargeFullUah = static_cast<double>(readIntFile(batDir + QStringLiteral("/charge_full"), 0));
+
+            m_batteryVoltageV = voltageUv > 0.0 ? (voltageUv / 1e6) : 0.0;
+            m_batteryTempCelsius = batTempTenths > 0 ? (batTempTenths / 10.0) : 0.0;
+            m_powerWatts = (voltageUv * currentUa) / 1e12;
+
+            if (std::abs(currentUa) > 1000.0) {
+                if (m_smoothedCurrentUa == 0.0 || (m_smoothedCurrentUa * currentUa) < 0.0) {
+                    m_smoothedCurrentUa = currentUa;
+                } else {
+                    m_smoothedCurrentUa = 0.72 * m_smoothedCurrentUa + 0.28 * currentUa;
                 }
             }
-            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-            if (m_prevNetMs > 0 && nowMs > m_prevNetMs && totalBytes >= m_prevNetBytes) {
-                const double sec = (nowMs - m_prevNetMs) / 1000.0;
-                m_netRateText = formatNetRate((totalBytes - m_prevNetBytes) / sec);
+
+            if (status == QLatin1String("Full") || (m_batteryCharging && m_batteryPercent >= 100)) {
+                m_batteryEtaText = QStringLiteral("Full");
+            } else if (m_batteryCharging && m_smoothedCurrentUa > 80000.0 && chargeFullUah > chargeNowUah) {
+                const double sec = ((chargeFullUah - chargeNowUah) / m_smoothedCurrentUa) * 3600.0;
+                m_batteryEtaText = formatDurationHm(sec) + QStringLiteral(" to full");
+            } else if (!m_batteryCharging && m_smoothedCurrentUa < -80000.0 && chargeNowUah > 0.0) {
+                const double sec = (chargeNowUah / std::abs(m_smoothedCurrentUa)) * 3600.0;
+                m_batteryEtaText = formatDurationHm(sec) + QStringLiteral(" left");
+            } else {
+                m_batteryEtaText.clear();
             }
-            m_prevNetBytes = totalBytes;
-            m_prevNetMs = nowMs;
         }
     }
 
-    // Controller mouse state & backlight live values (respecting recent user slider drags)
-    {
-        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    // Fan PWM (cached path; only read when Deck/System/Vitals/Overlay is visible)
+    if ((fullVitals || m_controlsActive || m_active) && !m_fanPwmPath.isEmpty()) {
+        const int pwm = readIntFile(m_fanPwmPath, 0);
+        const int nextFanPct = qBound(0, static_cast<int>(std::lround((pwm * 100.0) / 255.0)), 100);
+        if (nextFanPct != m_fanPercent) {
+            m_fanPercent = nextFanPct;
+            statusBarChanged = true;
+        }
+        if (fullVitals) {
+            m_fanRpm = readIntFile(m_fanRpmPath, 0);
+        }
+    }
+
+    // Rich Vitals-only telemetry (CPU clusters, /proc/stat, GPU, storage, uptime, net/getifaddrs, sparkline histories)
+    if (fullVitals) {
+        const int p0Khz = readIntFile(QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq"), 0);
+        int p3Khz = readIntFile(QStringLiteral("/sys/devices/system/cpu/cpufreq/policy3/scaling_cur_freq"), 0);
+        if (p3Khz <= 0) {
+            p3Khz = readIntFile(QStringLiteral("/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq"), 0);
+        }
+        const int p7Khz = readIntFile(QStringLiteral("/sys/devices/system/cpu/cpufreq/policy7/scaling_cur_freq"), 0);
+        const int peakKhz = std::max({p0Khz, p3Khz, p7Khz});
+        m_cpuSilverGhz = p0Khz > 0 ? (p0Khz / 1000000.0) : 0.0;
+        m_cpuGoldGhz = p3Khz > 0 ? (p3Khz / 1000000.0) : 0.0;
+        m_cpuPrimeGhz = p7Khz > 0 ? (p7Khz / 1000000.0) : 0.0;
+        m_cpuFreqGhz = peakKhz > 0 ? (peakKhz / 1000000.0) : 0.0;
+
+        {
+            const QString line = readFirstLine(QStringLiteral("/proc/stat"));
+            if (line.startsWith(QLatin1String("cpu "))) {
+                const QStringList parts = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                if (parts.size() >= 8) {
+                    quint64 total = 0;
+                    for (int i = 1; i < parts.size(); ++i) {
+                        total += parts[i].toULongLong();
+                    }
+                    const quint64 idle = parts[4].toULongLong() + parts[5].toULongLong();
+                    if (m_prevCpuTotal > 0 && total > m_prevCpuTotal) {
+                        const quint64 dTotal = total - m_prevCpuTotal;
+                        const quint64 dIdle = (idle >= m_prevCpuIdle) ? (idle - m_prevCpuIdle) : 0;
+                        const quint64 dBusy = (dTotal > dIdle) ? (dTotal - dIdle) : 0;
+                        m_cpuUtilRatio = qBound(0.0, static_cast<double>(dBusy) / static_cast<double>(dTotal), 1.0);
+                    }
+                    m_prevCpuTotal = total;
+                    m_prevCpuIdle = idle;
+                }
+            }
+        }
+
+        {
+            const QString gpuDir = QStringLiteral("/sys/class/devfreq/3d00000.gpu");
+            const quint64 curHz = readUint64File(gpuDir + QStringLiteral("/cur_freq"), 0);
+            const quint64 maxHz = readUint64File(gpuDir + QStringLiteral("/max_freq"), 680000000ULL);
+            m_gpuFreqMhz = static_cast<int>(std::lround(curHz / 1000000.0));
+            m_gpuMaxMhz = qMax(100, static_cast<int>(std::lround(maxHz / 1000000.0)));
+            const QString gov = readFirstLine(gpuDir + QStringLiteral("/governor"));
+            if (!gov.isEmpty()) {
+                m_gpuGovernor = gov;
+            }
+        }
+
+        if (m_lastStoragePollMs == 0 || (nowMs - m_lastStoragePollMs) >= 30000) {
+            m_lastStoragePollMs = nowMs;
+            const QStorageInfo rootFs = QStorageInfo::root();
+            if (rootFs.isValid() && rootFs.bytesTotal() > 0) {
+                const double gb = 1024.0 * 1024.0 * 1024.0;
+                m_storageTotalGb = static_cast<double>(rootFs.bytesTotal()) / gb;
+                m_storageUsedGb = static_cast<double>(rootFs.bytesTotal() - rootFs.bytesAvailable()) / gb;
+            }
+        }
+
+        {
+            const QString upLine = readFirstLine(QStringLiteral("/proc/uptime"));
+            if (!upLine.isEmpty()) {
+                bool ok = false;
+                const double upSec = upLine.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(0).toDouble(&ok);
+                if (ok && upSec >= 0.0) {
+                    m_uptimeText = formatDurationHm(upSec);
+                }
+            }
+        }
+
+        {
+            QFile netDev(QStringLiteral("/proc/net/dev"));
+            if (netDev.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                quint64 rxBytes = 0;
+                quint64 txBytes = 0;
+                const QStringList lines = QString::fromUtf8(netDev.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                for (const QString &rawLine : lines) {
+                    const QString line = rawLine.trimmed();
+                    const int colon = line.indexOf(QLatin1Char(':'));
+                    if (colon <= 0) {
+                        continue;
+                    }
+                    const QString iface = line.left(colon).trimmed();
+                    if (iface == QLatin1String("lo")) {
+                        continue;
+                    }
+                    const QStringList nums = line.mid(colon + 1).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                    if (nums.size() >= 9) {
+                        rxBytes += nums[0].toULongLong();
+                        txBytes += nums[8].toULongLong();
+                    }
+                }
+                const quint64 totalBytes = rxBytes + txBytes;
+                if (m_prevNetMs > 0 && nowMs > m_prevNetMs && totalBytes >= m_prevNetBytes) {
+                    const double sec = (nowMs - m_prevNetMs) / 1000.0;
+                    m_netRateText = formatNetRate((totalBytes - m_prevNetBytes) / sec);
+                    m_netDownRateText = formatNetRate((rxBytes >= m_prevNetRxBytes ? (rxBytes - m_prevNetRxBytes) : 0) / sec);
+                    m_netUpRateText = formatNetRate((txBytes >= m_prevNetTxBytes ? (txBytes - m_prevNetTxBytes) : 0) / sec);
+                }
+                m_prevNetBytes = totalBytes;
+                m_prevNetRxBytes = rxBytes;
+                m_prevNetTxBytes = txBytes;
+                m_prevNetMs = nowMs;
+            }
+            queryPrimaryIpv4(m_netIfaceName, m_netIpAddress);
+        }
+
+        pushHistorySample(m_cpuHistory, m_cpuUtilRatio);
+        pushHistorySample(m_gpuHistory, m_gpuMaxMhz > 0 ? (static_cast<double>(m_gpuFreqMhz) / static_cast<double>(m_gpuMaxMhz)) : 0.0);
+        pushHistorySample(m_powerHistory, std::abs(m_powerWatts) / 14.0);
+        pushHistorySample(m_tempHistory, static_cast<double>(m_tempCelsius) / 95.0);
+    }
+
+    // Controller mouse state & backlight live values (only when Deck/System/Overlay is active)
+    if (m_controlsActive || m_active) {
         const QString rawMouse = readFirstLine(QStringLiteral("/run/thorch/controller-mouse.state"));
         const bool mouseNext = (rawMouse != QLatin1String("off") && rawMouse != QLatin1String("0"));
         const int topNext = (nowMs - m_topBrightUserMs < kUserEditHoldMs)
             ? m_topBrightnessPercent
-            : readBacklightPercent(QStringLiteral("/sys/class/backlight/ae96000.dsi.0"));
+            : readBacklightPercent(QStringLiteral("/sys/class/backlight/ae96000.dsi.0"), m_topBacklightMax);
         const int botNext = (nowMs - m_botBrightUserMs < kUserEditHoldMs)
             ? m_bottomBrightnessPercent
-            : readBacklightPercent(QStringLiteral("/sys/class/backlight/ae94000.dsi.0"));
+            : readBacklightPercent(QStringLiteral("/sys/class/backlight/ae94000.dsi.0"), m_botBacklightMax);
         if (mouseNext != m_controllerMouseEnabled
             || topNext != m_topBrightnessPercent
             || botNext != m_bottomBrightnessPercent) {
@@ -872,36 +1244,118 @@ void ControlBackend::pollFastTelemetry()
         }
     }
 
-    Q_EMIT telemetryChanged();
+    if (fullVitals || statusBarChanged) {
+        Q_EMIT telemetryChanged();
+    }
 }
 
-void ControlBackend::pollSlowStatus()
+void ControlBackend::pollSlowStatus(bool includeExternalQueries)
 {
-    reloadThemeFromKdeglobals();
+    reloadThemeFromKdeglobals(false);
+    reloadKeyboardHapticsConfig(false);
     bool changed = false;
+    bool hapticsDidChange = false;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const bool holdClickHaptics = (nowMs - m_clickHapticsUserMs < kUserEditHoldMs);
+    const bool holdHwConfig = (nowMs - m_hwConfigUserMs < kUserEditHoldMs);
 
-    // Parse /etc/thorch/hardware.conf without subprocess overhead
-    QFile hwConf(QStringLiteral("/etc/thorch/hardware.conf"));
-    if (hwConf.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        while (!hwConf.atEnd()) {
-            const QString line = QString::fromUtf8(hwConf.readLine()).split(QLatin1Char('#')).first().trimmed();
-            const int eq = line.indexOf(QLatin1Char('='));
-            if (eq <= 0) {
-                continue;
-            }
-            const QString k = line.left(eq).trimmed();
-            const QString v = line.mid(eq + 1).trimmed();
-            if (k == QLatin1String("THORCH_PERF_PROFILE") && m_perfProfile != v) {
-                m_perfProfile = v;
-                changed = true;
-            } else if (k == QLatin1String("THORCH_FAN_PROFILE") && m_fanProfile != v) {
-                m_fanProfile = v;
-                changed = true;
-            } else if (k == QLatin1String("THORCH_RGB_MODE") && m_rgbMode != v) {
-                m_rgbMode = v;
-                changed = true;
+    // Parse /etc/thorch/hardware.conf only when its mtime/size actually changed
+    if (!holdHwConfig) {
+        const QString hwPath = hardwareConfigPath();
+        const QFileInfo hwInfo(hwPath);
+        const qint64 hwMtime = hwInfo.exists() ? hwInfo.lastModified().toMSecsSinceEpoch() : -1;
+        const qint64 hwSize = hwInfo.exists() ? hwInfo.size() : -1;
+        if (hwMtime != m_hwConfMtime || hwSize != m_hwConfSize) {
+            m_hwConfMtime = hwMtime;
+            m_hwConfSize = hwSize;
+            QFile hwConf(hwPath);
+            if (hwConf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                while (!hwConf.atEnd()) {
+                    const QString line = QString::fromUtf8(hwConf.readLine()).split(QLatin1Char('#')).first().trimmed();
+                    const int eq = line.indexOf(QLatin1Char('='));
+                    if (eq <= 0) {
+                        continue;
+                    }
+                    const QString k = line.left(eq).trimmed();
+                    const QString v = line.mid(eq + 1).trimmed();
+                    if (k == QLatin1String("THORCH_PERF_PROFILE") && m_perfProfile != v) {
+                        m_perfProfile = v;
+                        changed = true;
+                    } else if (k == QLatin1String("THORCH_CPU_UNDERCLOCK") && m_cpuUnderclock != v) {
+                        m_cpuUnderclock = v;
+                        changed = true;
+                    } else if (k == QLatin1String("THORCH_CPU_BOOST")) {
+                        const bool boost = parseBoolToken(v, true);
+                        if (m_cpuBoostEnabled != boost) {
+                            m_cpuBoostEnabled = boost;
+                            changed = true;
+                        }
+                    } else if (k == QLatin1String("THORCH_CPU_GOVERNOR") && m_cpuGovernor != v) {
+                        m_cpuGovernor = v;
+                        changed = true;
+                    } else if (k == QLatin1String("THORCH_FAN_PROFILE") && m_fanProfile != v) {
+                        m_fanProfile = v;
+                        changed = true;
+                    } else if (k == QLatin1String("THORCH_FAN_SENSOR_MODE") && m_fanSensorMode != v) {
+                        m_fanSensorMode = v;
+                        changed = true;
+                    } else if (k == QLatin1String("THORCH_RGB_MODE") && m_rgbMode != v) {
+                        m_rgbMode = v;
+                        changed = true;
+                    } else if (k == QLatin1String("THORCH_RGB_BRIGHTNESS")) {
+                        const int b = qBound(0, v.toInt(), 255);
+                        if (m_rgbBrightness != b) {
+                            m_rgbBrightness = b;
+                            changed = true;
+                        }
+                    } else if (k == QLatin1String("THORCH_RGB_STATIC_R")) {
+                        const int r = qBound(0, v.toInt(), 255);
+                        if (m_rgbStaticR != r) {
+                            m_rgbStaticR = r;
+                            changed = true;
+                        }
+                    } else if (k == QLatin1String("THORCH_RGB_STATIC_G")) {
+                        const int g = qBound(0, v.toInt(), 255);
+                        if (m_rgbStaticG != g) {
+                            m_rgbStaticG = g;
+                            changed = true;
+                        }
+                    } else if (k == QLatin1String("THORCH_RGB_STATIC_B")) {
+                        const int b = qBound(0, v.toInt(), 255);
+                        if (m_rgbStaticB != b) {
+                            m_rgbStaticB = b;
+                            changed = true;
+                        }
+                    } else if (!holdClickHaptics && k == QLatin1String("THORCH_HAPTICS_CLICKS")) {
+                        const bool enabled = parseBoolToken(v, true);
+                        if (m_clickHapticsEnabled != enabled) {
+                            m_clickHapticsEnabled = enabled;
+                            hapticsDidChange = true;
+                        }
+                    } else if (!holdClickHaptics && k == QLatin1String("THORCH_HAPTICS_STRENGTH")) {
+                        const QString strength = normalizeHapticStrength(v);
+                        if (m_clickHapticsStrength != strength) {
+                            m_clickHapticsStrength = strength;
+                            hapticsDidChange = true;
+                        }
+                    }
+                }
+                const QString nextRgbHex = QColor(m_rgbStaticR, m_rgbStaticG, m_rgbStaticB).name().toUpper();
+                if (m_rgbStaticHex != nextRgbHex) {
+                    m_rgbStaticHex = nextRgbHex;
+                    changed = true;
+                }
             }
         }
+        // Check scx_lavd scheduler state without spawning systemctl
+        const bool lavdNext = QFileInfo::exists(QStringLiteral("/etc/systemd/system/multi-user.target.wants/thorch-lavd.service"));
+        if (m_lavdEnabled != lavdNext) {
+            m_lavdEnabled = lavdNext;
+            changed = true;
+        }
+    }
+    if (hapticsDidChange) {
+        Q_EMIT hapticsChanged();
     }
 
     // Keyboard output screen state
@@ -985,8 +1439,14 @@ void ControlBackend::pollSlowStatus()
         Q_EMIT controlsChanged();
     }
 
-    // Async BlueZ adapter Powered query over system D-Bus (zero subprocesses)
-    {
+    // Never spawn external subprocesses or wake KWin/BlueZ/PipeWire/NM while idle/gaming!
+    if (!includeExternalQueries) {
+        return;
+    }
+
+    // Async BlueZ adapter Powered query over system D-Bus (with in-flight guard)
+    if (!m_bluezQueryInFlight) {
+        m_bluezQueryInFlight = true;
         QDBusMessage msg = QDBusMessage::createMethodCall(
             QStringLiteral("org.bluez"),
             QStringLiteral("/org/bluez/hci0"),
@@ -995,6 +1455,7 @@ void ControlBackend::pollSlowStatus()
         msg << QStringLiteral("org.bluez.Adapter1") << QStringLiteral("Powered");
         auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(msg), this);
         connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+            m_bluezQueryInFlight = false;
             watcher->deleteLater();
             const QDBusReply<QDBusVariant> reply(watcher->reply());
             if (!reply.isValid()) {
@@ -1010,8 +1471,9 @@ void ControlBackend::pollSlowStatus()
         });
     }
 
-    // Async KWin Night Light status over session D-Bus (zero subprocesses)
-    {
+    // Async KWin Night Light status over session D-Bus (with in-flight guard)
+    if (!m_nightLightQueryInFlight) {
+        m_nightLightQueryInFlight = true;
         QDBusMessage msg = QDBusMessage::createMethodCall(
             QStringLiteral("org.kde.KWin"),
             QStringLiteral("/org/kde/KWin/NightLight"),
@@ -1020,6 +1482,7 @@ void ControlBackend::pollSlowStatus()
         msg << QStringLiteral("org.kde.KWin.NightLight") << QStringLiteral("running");
         auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg), this);
         connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+            m_nightLightQueryInFlight = false;
             watcher->deleteLater();
             const QDBusReply<QDBusVariant> reply(watcher->reply());
             if (!reply.isValid()) {
@@ -1033,8 +1496,8 @@ void ControlBackend::pollSlowStatus()
         });
     }
 
-    // Async active Wi-Fi SSID lookup
-    if (m_wifiConnected && !m_ssidQueryInFlight) {
+    // Async active Wi-Fi SSID lookup (only when connected and SSID not yet cached)
+    if (m_wifiConnected && m_wifiSsid.isEmpty() && !m_ssidQueryInFlight) {
         m_ssidQueryInFlight = true;
         auto *proc = new QProcess(this);
         proc->setProcessEnvironment(cleanChildEnvironment());
@@ -1068,7 +1531,7 @@ void ControlBackend::pollSlowStatus()
         proc->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("TYPE,NAME"), QStringLiteral("con"), QStringLiteral("show"), QStringLiteral("--active")});
     }
 
-    // Async audio query (sink volume + sink mute + mic source mute in a single shell invocation)
+    // Async audio query (only when Deck/Overlay is actively viewed or refreshed)
     if (!m_audioQueryInFlight) {
         m_audioQueryInFlight = true;
         auto *proc = new QProcess(this);
@@ -1089,11 +1552,11 @@ void ControlBackend::pollSlowStatus()
             }
             const QStringList sections = out.split(QStringLiteral("---SEP---"));
             bool audioChanged = false;
-            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-            const bool holdVol = (nowMs - m_volumeUserMs < kUserEditHoldMs);
+            const qint64 audioNowMs = QDateTime::currentMSecsSinceEpoch();
+            const bool holdVol = (audioNowMs - m_volumeUserMs < kUserEditHoldMs);
 
             if (!holdVol && sections.size() >= 1) {
-                const QRegularExpression re(QStringLiteral("(\\d+)%"));
+                static const QRegularExpression re(QStringLiteral("(\\d+)%"));
                 const auto m = re.match(sections[0]);
                 if (m.hasMatch()) {
                     const int vol = qBound(0, m.captured(1).toInt(), 100);
@@ -1126,83 +1589,91 @@ void ControlBackend::pollSlowStatus()
                      QStringLiteral("LC_ALL=C pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null; printf '\\n---SEP---\\n'; LC_ALL=C pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null; printf '\\n---SEP---\\n'; LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null")});
     }
 
-    // Async top display (DSI-2) refresh rate discovery
-    if (!m_displayQueryInFlight) {
-        m_displayQueryInFlight = true;
-        auto *proc = new QProcess(this);
-        proc->setProcessEnvironment(cleanChildEnvironment());
-        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
-            if (error != QProcess::FailedToStart) {
-                return;
-            }
-            m_displayQueryInFlight = false;
-            proc->deleteLater();
-        });
-        connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
-            m_displayQueryInFlight = false;
-            QString out = QString::fromUtf8(proc->readAllStandardOutput());
-            proc->deleteLater();
-            if (exitStatus != QProcess::NormalExit || exitCode != 0) {
-                return;
-            }
-            // Strip ANSI escape codes from kscreen-doctor -o
-            static const QRegularExpression ansiRe(QStringLiteral("\x1b\\[[0-9;]*m"));
-            out.remove(ansiRe);
-
-            bool inTop = false;
-            QString topId;
-            QString mode120;
-            QString mode60;
-            int activeHz = m_topRefreshHz;
-            static const QRegularExpression outRe(QStringLiteral("^Output:\\s+(\\S+)\\s+(\\S+)"));
-            static const QRegularExpression modeRe(QStringLiteral("(\\d+):(\\d+)x(\\d+)@(\\d+(?:\\.\\d+)?)(\\*?)"));
-
-            const QStringList lines = out.split(QLatin1Char('\n'));
-            for (const QString &rawLine : lines) {
-                const QString line = rawLine.trimmed();
-                const auto om = outRe.match(line);
-                if (om.hasMatch()) {
-                    inTop = (om.captured(2) == QLatin1String("DSI-2"));
-                    if (inTop) {
-                        topId = om.captured(1);
-                    }
-                    continue;
-                }
-                if (!inTop || !line.startsWith(QLatin1String("Modes:"))) {
-                    continue;
-                }
-                auto it = modeRe.globalMatch(line);
-                while (it.hasNext()) {
-                    const auto mm = it.next();
-                    const QString id = mm.captured(1);
-                    const int hz = qRound(mm.captured(4).toDouble());
-                    const bool isCur = !mm.captured(5).isEmpty();
-                    if (hz >= 100 && mode120.isEmpty()) {
-                        mode120 = id;
-                    } else if (hz >= 55 && hz <= 65 && mode60.isEmpty()) {
-                        mode60 = id;
-                    }
-                    if (isCur && hz > 0) {
-                        activeHz = hz;
-                    }
-                }
-            }
-            if (!topId.isEmpty()) {
-                m_topOutputId = topId;
-            }
-            if (!mode120.isEmpty()) {
-                m_topMode120 = mode120;
-            }
-            if (!mode60.isEmpty()) {
-                m_topMode60 = mode60;
-            }
-            if (activeHz != m_topRefreshHz) {
-                m_topRefreshHz = activeHz;
-                Q_EMIT controlsChanged();
-            }
-        });
-        proc->start(QStringLiteral("kscreen-doctor"), {QStringLiteral("-o")});
+    // One-shot mode ID discovery (live Hz comes from QScreen::refreshRateChanged — zero periodic kscreen-doctor!)
+    if (!m_displayModesFetched) {
+        refreshDisplayModesOnce();
     }
+}
+
+void ControlBackend::refreshDisplayModesOnce()
+{
+    if (m_displayQueryInFlight) {
+        return;
+    }
+    m_displayQueryInFlight = true;
+    auto *proc = new QProcess(this);
+    proc->setProcessEnvironment(cleanChildEnvironment());
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        m_displayQueryInFlight = false;
+        proc->deleteLater();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        m_displayQueryInFlight = false;
+        QString out = QString::fromUtf8(proc->readAllStandardOutput());
+        proc->deleteLater();
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            return;
+        }
+        m_displayModesFetched = true;
+        static const QRegularExpression ansiRe(QStringLiteral("\x1b\\[[0-9;]*m"));
+        out.remove(ansiRe);
+
+        bool inTop = false;
+        QString topId;
+        QString mode120;
+        QString mode60;
+        int activeHz = m_topRefreshHz;
+        static const QRegularExpression outRe(QStringLiteral("^Output:\\s+(\\S+)\\s+(\\S+)"));
+        static const QRegularExpression modeRe(QStringLiteral("(\\d+):(\\d+)x(\\d+)@(\\d+(?:\\.\\d+)?)(\\*?)"));
+
+        const QStringList lines = out.split(QLatin1Char('\n'));
+        for (const QString &rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            const auto om = outRe.match(line);
+            if (om.hasMatch()) {
+                inTop = (om.captured(2) == QLatin1String("DSI-2"));
+                if (inTop) {
+                    topId = om.captured(1);
+                }
+                continue;
+            }
+            if (!inTop || !line.startsWith(QLatin1String("Modes:"))) {
+                continue;
+            }
+            auto it = modeRe.globalMatch(line);
+            while (it.hasNext()) {
+                const auto mm = it.next();
+                const QString id = mm.captured(1);
+                const int hz = qRound(mm.captured(4).toDouble());
+                const bool isCur = !mm.captured(5).isEmpty();
+                if (hz >= 100 && mode120.isEmpty()) {
+                    mode120 = id;
+                } else if (hz >= 55 && hz <= 65 && mode60.isEmpty()) {
+                    mode60 = id;
+                }
+                if (isCur && hz > 0) {
+                    activeHz = hz;
+                }
+            }
+        }
+        if (!topId.isEmpty()) {
+            m_topOutputId = topId;
+        }
+        if (!mode120.isEmpty()) {
+            m_topMode120 = mode120;
+        }
+        if (!mode60.isEmpty()) {
+            m_topMode60 = mode60;
+        }
+        if (activeHz != m_topRefreshHz) {
+            m_topRefreshHz = activeHz;
+            Q_EMIT controlsChanged();
+        }
+    });
+    proc->start(QStringLiteral("kscreen-doctor"), {QStringLiteral("-o")});
 }
 
 void ControlBackend::refreshApps()
@@ -1303,6 +1774,9 @@ void ControlBackend::refreshApps()
                     categories = v;
                 }
             }
+            // Insert id into seenIds BEFORE checking Hidden/NoDisplay so user-local
+            // overrides with Hidden=true properly mask system .desktop entries.
+            seenIds.insert(id);
             if (!isApp || noDisplay || hidden || name.isEmpty() || exec.isEmpty()) {
                 continue;
             }
@@ -1318,17 +1792,25 @@ void ControlBackend::refreshApps()
             if (inTerminal) {
                 exec = QStringLiteral("/usr/bin/konsole -e ") + exec;
             }
-            seenIds.insert(id);
             AppEntry e;
             e.id = id;
             e.name = name;
             e.exec = exec;
-            e.iconUrl = resolveIconUrl(icon, m_isLightTheme);
+            const QString iconKey = (m_isLightTheme ? QStringLiteral("L:") : QStringLiteral("D:")) + icon;
+            auto cachedIcon = m_iconUrlCache.constFind(iconKey);
+            if (cachedIcon != m_iconUrlCache.constEnd()) {
+                e.iconUrl = cachedIcon.value();
+            } else {
+                e.iconUrl = resolveIconUrl(icon, m_isLightTheme);
+                m_iconUrlCache.insert(iconKey, e.iconUrl);
+            }
             e.category = classifyCategory(categories);
             e.rank = pinnedRankForId(id, pinnedIds);
             entries.append(e);
         }
     }
+
+    m_appsLoaded = true;
 
     std::sort(entries.begin(), entries.end(), [](const AppEntry &a, const AppEntry &b) {
         if (a.rank != b.rank) {
@@ -1414,6 +1896,7 @@ void ControlBackend::cyclePerfProfile()
 void ControlBackend::setPerfProfile(const QString &profile)
 {
     m_perfProfile = profile;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT controlsChanged();
     runCommandAndRefresh(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-hardwarectl"), QStringLiteral("set"), QStringLiteral("profile"), profile});
 }
@@ -1434,6 +1917,7 @@ void ControlBackend::cycleFanProfile()
 void ControlBackend::setFanProfile(const QString &profile)
 {
     m_fanProfile = profile;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT controlsChanged();
     runCommandAndRefresh(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-hardwarectl"), QStringLiteral("set"), QStringLiteral("fan-profile"), profile});
 }
@@ -1474,6 +1958,7 @@ void ControlBackend::toggleRgb()
 {
     const QString next = (m_rgbMode == QLatin1String("off")) ? QStringLiteral("battery") : QStringLiteral("off");
     m_rgbMode = next;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT controlsChanged();
     runCommandAndRefresh(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-quicksetting-toggle"), QStringLiteral("rgb"), QStringLiteral("toggle")});
 }
@@ -1482,6 +1967,7 @@ void ControlBackend::toggleLavd()
 {
     const bool next = !m_lavdEnabled;
     m_lavdEnabled = next;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT controlsChanged();
     runCommandAndRefresh(QStringLiteral("pkexec"), {QStringLiteral("/usr/bin/thorch-hardwarectl"), QStringLiteral("set"), QStringLiteral("scheduler"), next ? QStringLiteral("lavd") : QStringLiteral("regular")});
 }
@@ -1610,11 +2096,10 @@ void ControlBackend::toggleTopRefreshRate()
 
 void ControlBackend::toggleKeyboardScreen()
 {
-    const bool nextTop = !m_keyboardOnTop;
-    m_keyboardOnTop = nextTop;
-    Q_EMIT controlsChanged();
-    runCommandAndRefresh(QStringLiteral("/usr/bin/thorch-screenctl"),
-                         {QStringLiteral("keyboard"), nextTop ? QStringLiteral("top") : QStringLiteral("bottom")});
+    const QString next = (m_oskPanelOutput == QLatin1String("DSI-2"))
+        ? QStringLiteral("DSI-1")
+        : QStringLiteral("DSI-2");
+    setOskPanelOutput(next);
 }
 
 void ControlBackend::toggleMicMute()
@@ -1737,6 +2222,7 @@ void ControlBackend::setVolume(int percent)
 
 void ControlBackend::toggleMute()
 {
+    m_volumeTimer.stop();
     m_volumeMuted = !m_volumeMuted;
     m_volumeUserMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT controlsChanged();
@@ -1850,9 +2336,91 @@ void ControlBackend::setTheme(const QString &themeId)
     runCommandAndRefresh(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-theme"), themeId});
 }
 
+void ControlBackend::setAccentColor(const QString &hex)
+{
+    const QColor c(hex.trimmed());
+    if (!c.isValid()) {
+        return;
+    }
+    const QString norm = c.name().toUpper();
+    runCommandAndRefresh(QStringLiteral("/usr/bin/thorch-themectl"), {QStringLiteral("set-accent"), norm});
+}
+
 void ControlBackend::reloadTheme()
 {
-    reloadThemeFromKdeglobals();
+    reloadThemeFromKdeglobals(true);
+}
+
+void ControlBackend::setCpuUnderclock(const QString &preset)
+{
+    if (preset != QLatin1String("none") && preset != QLatin1String("small")
+        && preset != QLatin1String("medium") && preset != QLatin1String("large")) {
+        return;
+    }
+    m_cpuUnderclock = preset;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT controlsChanged();
+    runCommandAndRefresh(QStringLiteral("pkexec"),
+                         {QStringLiteral("/usr/bin/thorch-hardwarectl"),
+                          QStringLiteral("set"),
+                          QStringLiteral("cpu-underclock"),
+                          preset});
+}
+
+void ControlBackend::setCpuBoost(bool enabled)
+{
+    m_cpuBoostEnabled = enabled;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT controlsChanged();
+    runCommandAndRefresh(QStringLiteral("pkexec"),
+                         {QStringLiteral("/usr/bin/thorch-hardwarectl"),
+                          QStringLiteral("set"),
+                          QStringLiteral("cpu-boost"),
+                          enabled ? QStringLiteral("on") : QStringLiteral("off")});
+}
+
+void ControlBackend::setFanSensorMode(const QString &mode)
+{
+    const QString norm = (mode == QLatin1String("average")) ? QStringLiteral("average") : QStringLiteral("max");
+    m_fanSensorMode = norm;
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT controlsChanged();
+    const QString fanProf = (m_fanProfile == QLatin1String("auto")) ? QStringLiteral("moderate") : m_fanProfile;
+    runCommandAndRefresh(QStringLiteral("pkexec"),
+                         {QStringLiteral("/usr/bin/thorch-hardwarectl"),
+                          QStringLiteral("set"),
+                          QStringLiteral("fan-state"),
+                          fanProf,
+                          norm});
+}
+
+void ControlBackend::setRgbState(const QString &mode, int brightness, const QString &hexColor)
+{
+    const QString normMode = (mode == QLatin1String("battery") || mode == QLatin1String("static") || mode == QLatin1String("off"))
+        ? mode
+        : m_rgbMode;
+    const int normBright = qBound(0, brightness, 255);
+    QColor col(hexColor);
+    if (!col.isValid()) {
+        col = QColor(m_rgbStaticR, m_rgbStaticG, m_rgbStaticB);
+    }
+    m_rgbMode = normMode;
+    m_rgbBrightness = normBright;
+    m_rgbStaticR = col.red();
+    m_rgbStaticG = col.green();
+    m_rgbStaticB = col.blue();
+    m_rgbStaticHex = col.name().toUpper();
+    m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT controlsChanged();
+    runCommandAndRefresh(QStringLiteral("pkexec"),
+                         {QStringLiteral("/usr/bin/thorch-hardwarectl"),
+                          QStringLiteral("set"),
+                          QStringLiteral("rgb-state"),
+                          normMode,
+                          QString::number(normBright),
+                          QString::number(m_rgbStaticR),
+                          QString::number(m_rgbStaticG),
+                          QString::number(m_rgbStaticB)});
 }
 
 void ControlBackend::suspendSystem()
@@ -1868,4 +2436,705 @@ void ControlBackend::rebootSystem()
 void ControlBackend::poweroffSystem()
 {
     runDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")}, false);
+}
+
+void ControlBackend::reloadKeyboardHapticsConfig(bool force)
+{
+    if (!m_keyboardRcPath.isEmpty() && QFile::exists(m_keyboardRcPath)
+        && !m_themeWatcher.files().contains(m_keyboardRcPath)) {
+        m_themeWatcher.addPath(m_keyboardRcPath);
+    }
+
+    const QFileInfo fi(m_keyboardRcPath);
+    const qint64 mtime = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : -1;
+    const qint64 sz = fi.exists() ? fi.size() : -1;
+    if (!force && mtime == m_keyboardRcMtime && sz == m_keyboardRcSize) {
+        return;
+    }
+    m_keyboardRcMtime = mtime;
+    m_keyboardRcSize = sz;
+
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const bool holdHaptics = (nowMs - m_keyboardHapticsUserMs < kUserEditHoldMs);
+    const bool holdOsk = (nowMs - m_oskSettingsUserMs < kUserEditHoldMs);
+    if (holdHaptics && holdOsk) {
+        return;
+    }
+
+    bool nextEnabled = true;
+    QString nextStrength = QStringLiteral("medium");
+    int nextMs = 12;
+    QString nextOutput = QStringLiteral("DSI-1");
+    int nextHeight = 65;
+    bool nextFillWidth = true;
+    bool nextNumRow = true;
+    bool nextFnRow = false;
+    bool nextAutoCap = true;
+
+    QFile f(m_keyboardRcPath);
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QString section;
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QLatin1Char(';'))) {
+                continue;
+            }
+            if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+                section = line;
+                continue;
+            }
+            if (!section.isEmpty() && section != QLatin1String("[General]")) {
+                continue;
+            }
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0) {
+                continue;
+            }
+            const QString k = line.left(eq).trimmed();
+            const QString v = line.mid(eq + 1).trimmed();
+            if (k == QLatin1String("vibrationEnabled")) {
+                nextEnabled = parseBoolToken(v, true);
+            } else if (k == QLatin1String("vibrationStrength")) {
+                nextStrength = normalizeHapticStrength(v);
+            } else if (k == QLatin1String("vibrationMs")) {
+                bool ok = false;
+                const int parsed = v.toInt(&ok);
+                if (ok && parsed >= 6 && parsed <= 40) {
+                    nextMs = parsed;
+                }
+            } else if (k == QLatin1String("panelOutput")) {
+                nextOutput = normalizeOskOutput(v);
+            } else if (k == QLatin1String("panelHeightPercent")) {
+                bool ok = false;
+                const int parsed = v.toInt(&ok);
+                if (ok) {
+                    nextHeight = qBound(50, parsed, 100);
+                }
+            } else if (k == QLatin1String("panelFillScreenWidth")) {
+                nextFillWidth = parseBoolToken(v, true);
+            } else if (k == QLatin1String("showNumberRow")) {
+                nextNumRow = parseBoolToken(v, true);
+            } else if (k == QLatin1String("showFunctionRow")) {
+                nextFnRow = parseBoolToken(v, false);
+            } else if (k == QLatin1String("autoCapitalizationEnabled")) {
+                nextAutoCap = parseBoolToken(v, true);
+            }
+        }
+    }
+
+    if (!holdHaptics
+        && (m_keyboardHapticsEnabled != nextEnabled
+            || m_keyboardHapticsStrength != nextStrength
+            || m_keyboardHapticsMs != nextMs)) {
+        m_keyboardHapticsEnabled = nextEnabled;
+        m_keyboardHapticsStrength = nextStrength;
+        m_keyboardHapticsMs = nextMs;
+        Q_EMIT hapticsChanged();
+    }
+    if (!holdOsk
+        && (m_oskPanelOutput != nextOutput
+            || m_oskPanelHeightPercent != nextHeight
+            || m_oskFillWidth != nextFillWidth
+            || m_oskShowNumberRow != nextNumRow
+            || m_oskShowFunctionRow != nextFnRow
+            || m_oskAutoCap != nextAutoCap)) {
+        m_oskPanelOutput = nextOutput;
+        m_oskPanelHeightPercent = nextHeight;
+        m_oskFillWidth = nextFillWidth;
+        m_oskShowNumberRow = nextNumRow;
+        m_oskShowFunctionRow = nextFnRow;
+        m_oskAutoCap = nextAutoCap;
+        Q_EMIT oskSettingsChanged();
+    }
+}
+
+void ControlBackend::loadLaptopConfig()
+{
+    QFile f(m_bottomShellConfigPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return;
+    }
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).split(QLatin1Char('#')).first().trimmed();
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq <= 0) {
+            continue;
+        }
+        const QString k = line.left(eq).trimmed();
+        const QString v = line.mid(eq + 1).trimmed();
+        if (k == QLatin1String("laptop_split_mode")) {
+            m_laptopSplitMode = parseBoolToken(v, false);
+        } else if (k == QLatin1String("laptop_keyboard_on_top")) {
+            m_laptopKeyboardOnTop = parseBoolToken(v, true);
+        } else if (k == QLatin1String("laptop_trackpad_ratio")) {
+            bool ok = false;
+            const double val = v.toDouble(&ok);
+            if (ok && std::isfinite(val)) {
+                m_laptopTrackpadRatio = qBound(0.28, val, 0.58);
+            }
+        } else if (k == QLatin1String("laptop_trackpad_speed")) {
+            bool ok = false;
+            const double val = v.toDouble(&ok);
+            if (ok && std::isfinite(val)) {
+                m_laptopTrackpadSpeed = qBound(0.5, val, 2.5);
+            }
+        } else if (k == QLatin1String("laptop_tap_to_click")) {
+            m_laptopTapToClick = parseBoolToken(v, true);
+        } else if (k == QLatin1String("laptop_natural_scroll")) {
+            m_laptopNaturalScroll = parseBoolToken(v, true);
+        } else if (k == QLatin1String("laptop_show_mouse_buttons")) {
+            m_laptopShowMouseButtons = parseBoolToken(v, true);
+        } else if (k == QLatin1String("laptop_show_number_row")) {
+            m_laptopShowNumberRow = parseBoolToken(v, true);
+        } else if (k == QLatin1String("laptop_show_function_row")) {
+            m_laptopShowFunctionRow = parseBoolToken(v, false);
+        }
+    }
+}
+
+void ControlBackend::saveLaptopConfig()
+{
+    if (m_bottomShellConfigPath.isEmpty()) {
+        return;
+    }
+    QDir().mkpath(QFileInfo(m_bottomShellConfigPath).absolutePath());
+    QFile f(m_bottomShellConfigPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        return;
+    }
+    QString out;
+    out += QStringLiteral("# Thorch Bottom Shell preferences\n");
+    out += QStringLiteral("laptop_split_mode=%1\n").arg(m_laptopSplitMode ? QStringLiteral("true") : QStringLiteral("false"));
+    out += QStringLiteral("laptop_keyboard_on_top=%1\n").arg(m_laptopKeyboardOnTop ? QStringLiteral("true") : QStringLiteral("false"));
+    out += QStringLiteral("laptop_trackpad_ratio=%1\n").arg(QString::number(m_laptopTrackpadRatio, 'f', 2));
+    out += QStringLiteral("laptop_trackpad_speed=%1\n").arg(QString::number(m_laptopTrackpadSpeed, 'f', 2));
+    out += QStringLiteral("laptop_tap_to_click=%1\n").arg(m_laptopTapToClick ? QStringLiteral("true") : QStringLiteral("false"));
+    out += QStringLiteral("laptop_natural_scroll=%1\n").arg(m_laptopNaturalScroll ? QStringLiteral("true") : QStringLiteral("false"));
+    out += QStringLiteral("laptop_show_mouse_buttons=%1\n").arg(m_laptopShowMouseButtons ? QStringLiteral("true") : QStringLiteral("false"));
+    out += QStringLiteral("laptop_show_number_row=%1\n").arg(m_laptopShowNumberRow ? QStringLiteral("true") : QStringLiteral("false"));
+    out += QStringLiteral("laptop_show_function_row=%1\n").arg(m_laptopShowFunctionRow ? QStringLiteral("true") : QStringLiteral("false"));
+    f.write(out.toUtf8());
+}
+
+void ControlBackend::hapticClick()
+{
+    if (!m_clickHapticsEnabled) {
+        return;
+    }
+    m_haptics.trigger(HapticEngine::PulseKind::Click, HapticEngine::parseStrength(m_clickHapticsStrength));
+}
+
+void ControlBackend::hapticHeavy()
+{
+    if (!m_clickHapticsEnabled) {
+        return;
+    }
+    m_haptics.trigger(HapticEngine::PulseKind::HeavyClick, HapticEngine::parseStrength(m_clickHapticsStrength));
+}
+
+void ControlBackend::hapticTick()
+{
+    if (!m_clickHapticsEnabled) {
+        return;
+    }
+    m_haptics.trigger(HapticEngine::PulseKind::Tick, HapticEngine::parseStrength(m_clickHapticsStrength));
+}
+
+void ControlBackend::hapticKeyTap(bool emphasized)
+{
+    if (!m_keyboardHapticsEnabled) {
+        return;
+    }
+    m_haptics.trigger(emphasized ? HapticEngine::PulseKind::KeySpecial : HapticEngine::PulseKind::KeyTap,
+                      HapticEngine::parseStrength(m_keyboardHapticsStrength),
+                      m_keyboardHapticsMs);
+}
+
+void ControlBackend::toggleClickHaptics()
+{
+    const bool next = !m_clickHapticsEnabled;
+    m_clickHapticsEnabled = next;
+    m_clickHapticsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT hapticsChanged();
+    if (next) {
+        hapticClick();
+    }
+    runCommandAndRefresh(QStringLiteral("pkexec"),
+                         {QStringLiteral("/usr/bin/thorch-hardwarectl"),
+                          QStringLiteral("set"),
+                          QStringLiteral("haptics-clicks"),
+                          next ? QStringLiteral("on") : QStringLiteral("off")});
+}
+
+void ControlBackend::setClickHapticsStrength(const QString &strength)
+{
+    const QString norm = normalizeHapticStrength(strength);
+    m_clickHapticsStrength = norm;
+    m_clickHapticsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT hapticsChanged();
+    if (m_clickHapticsEnabled) {
+        hapticClick();
+    }
+    runCommandAndRefresh(QStringLiteral("pkexec"),
+                         {QStringLiteral("/usr/bin/thorch-hardwarectl"),
+                          QStringLiteral("set"),
+                          QStringLiteral("haptics-strength"),
+                          norm});
+}
+
+void ControlBackend::toggleKeyboardHaptics()
+{
+    const bool next = !m_keyboardHapticsEnabled;
+    m_keyboardHapticsEnabled = next;
+    m_keyboardHapticsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT hapticsChanged();
+    if (next) {
+        hapticKeyTap(false);
+    }
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("vibrationEnabled"),
+                          next ? QStringLiteral("true") : QStringLiteral("false")});
+}
+
+void ControlBackend::setKeyboardHapticsStrength(const QString &strength)
+{
+    const QString norm = normalizeHapticStrength(strength);
+    m_keyboardHapticsStrength = norm;
+    m_keyboardHapticsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT hapticsChanged();
+    if (m_keyboardHapticsEnabled) {
+        hapticKeyTap(false);
+    }
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("vibrationStrength"),
+                          norm});
+}
+
+void ControlBackend::setKeyboardHapticsMs(int ms)
+{
+    const int bounded = qBound(6, ms, 40);
+    m_keyboardHapticsMs = bounded;
+    m_keyboardHapticsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT hapticsChanged();
+    if (m_keyboardHapticsEnabled) {
+        hapticKeyTap(false);
+    }
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("vibrationMs"),
+                          QString::number(bounded)});
+}
+
+void ControlBackend::setOskPanelOutput(const QString &output)
+{
+    const QString norm = normalizeOskOutput(output);
+    m_oskPanelOutput = norm;
+    m_oskSettingsUserMs = QDateTime::currentMSecsSinceEpoch();
+    m_keyboardOnTop = (norm == QLatin1String("DSI-2"));
+    writeRuntimeVkbdOutput(norm);
+    Q_EMIT oskSettingsChanged();
+    Q_EMIT controlsChanged();
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("panelOutput"),
+                          norm});
+}
+
+void ControlBackend::setOskPanelHeightPercent(int percent)
+{
+    const int bounded = qBound(50, percent, 100);
+    m_oskPanelHeightPercent = bounded;
+    m_oskSettingsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT oskSettingsChanged();
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("panelHeightPercent"),
+                          QString::number(bounded)});
+}
+
+void ControlBackend::setOskFillWidth(bool fill)
+{
+    m_oskFillWidth = fill;
+    m_oskSettingsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT oskSettingsChanged();
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("panelFillScreenWidth"),
+                          fill ? QStringLiteral("true") : QStringLiteral("false")});
+}
+
+void ControlBackend::setOskShowNumberRow(bool enabled)
+{
+    m_oskShowNumberRow = enabled;
+    m_oskSettingsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT oskSettingsChanged();
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("showNumberRow"),
+                          enabled ? QStringLiteral("true") : QStringLiteral("false")});
+}
+
+void ControlBackend::setOskShowFunctionRow(bool enabled)
+{
+    m_oskShowFunctionRow = enabled;
+    m_oskSettingsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT oskSettingsChanged();
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("showFunctionRow"),
+                          enabled ? QStringLiteral("true") : QStringLiteral("false")});
+}
+
+void ControlBackend::setOskAutoCap(bool enabled)
+{
+    m_oskAutoCap = enabled;
+    m_oskSettingsUserMs = QDateTime::currentMSecsSinceEpoch();
+    Q_EMIT oskSettingsChanged();
+    runCommandAndRefresh(QStringLiteral("kwriteconfig6"),
+                         {QStringLiteral("--notify"),
+                          QStringLiteral("--file"), QStringLiteral("plasmakeyboardrc"),
+                          QStringLiteral("--group"), QStringLiteral("General"),
+                          QStringLiteral("--key"), QStringLiteral("autoCapitalizationEnabled"),
+                          enabled ? QStringLiteral("true") : QStringLiteral("false")});
+}
+
+void ControlBackend::setLaptopSplitMode(bool enabled)
+{
+    if (m_laptopSplitMode == enabled) {
+        return;
+    }
+    m_laptopSplitMode = enabled;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::toggleLaptopSplitMode()
+{
+    hapticClick();
+    setLaptopSplitMode(!m_laptopSplitMode);
+}
+
+void ControlBackend::setLaptopKeyboardOnTop(bool onTop)
+{
+    if (m_laptopKeyboardOnTop == onTop) {
+        return;
+    }
+    m_laptopKeyboardOnTop = onTop;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::toggleLaptopLayoutOrder()
+{
+    hapticClick();
+    setLaptopKeyboardOnTop(!m_laptopKeyboardOnTop);
+}
+
+void ControlBackend::setLaptopTrackpadRatio(double ratio)
+{
+    const double bounded = qBound(0.28, ratio, 0.58);
+    if (std::abs(m_laptopTrackpadRatio - bounded) < 0.005) {
+        return;
+    }
+    m_laptopTrackpadRatio = bounded;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::setLaptopTrackpadSpeed(double speed)
+{
+    const double bounded = qBound(0.5, speed, 2.5);
+    if (std::abs(m_laptopTrackpadSpeed - bounded) < 0.01) {
+        return;
+    }
+    m_laptopTrackpadSpeed = bounded;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::setLaptopTapToClick(bool enabled)
+{
+    if (m_laptopTapToClick == enabled) {
+        return;
+    }
+    m_laptopTapToClick = enabled;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::setLaptopNaturalScroll(bool enabled)
+{
+    if (m_laptopNaturalScroll == enabled) {
+        return;
+    }
+    m_laptopNaturalScroll = enabled;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::setLaptopShowMouseButtons(bool enabled)
+{
+    if (m_laptopShowMouseButtons == enabled) {
+        return;
+    }
+    m_laptopShowMouseButtons = enabled;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::setLaptopShowNumberRow(bool enabled)
+{
+    if (m_laptopShowNumberRow == enabled) {
+        return;
+    }
+    m_laptopShowNumberRow = enabled;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::setLaptopShowFunctionRow(bool enabled)
+{
+    if (m_laptopShowFunctionRow == enabled) {
+        return;
+    }
+    m_laptopShowFunctionRow = enabled;
+    saveLaptopConfig();
+    Q_EMIT laptopConfigChanged();
+}
+
+void ControlBackend::laptopEnsureReady()
+{
+    const bool before = m_virtualInput.isAvailable();
+    const bool ready = m_virtualInput.ensureReady();
+    if (before != ready) {
+        Q_EMIT laptopConfigChanged();
+    }
+}
+
+void ControlBackend::laptopTouchStarted()
+{
+    m_oskMoveAccumPx = 0.0;
+}
+
+void ControlBackend::laptopReleaseAll()
+{
+    m_oskMoveAccumPx = 0.0;
+    m_virtualInput.releaseAll();
+}
+
+void ControlBackend::laptopMovePointer(double dx, double dy)
+{
+    m_virtualInput.movePointer(dx, dy, m_laptopTrackpadSpeed);
+    // On Trackpad-only tab, deliberately moving the cursor on the exposed upper
+    // trackpad area tucks away an open bottom-screen OSK once past the tap grace
+    // period so the user seamlessly gets the full trackpad back.
+    if (!isBuiltInKeyboardVisible() && m_systemKeyboardVisible
+        && m_oskPanelOutput != QLatin1String("DSI-2")
+        && (!m_systemOskShownTimer.isValid() || m_systemOskShownTimer.elapsed() >= 350)) {
+        m_oskMoveAccumPx += std::hypot(dx, dy);
+        if (m_oskMoveAccumPx >= 36.0) {
+            m_oskMoveAccumPx = 0.0;
+            dismissSystemKeyboardInternal(false);
+        }
+    }
+}
+
+void ControlBackend::laptopScrollPointer(double dx, double dy)
+{
+    const int detents = m_virtualInput.scrollPointer(dx, dy, m_laptopNaturalScroll);
+    if (detents > 0) {
+        hapticTick();
+        // Starting to 2-finger scroll while the system OSK is open tucks it out
+        // of the way cleanly (e.g., if a page auto-focused a search input).
+        if (!isBuiltInKeyboardVisible() && m_systemKeyboardVisible
+            && (!m_systemOskShownTimer.isValid() || m_systemOskShownTimer.elapsed() >= 200)) {
+            m_oskMoveAccumPx = 0.0;
+            dismissSystemKeyboardInternal(false);
+        }
+    }
+}
+
+void ControlBackend::laptopClickPointer(int button)
+{
+    hapticClick();
+    m_oskMoveAccumPx = 0.0;
+    m_virtualInput.clickPointerButton(button);
+    // On Trackpad-only mode, left-click (button 0) into a text field MUST keep
+    // the system OSK open so the user can type; suppress OSK only when the
+    // built-in Keyboard tab/split is visible or on right/middle-click (1/2).
+    if (isBuiltInKeyboardVisible() || button != 0) {
+        scheduleDismissAutoPoppedKeyboard();
+    }
+}
+
+void ControlBackend::laptopSetPointerButton(int button, bool pressed)
+{
+    if (pressed) {
+        hapticClick();
+        m_oskMoveAccumPx = 0.0;
+    }
+    m_virtualInput.setPointerButton(button, pressed);
+    if (!pressed && (isBuiltInKeyboardVisible() || button != 0)) {
+        scheduleDismissAutoPoppedKeyboard();
+    }
+}
+
+void ControlBackend::laptopTapKey(const QString &keyName, int modifiersMask, bool emphasized)
+{
+    hapticKeyTap(emphasized);
+    m_virtualInput.tapNamedKey(keyName, modifiersMask);
+    if (m_systemKeyboardVisible) {
+        dismissSystemKeyboardInternal(false);
+    }
+}
+
+void ControlBackend::laptopChord(const QString &chordName)
+{
+    hapticKeyTap(true);
+    m_virtualInput.sendChord(chordName);
+    if (m_systemKeyboardVisible) {
+        dismissSystemKeyboardInternal(false);
+    }
+}
+
+bool ControlBackend::isBuiltInKeyboardVisible() const
+{
+    return m_homeBuiltInKeyboardVisible || m_overlayBuiltInKeyboardVisible;
+}
+
+void ControlBackend::setBuiltInKeyboardVisible(bool visible, bool isOverlay)
+{
+    bool &slot = isOverlay ? m_overlayBuiltInKeyboardVisible : m_homeBuiltInKeyboardVisible;
+    if (slot == visible) {
+        return;
+    }
+    const bool wasBuiltIn = isBuiltInKeyboardVisible();
+    slot = visible;
+    const bool nowBuiltIn = isBuiltInKeyboardVisible();
+    if (!wasBuiltIn && nowBuiltIn) {
+        if (m_systemKeyboardVisible) {
+            dismissSystemKeyboardInternal(true);
+        } else {
+            queryVirtualKeyboardState();
+        }
+    }
+}
+
+void ControlBackend::setupVirtualKeyboardWatcher()
+{
+    auto bus = QDBusConnection::sessionBus();
+    bus.connect(QStringLiteral("org.kde.KWin"),
+                QStringLiteral("/VirtualKeyboard"),
+                QStringLiteral("org.kde.kwin.VirtualKeyboard"),
+                QStringLiteral("visibleChanged"),
+                this,
+                SLOT(onVirtualKeyboardSignal()));
+    bus.connect(QStringLiteral("org.kde.KWin"),
+                QStringLiteral("/VirtualKeyboard"),
+                QStringLiteral("org.kde.kwin.VirtualKeyboard"),
+                QStringLiteral("activeChanged"),
+                this,
+                SLOT(onVirtualKeyboardSignal()));
+    queryVirtualKeyboardState();
+}
+
+void ControlBackend::onVirtualKeyboardSignal()
+{
+    queryVirtualKeyboardState();
+}
+
+void ControlBackend::queryVirtualKeyboardState()
+{
+    if (m_vkbdQueryInFlight) {
+        m_vkbdQueryPending = true;
+        return;
+    }
+    m_vkbdQueryInFlight = true;
+    m_vkbdQueryPending = false;
+    QDBusMessage getAll = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/VirtualKeyboard"),
+        QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("GetAll"));
+    getAll << QStringLiteral("org.kde.kwin.VirtualKeyboard");
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(getAll), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+        watcher->deleteLater();
+        m_vkbdQueryInFlight = false;
+        const QDBusReply<QVariantMap> reply(watcher->reply());
+        if (reply.isValid()) {
+            const QVariantMap props = reply.value();
+            const bool isActive = props.value(QStringLiteral("active")).toBool();
+            const bool isVisible = props.value(QStringLiteral("visible")).toBool();
+            if (m_systemKeyboardVisible != isVisible) {
+                m_systemKeyboardVisible = isVisible;
+                if (isVisible) {
+                    m_systemOskShownTimer.restart();
+                    m_oskMoveAccumPx = 0.0;
+                } else {
+                    m_systemOskShownTimer.invalidate();
+                    m_oskMoveAccumPx = 0.0;
+                }
+                Q_EMIT laptopConfigChanged();
+            }
+            // Whenever the Bottom Shell's own Keyboard tab or Split keyboard is
+            // visible, immediately suppress KWin's redundant popup OSK so tapping
+            // any text field (touch or trackpad) never stacks two keyboards.
+            if (isBuiltInKeyboardVisible() && (isVisible || isActive)) {
+                dismissSystemKeyboardInternal(isVisible);
+            }
+        }
+        if (m_vkbdQueryPending) {
+            queryVirtualKeyboardState();
+        }
+    });
+}
+
+void ControlBackend::dismissSystemKeyboard()
+{
+    dismissSystemKeyboardInternal(true);
+}
+
+void ControlBackend::dismissSystemKeyboardInternal(bool force)
+{
+    const qint64 minIntervalMs = force ? 30 : 220;
+    if (m_lastDismissOskTimer.isValid() && m_lastDismissOskTimer.elapsed() < minIntervalMs) {
+        return;
+    }
+    m_lastDismissOskTimer.restart();
+    QDBusMessage setCall = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/VirtualKeyboard"),
+        QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("Set"));
+    setCall << QStringLiteral("org.kde.kwin.VirtualKeyboard")
+            << QStringLiteral("active")
+            << QVariant::fromValue(QDBusVariant(false));
+    QDBusConnection::sessionBus().asyncCall(setCall);
+}
+
+void ControlBackend::scheduleDismissAutoPoppedKeyboard()
+{
+    if (!isBuiltInKeyboardVisible() && m_oskPanelOutput == QLatin1String("DSI-2")) {
+        return;
+    }
+    m_dismissOskTimer.start();
 }

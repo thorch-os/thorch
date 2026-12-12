@@ -26,6 +26,8 @@ rgb_brightness="255"
 rgb_static_r="0"
 rgb_static_g="128"
 rgb_static_b="255"
+haptics_clicks="1"
+haptics_strength="medium"
 
 usage() {
   cat >&2 <<'EOF'
@@ -49,6 +51,9 @@ usage:
   thorch-hardwarectl set rgb-brightness 0..255
   thorch-hardwarectl set rgb-color R G B
   thorch-hardwarectl set rgb-state MODE BRIGHTNESS R G B
+  thorch-hardwarectl set haptics-clicks on|off
+  thorch-hardwarectl set haptics-strength light|medium|strong
+  thorch-hardwarectl set haptics-state on|off light|medium|strong
 EOF
   exit 2
 }
@@ -100,6 +105,16 @@ load_config() {
   rgb_static_r="${THORCH_RGB_STATIC_R:-${rgb_static_r}}"
   rgb_static_g="${THORCH_RGB_STATIC_G:-${rgb_static_g}}"
   rgb_static_b="${THORCH_RGB_STATIC_B:-${rgb_static_b}}"
+  haptics_clicks="${THORCH_HAPTICS_CLICKS:-${haptics_clicks}}"
+  haptics_strength="${THORCH_HAPTICS_STRENGTH:-${haptics_strength}}"
+  case "${haptics_clicks}" in
+    0|false|no|off) haptics_clicks="0" ;;
+    *) haptics_clicks="1" ;;
+  esac
+  case "${haptics_strength}" in
+    light|medium|strong) ;;
+    *) haptics_strength="medium" ;;
+  esac
 }
 
 legacy_configs() {
@@ -109,32 +124,67 @@ legacy_configs() {
     "${legacy_dir}/rgb.conf"
 }
 
-write_config_value() {
-  local key="$1" value="$2"
+write_config_values() {
   install -d -m 0755 "$(dirname "${config}")"
-  python - "$config" "$key" "$value" <<'PY'
+  python - "$config" "$@" <<'PY'
+import fcntl
+import os
 from pathlib import Path
 import sys
+import tempfile
 
 path = Path(sys.argv[1])
-key = sys.argv[2]
-value = sys.argv[3]
-lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-updated = False
-out = []
-for line in lines:
-    stripped = line.strip()
-    if stripped.startswith(f"{key}="):
-        out.append(f"{key}={value}")
-        updated = True
-    else:
-        out.append(line)
-if not updated:
-    if out and out[-1] != "":
-        out.append("")
-    out.append(f"{key}={value}")
-path.write_text("\n".join(out) + "\n", encoding="utf-8")
+updates = {}
+order = []
+for pair in sys.argv[2:]:
+    key, value = pair.split("=", 1)
+    if key not in updates:
+        order.append(key)
+    updates[key] = value
+
+lock_path = path.parent / f".{path.name}.lock"
+with lock_path.open("a+", encoding="utf-8") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    seen = set()
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        replaced = False
+        for key in order:
+            if stripped.startswith(f"{key}="):
+                out.append(f"{key}={updates[key]}")
+                seen.add(key)
+                replaced = True
+                break
+        if not replaced:
+            out.append(line)
+    missing = [key for key in order if key not in seen]
+    if missing:
+        if out and out[-1] != "":
+            out.append("")
+        for key in missing:
+            out.append(f"{key}={updates[key]}")
+    payload = "\n".join(out) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp_fh:
+            tmp_fh.write(payload)
+            tmp_fh.flush()
+            os.fsync(tmp_fh.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 PY
+}
+
+write_config_value() {
+  write_config_values "$1=$2"
 }
 
 merge_legacy_configs() {
@@ -335,6 +385,8 @@ print_status() {
   printf 'rgb_mode: %s\n' "${rgb_mode}"
   printf 'rgb_brightness: %s\n' "${rgb_brightness}"
   printf 'rgb_static: %s %s %s\n' "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}"
+  printf 'haptics_clicks: %s\n' "${haptics_clicks}"
+  printf 'haptics_strength: %s\n' "${haptics_strength}"
 }
 
 print_status_json() {
@@ -346,7 +398,8 @@ print_status_json() {
     "${fan_profile}" "${fan_sensor_mode}" "${rgb_mode}" "${rgb_brightness}" \
     "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}" "${scheduler}" \
     "${perf_profile}" "${cpu_underclock}" "${cpu_max_policy0}" "${cpu_max_policy3}" \
-    "${cpu_max_policy7}" "${gpu_min_mhz}" "${gpu_max_mhz}" "${sysfs_root}" <<'PY'
+    "${cpu_max_policy7}" "${gpu_min_mhz}" "${gpu_max_mhz}" "${sysfs_root}" \
+    "${haptics_clicks}" "${haptics_strength}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -438,6 +491,9 @@ print(json.dumps({
     "rgb_static_b": b,
     "rgb_static": [r, g, b],
     "rgb_static_hex": f"#{r:02X}{g:02X}{b:02X}",
+    "haptics_clicks": sys.argv[21],
+    "haptics_clicks_enabled": sys.argv[21] == "1",
+    "haptics_strength": sys.argv[22],
 }, separators=(",", ":")))
 PY
 }
@@ -492,17 +548,18 @@ set_profile() {
       ;;
   esac
 
-  write_config_value THORCH_PERF_PROFILE "${value}"
-  write_config_value THORCH_CPU_UNDERCLOCK "${next_underclock}"
-  write_config_value THORCH_CPU_MAX_POLICY0 0
-  write_config_value THORCH_CPU_MAX_POLICY3 0
-  write_config_value THORCH_CPU_MAX_POLICY7 0
-  write_config_value THORCH_CPU_BOOST "${next_boost}"
-  write_config_value THORCH_CPU_GOVERNOR "${next_cpu_gov}"
-  write_config_value THORCH_GPU_GOVERNOR "${next_gpu_gov}"
-  write_config_value THORCH_GPU_MIN_MHZ "${next_gpu_min}"
-  write_config_value THORCH_GPU_MAX_MHZ "${next_gpu_max}"
-  write_config_value THORCH_FAN_PROFILE "${next_fan}"
+  write_config_values \
+    "THORCH_PERF_PROFILE=${value}" \
+    "THORCH_CPU_UNDERCLOCK=${next_underclock}" \
+    "THORCH_CPU_MAX_POLICY0=0" \
+    "THORCH_CPU_MAX_POLICY3=0" \
+    "THORCH_CPU_MAX_POLICY7=0" \
+    "THORCH_CPU_BOOST=${next_boost}" \
+    "THORCH_CPU_GOVERNOR=${next_cpu_gov}" \
+    "THORCH_GPU_GOVERNOR=${next_gpu_gov}" \
+    "THORCH_GPU_MIN_MHZ=${next_gpu_min}" \
+    "THORCH_GPU_MAX_MHZ=${next_gpu_max}" \
+    "THORCH_FAN_PROFILE=${next_fan}"
 
   load_config
   perf_profile="${value}"
@@ -528,12 +585,17 @@ set_cpu_underclock() {
     *) die "cpu-underclock must be none, small, medium, large, or custom" ;;
   esac
 
-  write_config_value THORCH_PERF_PROFILE custom
-  write_config_value THORCH_CPU_UNDERCLOCK "${value}"
   if [[ "${value}" != "custom" ]]; then
-    write_config_value THORCH_CPU_MAX_POLICY0 0
-    write_config_value THORCH_CPU_MAX_POLICY3 0
-    write_config_value THORCH_CPU_MAX_POLICY7 0
+    write_config_values \
+      "THORCH_PERF_PROFILE=custom" \
+      "THORCH_CPU_UNDERCLOCK=${value}" \
+      "THORCH_CPU_MAX_POLICY0=0" \
+      "THORCH_CPU_MAX_POLICY3=0" \
+      "THORCH_CPU_MAX_POLICY7=0"
+  else
+    write_config_values \
+      "THORCH_PERF_PROFILE=custom" \
+      "THORCH_CPU_UNDERCLOCK=${value}"
   fi
 
   load_config
@@ -553,11 +615,12 @@ set_cpu_clocks() {
   require_uint_range policy3_khz "${p3}" 0 5000000
   require_uint_range policy7_khz "${p7}" 0 5000000
 
-  write_config_value THORCH_PERF_PROFILE custom
-  write_config_value THORCH_CPU_UNDERCLOCK custom
-  write_config_value THORCH_CPU_MAX_POLICY0 "${p0}"
-  write_config_value THORCH_CPU_MAX_POLICY3 "${p3}"
-  write_config_value THORCH_CPU_MAX_POLICY7 "${p7}"
+  write_config_values \
+    "THORCH_PERF_PROFILE=custom" \
+    "THORCH_CPU_UNDERCLOCK=custom" \
+    "THORCH_CPU_MAX_POLICY0=${p0}" \
+    "THORCH_CPU_MAX_POLICY3=${p3}" \
+    "THORCH_CPU_MAX_POLICY7=${p7}"
 
   load_config
   perf_profile="custom"
@@ -576,9 +639,10 @@ set_gpu_clocks() {
     die "gpu-clocks MIN_MHZ (${min_mhz}) cannot exceed MAX_MHZ (${max_mhz})"
   fi
 
-  write_config_value THORCH_PERF_PROFILE custom
-  write_config_value THORCH_GPU_MIN_MHZ "${min_mhz}"
-  write_config_value THORCH_GPU_MAX_MHZ "${max_mhz}"
+  write_config_values \
+    "THORCH_PERF_PROFILE=custom" \
+    "THORCH_GPU_MIN_MHZ=${min_mhz}" \
+    "THORCH_GPU_MAX_MHZ=${max_mhz}"
 
   load_config
   perf_profile="custom"
@@ -609,8 +673,9 @@ set_cpu_boost() {
     1|0) ;;
     *) die "cpu-boost must be on or off" ;;
   esac
-  write_config_value THORCH_PERF_PROFILE custom
-  write_config_value THORCH_CPU_BOOST "${value}"
+  write_config_values \
+    "THORCH_PERF_PROFILE=custom" \
+    "THORCH_CPU_BOOST=${value}"
   load_config
   perf_profile="custom"
   cpu_boost="${value}"
@@ -629,9 +694,10 @@ set_governors() {
     *) die "gpu-governor must be performance, simple_ondemand, powersave, userspace, or auto" ;;
   esac
 
-  write_config_value THORCH_PERF_PROFILE custom
-  write_config_value THORCH_CPU_GOVERNOR "${cpu_value}"
-  write_config_value THORCH_GPU_GOVERNOR "${gpu_value}"
+  write_config_values \
+    "THORCH_PERF_PROFILE=custom" \
+    "THORCH_CPU_GOVERNOR=${cpu_value}" \
+    "THORCH_GPU_GOVERNOR=${gpu_value}"
   load_config
   perf_profile="custom"
   cpu_governor="${cpu_value}"
@@ -663,8 +729,9 @@ set_fan_state() {
     *) die "fan-sensor-mode must be max or average" ;;
   esac
 
-  write_config_value THORCH_FAN_PROFILE "${profile_value}"
-  write_config_value THORCH_FAN_SENSOR_MODE "${sensor_value}"
+  write_config_values \
+    "THORCH_FAN_PROFILE=${profile_value}" \
+    "THORCH_FAN_SENSOR_MODE=${sensor_value}"
   load_config
   fan_profile="${profile_value}"
   fan_sensor_mode="${sensor_value}"
@@ -695,11 +762,12 @@ set_rgb_state() {
   require_byte green "${green}"
   require_byte blue "${blue}"
 
-  write_config_value THORCH_RGB_MODE "${mode_value}"
-  write_config_value THORCH_RGB_BRIGHTNESS "${brightness_value}"
-  write_config_value THORCH_RGB_STATIC_R "${red}"
-  write_config_value THORCH_RGB_STATIC_G "${green}"
-  write_config_value THORCH_RGB_STATIC_B "${blue}"
+  write_config_values \
+    "THORCH_RGB_MODE=${mode_value}" \
+    "THORCH_RGB_BRIGHTNESS=${brightness_value}" \
+    "THORCH_RGB_STATIC_R=${red}" \
+    "THORCH_RGB_STATIC_G=${green}" \
+    "THORCH_RGB_STATIC_B=${blue}"
 
   load_config
   rgb_mode="${mode_value}"
@@ -726,6 +794,40 @@ set_rgb_color() {
   local red="$1" green="$2" blue="$3"
   load_config
   set_rgb_state static "${rgb_brightness}" "${red}" "${green}" "${blue}"
+}
+
+set_haptics_state() {
+  local clicks_value="$1" strength_value="$2"
+
+  case "${clicks_value}" in
+    on|1|true) clicks_value="1" ;;
+    off|0|false) clicks_value="0" ;;
+    *) die "haptics-clicks must be on or off" ;;
+  esac
+  case "${strength_value}" in
+    light|medium|strong) ;;
+    *) die "haptics-strength must be light, medium, or strong" ;;
+  esac
+
+  write_config_values \
+    "THORCH_HAPTICS_CLICKS=${clicks_value}" \
+    "THORCH_HAPTICS_STRENGTH=${strength_value}"
+
+  load_config
+  haptics_clicks="${clicks_value}"
+  haptics_strength="${strength_value}"
+}
+
+set_haptics_clicks() {
+  local value="$1"
+  load_config
+  set_haptics_state "${value}" "${haptics_strength}"
+}
+
+set_haptics_strength() {
+  local value="$1"
+  load_config
+  set_haptics_state "${haptics_clicks}" "${value}"
 }
 
 cmd="${1:-status}"
@@ -808,6 +910,18 @@ case "${cmd}" in
       rgb-state)
         [[ "$#" -eq 6 ]] || usage
         set_rgb_state "$2" "$3" "$4" "$5" "$6"
+        ;;
+      haptics-clicks)
+        [[ "$#" -eq 2 ]] || usage
+        set_haptics_clicks "$2"
+        ;;
+      haptics-strength)
+        [[ "$#" -eq 2 ]] || usage
+        set_haptics_strength "$2"
+        ;;
+      haptics-state)
+        [[ "$#" -eq 3 ]] || usage
+        set_haptics_state "$2" "$3"
         ;;
       *)
         usage

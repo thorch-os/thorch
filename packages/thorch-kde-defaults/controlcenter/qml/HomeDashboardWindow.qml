@@ -17,6 +17,7 @@ Window {
     ControlDashboard {
         anchors.fill: parent
         isOverlay: false
+        shellVisible: homeWindow.visible
         backend: thorchShell.backend
         currentTab: thorchShell.currentTab
         onTabSelected: function (idx) {
