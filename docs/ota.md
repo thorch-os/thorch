@@ -1,6 +1,9 @@
 # Thorch OTA Updates, Snapshots, and Repository Operations
 
-Thorch delivers Over-The-Air (OTA) system updates through signed, multi-SoC Pacman repositories hosted on Cloudflare R2 (`https://repo.thorch.org`), backed by automatic Btrfs pre-update snapshots and atomic OpenABL rollback.
+> **User & maintainer guides on [thorch.org](https://thorch.org/):**
+> [System Updates](https://thorch.org/system/ota-and-updates/) · [Snapshots & Rollback](https://thorch.org/system/snapshots-and-rollback/) · [Repository & Key Operations](https://thorch.org/development/repo-operations/)
+
+Thorch delivers Over-The-Air (OTA) system updates through signed, multi-SoC Pacman repositories hosted on Cloudflare R2 (`https://repo.thorch.org`), backed by automatic Btrfs pre-update snapshots and atomic rollback that preserve your `/home` files, games, saves, and Flatpak apps.
 
 ## Architecture
 
@@ -37,6 +40,8 @@ Both `scripts/build-image.sh` and `thorch-install-internal` create six Btrfs sub
 
 ## On-Device Commands
 
+All common update, channel, and rollback actions are available graphically in **Thorch Tools → Updates & Rollback** (`thorch-tools --page updates`), or via the CLI:
+
 ```bash
 # Check for updates (throwaway dbpath; never mutates /var/lib/pacman/sync)
 sudo thorch-update --check
@@ -60,8 +65,6 @@ thorch-snapshots status
 sudo thorch-rollback --to 0003
 sudo thorch-rollback --internal --to 0003   # repair internal install from SD
 ```
-
-All common operations are also available in **Thorch Tools → Updates & Rollback** (`thorch-tools --page updates`).
 
 ## Maintainer Operations
 

@@ -1,5 +1,7 @@
 # Contributing
 
+> Also published on **[thorch.org/development/contributing/](https://thorch.org/development/contributing/)**. For questions or contributor chat, join the **[Thorch Discord](https://discord.gg/vbmkGaCxdC)**.
+
 Thorch is experimental hardware bring-up code. Keep changes small, traceable,
 and easy to reproduce.
 

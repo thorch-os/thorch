@@ -5,6 +5,8 @@ mistakes can destroy data. Please report issues that could cause unintended
 partition writes, unsafe default credentials, privilege escalation, secret
 exposure, or supply-chain confusion.
 
+> Documentation & community links: **[thorch.org](https://thorch.org/)** · [Contributing & Security](https://thorch.org/development/contributing/)
+
 Do not publish reports that include private device data, tokens, keys, local
 root filesystem contents, `/etc/shadow`, or generated images. Share the minimal
 script, package, log excerpt, and reproduction steps needed to understand the

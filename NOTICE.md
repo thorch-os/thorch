@@ -1,6 +1,6 @@
 # Notice
 
-Thorch is an unofficial experimental Linux image project for the AYN Thor.
+Thorch ([thorch.org](https://thorch.org/)) is an unofficial experimental Linux image project for the AYN Thor.
 It is not affiliated with, endorsed by, or supported by AYN Technologies, Arch
 Linux ARM, ROCKNIX, Valve, KDE, FEX-Emu, Moonlight, or Tailscale.
 

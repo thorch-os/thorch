@@ -1,5 +1,7 @@
 # Building Thorch
 
+> Also published on **[thorch.org/development/building/](https://thorch.org/development/building/)**. Looking to install a prebuilt release instead? See **[thorch.org/getting-started/install/](https://thorch.org/getting-started/install/)**.
+
 Thorch builds a Linux `7.3.5` SM8550 kernel, compiles 23 Arch Linux ARM (`aarch64`) packages under QEMU/native chroot (with loopback `distcc` cross-compilation on x86_64), and assembles a dual-partition GPT raw image (FAT32 `THORCH` boot + default `btrfs` `THORCH_ROOT`).
 
 ## Quick Start
