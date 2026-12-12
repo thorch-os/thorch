@@ -7,6 +7,7 @@
 #include "virtualinput.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
@@ -122,6 +123,7 @@ class ControlBackend : public QObject
     Q_PROPERTY(bool laptopShowNumberRow READ laptopShowNumberRow NOTIFY laptopConfigChanged)
     Q_PROPERTY(bool laptopShowFunctionRow READ laptopShowFunctionRow NOTIFY laptopConfigChanged)
     Q_PROPERTY(bool virtualInputAvailable READ virtualInputAvailable NOTIFY laptopConfigChanged)
+    Q_PROPERTY(bool systemKeyboardVisible READ systemKeyboardVisible NOTIFY laptopConfigChanged)
 
 public:
     explicit ControlBackend(QObject *parent = nullptr);
@@ -234,6 +236,7 @@ public:
     bool laptopShowNumberRow() const { return m_laptopShowNumberRow; }
     bool laptopShowFunctionRow() const { return m_laptopShowFunctionRow; }
     bool virtualInputAvailable() const { return m_virtualInput.isAvailable(); }
+    bool systemKeyboardVisible() const { return m_systemKeyboardVisible; }
 
     Q_INVOKABLE void refreshNow();
     Q_INVOKABLE void cyclePerfProfile();
@@ -311,6 +314,7 @@ public:
     Q_INVOKABLE void setLaptopShowFunctionRow(bool enabled);
 
     Q_INVOKABLE void laptopEnsureReady();
+    Q_INVOKABLE void laptopTouchStarted();
     Q_INVOKABLE void laptopReleaseAll();
     Q_INVOKABLE void laptopMovePointer(double dx, double dy);
     Q_INVOKABLE void laptopScrollPointer(double dx, double dy);
@@ -318,6 +322,7 @@ public:
     Q_INVOKABLE void laptopSetPointerButton(int button, bool pressed);
     Q_INVOKABLE void laptopTapKey(const QString &keyName, int modifiersMask = 0, bool emphasized = false);
     Q_INVOKABLE void laptopChord(const QString &chordName);
+    Q_INVOKABLE void setBuiltInKeyboardVisible(bool visible, bool isOverlay = false);
     Q_INVOKABLE void dismissSystemKeyboard();
 
 Q_SIGNALS:
@@ -331,6 +336,9 @@ Q_SIGNALS:
     void oskSettingsChanged();
     void laptopConfigChanged();
 
+private Q_SLOTS:
+    void onVirtualKeyboardSignal();
+
 private:
     void updateTimer();
     void pollFastTelemetry();
@@ -340,6 +348,10 @@ private:
     void onTopRefreshRateChanged(qreal rate);
     void ensureTelemetryPathsCached();
     void setupThemeWatcher();
+    void setupVirtualKeyboardWatcher();
+    void queryVirtualKeyboardState();
+    bool isBuiltInKeyboardVisible() const;
+    void dismissSystemKeyboardInternal(bool force);
     void reloadThemeFromKdeglobals(bool force = false);
     void reloadKeyboardHapticsConfig(bool force = false);
     void loadLaptopConfig();
@@ -519,4 +531,13 @@ private:
     bool m_laptopShowMouseButtons = true;
     bool m_laptopShowNumberRow = true;
     bool m_laptopShowFunctionRow = false;
+
+    bool m_homeBuiltInKeyboardVisible = false;
+    bool m_overlayBuiltInKeyboardVisible = false;
+    bool m_systemKeyboardVisible = false;
+    bool m_vkbdQueryInFlight = false;
+    bool m_vkbdQueryPending = false;
+    QElapsedTimer m_systemOskShownTimer;
+    QElapsedTimer m_lastDismissOskTimer;
+    double m_oskMoveAccumPx = 0.0;
 };

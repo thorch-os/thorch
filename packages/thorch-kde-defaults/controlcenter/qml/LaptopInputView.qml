@@ -425,6 +425,52 @@ Item {
                 Layout.fillWidth: true
             }
 
+            // Trackpad-only mode: 1-tap dismiss pill when KWin's system OSK is open
+            Rectangle {
+                visible: !root.showKeyboard && root.backend && root.backend.systemKeyboardVisible
+                Layout.preferredHeight: 30
+                Layout.preferredWidth: hideKbRow.implicitWidth + 14
+                radius: 11
+                color: hideKbMouse.pressed ? root.accent : root.accentSoft
+                border.color: root.accent
+                border.width: 1
+
+                Row {
+                    id: hideKbRow
+
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    GlyphIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 13
+                        height: 13
+                        name: "keyboard"
+                        iconColor: hideKbMouse.pressed ? root.accentText : root.accent
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Hide KB"
+                        color: hideKbMouse.pressed ? root.accentText : root.fgPrimary
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                }
+
+                MouseArea {
+                    id: hideKbMouse
+
+                    anchors.fill: parent
+                    onClicked: {
+                        if (root.backend) {
+                            root.backend.hapticClick();
+                            root.backend.dismissSystemKeyboard();
+                        }
+                    }
+                }
+            }
+
             // Flip vertical order pill (only shown when Split Laptop mode is active)
             Rectangle {
                 visible: root.splitMode
@@ -1554,6 +1600,9 @@ Item {
                                     lastCx = cx;
                                     lastCy = cy;
                                     pendingDrag = (n === 1 && root.tapToClick && (pressMs - lastTapMs) <= 280);
+                                    if (root.backend)
+                                        root.backend.laptopTouchStarted();
+
                                     return;
                                 }
                                 if (n !== prevCount) {

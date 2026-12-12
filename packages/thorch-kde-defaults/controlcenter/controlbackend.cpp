@@ -541,6 +541,7 @@ ControlBackend::ControlBackend(QObject *parent)
     }
 
     setupThemeWatcher();
+    setupVirtualKeyboardWatcher();
     reloadThemeFromKdeglobals(true);
     reloadKeyboardHapticsConfig(true);
     loadLaptopConfig();
@@ -2928,14 +2929,32 @@ void ControlBackend::laptopEnsureReady()
     }
 }
 
+void ControlBackend::laptopTouchStarted()
+{
+    m_oskMoveAccumPx = 0.0;
+}
+
 void ControlBackend::laptopReleaseAll()
 {
+    m_oskMoveAccumPx = 0.0;
     m_virtualInput.releaseAll();
 }
 
 void ControlBackend::laptopMovePointer(double dx, double dy)
 {
     m_virtualInput.movePointer(dx, dy, m_laptopTrackpadSpeed);
+    // On Trackpad-only tab, deliberately moving the cursor on the exposed upper
+    // trackpad area tucks away an open bottom-screen OSK once past the tap grace
+    // period so the user seamlessly gets the full trackpad back.
+    if (!isBuiltInKeyboardVisible() && m_systemKeyboardVisible
+        && m_oskPanelOutput != QLatin1String("DSI-2")
+        && (!m_systemOskShownTimer.isValid() || m_systemOskShownTimer.elapsed() >= 350)) {
+        m_oskMoveAccumPx += std::hypot(dx, dy);
+        if (m_oskMoveAccumPx >= 36.0) {
+            m_oskMoveAccumPx = 0.0;
+            dismissSystemKeyboardInternal(false);
+        }
+    }
 }
 
 void ControlBackend::laptopScrollPointer(double dx, double dy)
@@ -2943,23 +2962,37 @@ void ControlBackend::laptopScrollPointer(double dx, double dy)
     const int detents = m_virtualInput.scrollPointer(dx, dy, m_laptopNaturalScroll);
     if (detents > 0) {
         hapticTick();
+        // Starting to 2-finger scroll while the system OSK is open tucks it out
+        // of the way cleanly (e.g., if a page auto-focused a search input).
+        if (!isBuiltInKeyboardVisible() && m_systemKeyboardVisible
+            && (!m_systemOskShownTimer.isValid() || m_systemOskShownTimer.elapsed() >= 200)) {
+            m_oskMoveAccumPx = 0.0;
+            dismissSystemKeyboardInternal(false);
+        }
     }
 }
 
 void ControlBackend::laptopClickPointer(int button)
 {
     hapticClick();
+    m_oskMoveAccumPx = 0.0;
     m_virtualInput.clickPointerButton(button);
-    scheduleDismissAutoPoppedKeyboard();
+    // On Trackpad-only mode, left-click (button 0) into a text field MUST keep
+    // the system OSK open so the user can type; suppress OSK only when the
+    // built-in Keyboard tab/split is visible or on right/middle-click (1/2).
+    if (isBuiltInKeyboardVisible() || button != 0) {
+        scheduleDismissAutoPoppedKeyboard();
+    }
 }
 
 void ControlBackend::laptopSetPointerButton(int button, bool pressed)
 {
     if (pressed) {
         hapticClick();
+        m_oskMoveAccumPx = 0.0;
     }
     m_virtualInput.setPointerButton(button, pressed);
-    if (!pressed) {
+    if (!pressed && (isBuiltInKeyboardVisible() || button != 0)) {
         scheduleDismissAutoPoppedKeyboard();
     }
 }
@@ -2968,16 +3001,125 @@ void ControlBackend::laptopTapKey(const QString &keyName, int modifiersMask, boo
 {
     hapticKeyTap(emphasized);
     m_virtualInput.tapNamedKey(keyName, modifiersMask);
+    if (m_systemKeyboardVisible) {
+        dismissSystemKeyboardInternal(false);
+    }
 }
 
 void ControlBackend::laptopChord(const QString &chordName)
 {
     hapticKeyTap(true);
     m_virtualInput.sendChord(chordName);
+    if (m_systemKeyboardVisible) {
+        dismissSystemKeyboardInternal(false);
+    }
+}
+
+bool ControlBackend::isBuiltInKeyboardVisible() const
+{
+    return m_homeBuiltInKeyboardVisible || m_overlayBuiltInKeyboardVisible;
+}
+
+void ControlBackend::setBuiltInKeyboardVisible(bool visible, bool isOverlay)
+{
+    bool &slot = isOverlay ? m_overlayBuiltInKeyboardVisible : m_homeBuiltInKeyboardVisible;
+    if (slot == visible) {
+        return;
+    }
+    const bool wasBuiltIn = isBuiltInKeyboardVisible();
+    slot = visible;
+    const bool nowBuiltIn = isBuiltInKeyboardVisible();
+    if (!wasBuiltIn && nowBuiltIn) {
+        if (m_systemKeyboardVisible) {
+            dismissSystemKeyboardInternal(true);
+        } else {
+            queryVirtualKeyboardState();
+        }
+    }
+}
+
+void ControlBackend::setupVirtualKeyboardWatcher()
+{
+    auto bus = QDBusConnection::sessionBus();
+    bus.connect(QStringLiteral("org.kde.KWin"),
+                QStringLiteral("/VirtualKeyboard"),
+                QStringLiteral("org.kde.kwin.VirtualKeyboard"),
+                QStringLiteral("visibleChanged"),
+                this,
+                SLOT(onVirtualKeyboardSignal()));
+    bus.connect(QStringLiteral("org.kde.KWin"),
+                QStringLiteral("/VirtualKeyboard"),
+                QStringLiteral("org.kde.kwin.VirtualKeyboard"),
+                QStringLiteral("activeChanged"),
+                this,
+                SLOT(onVirtualKeyboardSignal()));
+    queryVirtualKeyboardState();
+}
+
+void ControlBackend::onVirtualKeyboardSignal()
+{
+    queryVirtualKeyboardState();
+}
+
+void ControlBackend::queryVirtualKeyboardState()
+{
+    if (m_vkbdQueryInFlight) {
+        m_vkbdQueryPending = true;
+        return;
+    }
+    m_vkbdQueryInFlight = true;
+    m_vkbdQueryPending = false;
+    QDBusMessage getAll = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/VirtualKeyboard"),
+        QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("GetAll"));
+    getAll << QStringLiteral("org.kde.kwin.VirtualKeyboard");
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(getAll), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+        watcher->deleteLater();
+        m_vkbdQueryInFlight = false;
+        const QDBusReply<QVariantMap> reply(watcher->reply());
+        if (reply.isValid()) {
+            const QVariantMap props = reply.value();
+            const bool isActive = props.value(QStringLiteral("active")).toBool();
+            const bool isVisible = props.value(QStringLiteral("visible")).toBool();
+            if (m_systemKeyboardVisible != isVisible) {
+                m_systemKeyboardVisible = isVisible;
+                if (isVisible) {
+                    m_systemOskShownTimer.restart();
+                    m_oskMoveAccumPx = 0.0;
+                } else {
+                    m_systemOskShownTimer.invalidate();
+                    m_oskMoveAccumPx = 0.0;
+                }
+                Q_EMIT laptopConfigChanged();
+            }
+            // Whenever the Bottom Shell's own Keyboard tab or Split keyboard is
+            // visible, immediately suppress KWin's redundant popup OSK so tapping
+            // any text field (touch or trackpad) never stacks two keyboards.
+            if (isBuiltInKeyboardVisible() && (isVisible || isActive)) {
+                dismissSystemKeyboardInternal(isVisible);
+            }
+        }
+        if (m_vkbdQueryPending) {
+            queryVirtualKeyboardState();
+        }
+    });
 }
 
 void ControlBackend::dismissSystemKeyboard()
 {
+    dismissSystemKeyboardInternal(true);
+}
+
+void ControlBackend::dismissSystemKeyboardInternal(bool force)
+{
+    const qint64 minIntervalMs = force ? 30 : 220;
+    if (m_lastDismissOskTimer.isValid() && m_lastDismissOskTimer.elapsed() < minIntervalMs) {
+        return;
+    }
+    m_lastDismissOskTimer.restart();
     QDBusMessage setCall = QDBusMessage::createMethodCall(
         QStringLiteral("org.kde.KWin"),
         QStringLiteral("/VirtualKeyboard"),
@@ -2991,11 +3133,7 @@ void ControlBackend::dismissSystemKeyboard()
 
 void ControlBackend::scheduleDismissAutoPoppedKeyboard()
 {
-    // If clicking a text field on the top screen via the Laptop Tab's trackpad
-    // auto-activated KWin's popup OSK on DSI-1, dismiss it so the user can keep
-    // using the bottom trackpad/keyboard without being covered. Skip if the user
-    // explicitly routed OSK to DSI-2 while using Trackpad-only mode.
-    if (m_oskPanelOutput == QLatin1String("DSI-2") && !m_laptopSplitMode) {
+    if (!isBuiltInKeyboardVisible() && m_oskPanelOutput == QLatin1String("DSI-2")) {
         return;
     }
     m_dismissOskTimer.start();

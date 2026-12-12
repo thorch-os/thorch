@@ -13,6 +13,7 @@ Item {
     property bool isOverlay: false
     property bool shellVisible: true
     property int currentTab: 0
+    readonly property bool builtInKeyboardVisible: root.shellVisible && (root.currentTab === 2 || (root.currentTab === 1 && root.backend && root.backend.laptopSplitMode))
     property string systemSection: "appearance"
     property string appFilter: "Pinned"
     property var contextApp: null
@@ -145,6 +146,19 @@ Item {
 
         if (root.isOverlay)
             root.closeRequested();
+    }
+
+    function syncBuiltInKeyboardVisible() {
+        if (root.backend)
+            root.backend.setBuiltInKeyboardVisible(root.builtInKeyboardVisible, root.isOverlay);
+    }
+
+    onBuiltInKeyboardVisibleChanged: syncBuiltInKeyboardVisible()
+    onBackendChanged: syncBuiltInKeyboardVisible()
+    Component.onCompleted: syncBuiltInKeyboardVisible()
+    Component.onDestruction: {
+        if (root.backend)
+            root.backend.setBuiltInKeyboardVisible(false, root.isOverlay);
     }
 
     // Background canvas
