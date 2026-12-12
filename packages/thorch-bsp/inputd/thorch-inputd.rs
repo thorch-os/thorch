@@ -4,15 +4,21 @@ use std::ffi::c_char;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
 const EV_REL: u16 = 2;
 const EV_ABS: u16 = 3;
+const EV_FF: u16 = 21;
+
+const FF_RUMBLE: u16 = 0x50;
+const FF_CONSTANT: u16 = 0x52;
 
 const SYN_REPORT: u16 = 0;
 
@@ -48,6 +54,7 @@ const BTN_START: u16 = 0x13b;
 const BTN_MODE: u16 = 0x13c;
 const BTN_THUMBL: u16 = 0x13d;
 const BTN_THUMBR: u16 = 0x13e;
+const BTN_TOUCH: u16 = 0x14a;
 
 const BTN_DPAD_UP: u16 = 544;
 const BTN_DPAD_DOWN: u16 = 545;
@@ -62,9 +69,19 @@ const ABS_RY: u16 = 4;
 const ABS_RZ: u16 = 5;
 const ABS_HAT0X: u16 = 16;
 const ABS_HAT0Y: u16 = 17;
+const ABS_MT_SLOT: u16 = 0x2f;
+const ABS_MT_POSITION_X: u16 = 0x35;
+const ABS_MT_POSITION_Y: u16 = 0x36;
+const ABS_MT_TRACKING_ID: u16 = 0x39;
 
 const EVIOCGRAB: usize = 0x40044590;
 const EVIOCGABS_BASE: usize = 0x80184540;
+const EVIOCGKEY_96: usize = 0x80604518;
+// EVIOCGMTSLOTS(len) = _IOC(_IOC_READ, 'E', 0x0a, len). For code + 5 slots = 6 * i32 = 24 bytes (0x18).
+const EVIOCGMTSLOTS_5: usize = 0x8018450a;
+const EVIOCGBIT_FF_16: usize = 0x80104535;
+const EVIOCSFF: usize = 0x40304580;
+const EVIOCRMFF: usize = 0x40044581;
 
 const UI_DEV_CREATE: usize = 0x5501;
 const UI_DEV_DESTROY: usize = 0x5502;
@@ -79,6 +96,7 @@ const POLLERR: i16 = 0x0008;
 const POLLHUP: i16 = 0x0010;
 const POLLNVAL: i16 = 0x0020;
 
+const O_NONBLOCK: i32 = 0x00000800;
 const IN_NONBLOCK: i32 = 0x00000800;
 const IN_CLOEXEC: i32 = 0x00080000;
 const IN_CREATE: u32 = 0x00000100;
@@ -162,13 +180,710 @@ impl AxisBounds {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ControllerAxisBounds {
+    x: AxisBounds,
+    y: AxisBounds,
+    rx: AxisBounds,
+    ry: AxisBounds,
+    z: AxisBounds,
+    rz: AxisBounds,
+}
+
+impl Default for ControllerAxisBounds {
+    fn default() -> Self {
+        let stick = AxisBounds {
+            minimum: -1024,
+            maximum: 1024,
+        };
+        let trigger = AxisBounds {
+            minimum: 0,
+            maximum: 255,
+        };
+        Self {
+            x: stick,
+            y: stick,
+            rx: stick,
+            ry: stick,
+            z: trigger,
+            rz: trigger,
+        }
+    }
+}
+
+impl ControllerAxisBounds {
+    fn for_code(self, code: u16) -> Option<AxisBounds> {
+        match code {
+            ABS_X => Some(self.x),
+            ABS_Y => Some(self.y),
+            ABS_RX => Some(self.rx),
+            ABS_RY => Some(self.ry),
+            ABS_Z => Some(self.z),
+            ABS_RZ => Some(self.rz),
+            _ => None,
+        }
+    }
+}
+
 struct OpenedDevice {
     file: File,
     path: PathBuf,
     name: String,
     grab_allowed: bool,
     is_controller: bool,
-    axis_bounds: HashMap<u16, AxisBounds>,
+    is_pointer: bool,
+    axis_bounds: Option<ControllerAxisBounds>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HapticsStrength {
+    Light,
+    Medium,
+    Strong,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HapticsPrefs {
+    clicks_enabled: bool,
+    strength: HapticsStrength,
+}
+
+impl Default for HapticsPrefs {
+    fn default() -> Self {
+        Self {
+            clicks_enabled: true,
+            strength: HapticsStrength::Medium,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HapticKind {
+    Click,
+    Tick,
+}
+
+#[repr(C, align(8))]
+struct RawFfEffect([u8; 48]);
+
+impl RawFfEffect {
+    fn constant(level: i16, duration_ms: u16) -> Self {
+        let mut buf = [0u8; 48];
+        buf[0..2].copy_from_slice(&FF_CONSTANT.to_ne_bytes());
+        buf[2..4].copy_from_slice(&(-1i16).to_ne_bytes());
+        buf[10..12].copy_from_slice(&duration_ms.to_ne_bytes());
+        buf[16..18].copy_from_slice(&level.to_ne_bytes());
+        Self(buf)
+    }
+
+    fn rumble(strong: u16, weak: u16, duration_ms: u16) -> Self {
+        let mut buf = [0u8; 48];
+        buf[0..2].copy_from_slice(&FF_RUMBLE.to_ne_bytes());
+        buf[2..4].copy_from_slice(&(-1i16).to_ne_bytes());
+        buf[10..12].copy_from_slice(&duration_ms.to_ne_bytes());
+        buf[16..18].copy_from_slice(&strong.to_ne_bytes());
+        buf[18..20].copy_from_slice(&weak.to_ne_bytes());
+        Self(buf)
+    }
+
+    fn effect_id(&self) -> i16 {
+        i16::from_ne_bytes([self.0[2], self.0[3]])
+    }
+}
+
+fn parse_haptics_prefs(text: &str) -> HapticsPrefs {
+    let mut prefs = HapticsPrefs::default();
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        match key {
+            "THORCH_HAPTICS_CLICKS" => {
+                prefs.clicks_enabled = !matches!(val, "0" | "false" | "no" | "off");
+            }
+            "THORCH_HAPTICS_STRENGTH" => {
+                prefs.strength = match val {
+                    "light" => HapticsStrength::Light,
+                    "strong" => HapticsStrength::Strong,
+                    _ => HapticsStrength::Medium,
+                };
+            }
+            _ => {}
+        }
+    }
+    prefs
+}
+
+fn haptics_pulse_params(kind: HapticKind, strength: HapticsStrength) -> (u16, i16) {
+    match (kind, strength) {
+        (HapticKind::Click, HapticsStrength::Light) => (12, 0x3600),
+        (HapticKind::Click, HapticsStrength::Medium) => (14, 0x5600),
+        (HapticKind::Click, HapticsStrength::Strong) => (16, 0x7200),
+        (HapticKind::Tick, HapticsStrength::Light) => (8, 0x2200),
+        (HapticKind::Tick, HapticsStrength::Medium) => (8, 0x3600),
+        (HapticKind::Tick, HapticsStrength::Strong) => (10, 0x4c00),
+    }
+}
+
+fn ff_bit_supported(bits: &[u8; 16], code: u16) -> bool {
+    let idx = usize::from(code / 8);
+    let bit = code % 8;
+    idx < bits.len() && (bits[idx] & (1u8 << bit)) != 0
+}
+
+fn find_named_event_device(input_root: &Path, event_root: &Path, target: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(input_root).ok()?;
+    let mut names: Vec<_> = entries.filter_map(Result::ok).collect();
+    names.sort_by_key(|entry| entry.file_name());
+    for entry in names {
+        let file_name = entry.file_name();
+        let event_name = file_name.to_string_lossy();
+        if !event_name.starts_with("event") {
+            continue;
+        }
+        let Ok(dev_name) = fs::read_to_string(entry.path().join("device/name")) else {
+            continue;
+        };
+        if dev_name.trim() == target {
+            let candidate = event_root.join(event_name.as_ref());
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn evdev_key_bit_pressed(bits: &[u8], code: u16) -> bool {
+    let idx = usize::from(code) / 8;
+    let bit = usize::from(code) % 8;
+    idx < bits.len() && (bits[idx] & (1u8 << bit)) != 0
+}
+
+fn resolve_i2c_bus_id(input_root: &Path, event_path: &Path) -> String {
+    if let Some(event_name) = event_path.file_name().and_then(|n| n.to_str()) {
+        let dev_link = input_root.join(event_name).join("device/device");
+        if let Ok(target) = fs::canonicalize(dev_link) {
+            if let Some(bus_id) = target.file_name().and_then(|n| n.to_str()) {
+                if !bus_id.is_empty() && bus_id.contains('-') {
+                    return bus_id.to_string();
+                }
+            }
+        }
+    }
+    "1-0038".to_string()
+}
+
+fn query_mt_slot_tracking_ids(fd: i32) -> Option<[i32; 5]> {
+    let mut req = [0i32; 6];
+    req[0] = i32::from(ABS_MT_TRACKING_ID);
+    let rc = unsafe { ioctl(fd, EVIOCGMTSLOTS_5, req.as_mut_ptr()) };
+    if rc < 0 {
+        return None;
+    }
+    Some([req[1], req[2], req[3], req[4], req[5]])
+}
+
+#[derive(Clone, Copy)]
+struct TrackedSlot {
+    active: bool,
+    tracking_id: i32,
+    x: i32,
+    y: i32,
+    last_changed: Instant,
+}
+
+impl TrackedSlot {
+    fn new(now: Instant) -> Self {
+        Self {
+            active: false,
+            tracking_id: -1,
+            x: 0,
+            y: 0,
+            last_changed: now,
+        }
+    }
+}
+
+fn rebind_edt_ft5x06(bus_id: &str) {
+    let unbind = Path::new("/sys/bus/i2c/drivers/edt_ft5x06/unbind");
+    let bind = Path::new("/sys/bus/i2c/drivers/edt_ft5x06/bind");
+    let _ = fs::write(unbind, bus_id);
+    thread::sleep(Duration::from_millis(220));
+    for attempt in 0..3u64 {
+        match fs::write(bind, bus_id) {
+            Ok(()) => {
+                thread::sleep(Duration::from_millis(250));
+                return;
+            }
+            Err(err) => {
+                log(&format!(
+                    "edt_ft5x06 rebind attempt {} for {bus_id} failed: {err}",
+                    attempt + 1
+                ));
+                thread::sleep(Duration::from_millis(300 * (attempt + 1)));
+            }
+        }
+    }
+}
+
+fn start_bottom_touch_watchdog(config: &Config) -> Option<thread::JoinHandle<()>> {
+    if config.input_root != Path::new("/sys/class/input") {
+        return None;
+    }
+    if !Path::new("/sys/bus/i2c/drivers/edt_ft5x06").exists() {
+        return None;
+    }
+    let input_root = config.input_root.clone();
+    let event_root = config.event_root.clone();
+    Some(thread::spawn(move || {
+        let mut file: Option<File> = None;
+        let mut bus_id = String::from("1-0038");
+        let mut last_recovery: Option<Instant> = None;
+        let mut current_slot: usize = 0;
+        let now0 = Instant::now();
+        let mut slots = [TrackedSlot::new(now0); 5];
+        let mut read_buf = [0u8; 24 * 64];
+
+        loop {
+            if file.is_none() {
+                if let Some(path) =
+                    find_named_event_device(&input_root, &event_root, "bottom_touchscreen")
+                {
+                    if let Ok(opened) = OpenOptions::new()
+                        .read(true)
+                        .custom_flags(O_NONBLOCK)
+                        .open(&path)
+                    {
+                        bus_id = resolve_i2c_bus_id(&input_root, &path);
+                        let now = Instant::now();
+                        slots = [TrackedSlot::new(now); 5];
+                        current_slot = 0;
+                        if let Some(ids) = query_mt_slot_tracking_ids(opened.as_raw_fd()) {
+                            for (idx, tid) in ids.into_iter().enumerate() {
+                                if tid >= 0 {
+                                    slots[idx].active = true;
+                                    slots[idx].tracking_id = tid;
+                                    slots[idx].last_changed = now;
+                                }
+                            }
+                        }
+                        file = Some(opened);
+                    }
+                }
+                if file.is_none() {
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+            }
+
+            let Some(ref mut f) = file else {
+                continue;
+            };
+            let fd = f.as_raw_fd();
+            let any_active = slots.iter().any(|s| s.active);
+            // Event-driven: block indefinitely (0 wakeups/sec!) while untouched,
+            // and only arm a 500 ms poll timeout while a touch slot is active.
+            let timeout_ms = if any_active { 500 } else { -1 };
+            let mut pfd = PollFd {
+                fd,
+                events: POLLIN,
+                revents: 0,
+            };
+            let rc = unsafe { poll(&mut pfd as *mut PollFd, 1, timeout_ms) };
+            if rc < 0 {
+                continue;
+            }
+            if pfd.revents & (POLLERR | POLLHUP | POLLNVAL) != 0 {
+                file = None;
+                continue;
+            }
+
+            let mut failed = false;
+            let mut other_slot_moved = false;
+            let now = Instant::now();
+            if rc > 0 && (pfd.revents & POLLIN) != 0 {
+                loop {
+                    match f.read(&mut read_buf) {
+                        Ok(0) => {
+                            failed = true;
+                            break;
+                        }
+                        Ok(n) => {
+                            for chunk in read_buf[..n].as_chunks::<24>().0 {
+                                let ev_type = u16::from_ne_bytes([chunk[16], chunk[17]]);
+                                let code = u16::from_ne_bytes([chunk[18], chunk[19]]);
+                                let val = i32::from_ne_bytes([
+                                    chunk[20], chunk[21], chunk[22], chunk[23],
+                                ]);
+                                if ev_type == EV_ABS {
+                                    match code {
+                                        ABS_MT_SLOT => {
+                                            current_slot = usize::try_from(val).unwrap_or(0);
+                                        }
+                                        ABS_MT_TRACKING_ID if current_slot < slots.len() => {
+                                            let s = &mut slots[current_slot];
+                                            s.active = val >= 0;
+                                            s.tracking_id = val;
+                                            s.last_changed = now;
+                                            other_slot_moved = true;
+                                        }
+                                        ABS_MT_POSITION_X if current_slot < slots.len() => {
+                                            let s = &mut slots[current_slot];
+                                            if s.x != val {
+                                                s.x = val;
+                                                s.last_changed = now;
+                                                other_slot_moved = true;
+                                            }
+                                        }
+                                        ABS_MT_POSITION_Y if current_slot < slots.len() => {
+                                            let s = &mut slots[current_slot];
+                                            if s.y != val {
+                                                s.y = val;
+                                                s.last_changed = now;
+                                                other_slot_moved = true;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            failed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if failed {
+                file = None;
+                continue;
+            }
+
+            // Reconcile slot state against kernel EVIOCGMTSLOTS & BTN_TOUCH.
+            if let Some(ids) = query_mt_slot_tracking_ids(fd) {
+                for (idx, tid) in ids.into_iter().enumerate() {
+                    if tid < 0 {
+                        slots[idx].active = false;
+                        slots[idx].tracking_id = -1;
+                    } else if !slots[idx].active || slots[idx].tracking_id != tid {
+                        slots[idx].active = true;
+                        slots[idx].tracking_id = tid;
+                        slots[idx].last_changed = now;
+                    }
+                }
+            } else {
+                let mut key_bits = [0u8; 96];
+                let krc = unsafe { ioctl(fd, EVIOCGKEY_96, key_bits.as_mut_ptr()) };
+                if krc >= 0 && !evdev_key_bit_pressed(&key_bits, BTN_TOUCH) {
+                    for s in &mut slots {
+                        s.active = false;
+                        s.tracking_id = -1;
+                    }
+                }
+            }
+
+            let active_count = slots.iter().filter(|s| s.active).count();
+            if active_count == 0 {
+                continue;
+            }
+
+            let oldest_stale = slots
+                .iter()
+                .filter(|s| s.active)
+                .map(|s| now.duration_since(s.last_changed))
+                .max()
+                .unwrap_or_default();
+
+            // If another finger is actively moving/tapping while one slot stays
+            // completely frozen for >=2.5s, that slot dropped TOUCH_EVENT_UP.
+            // If a lone finger stays frozen with zero events for >=6s, recover too.
+            let stale_threshold = if active_count > 1 || other_slot_moved {
+                Duration::from_millis(2500)
+            } else {
+                Duration::from_secs(6)
+            };
+            let cooldown_ok = last_recovery
+                .map(|t| now.duration_since(t) >= Duration::from_secs(5))
+                .unwrap_or(true);
+
+            if oldest_stale >= stale_threshold && cooldown_ok {
+                log(&format!(
+                    "detected stuck bottom_touchscreen (slot frozen {:.1}s, active_slots={active_count}); rebinding edt_ft5x06 {bus_id}",
+                    oldest_stale.as_secs_f32()
+                ));
+                file = None;
+                last_recovery = Some(now);
+                slots = [TrackedSlot::new(now); 5];
+                rebind_edt_ft5x06(&bus_id);
+            }
+        }
+    }))
+}
+
+fn find_haptics_device(
+    override_path: Option<&Path>,
+    input_root: &Path,
+    event_root: &Path,
+) -> Option<PathBuf> {
+    if let Some(path) = override_path {
+        if path.exists() {
+            return Some(path.to_path_buf());
+        }
+        return None;
+    }
+    if event_root == Path::new("/dev/input") {
+        let symlink = Path::new("/dev/input/thorch-haptics");
+        if symlink.exists() {
+            return Some(symlink.to_path_buf());
+        }
+    }
+    let entries = fs::read_dir(input_root).ok()?;
+    let mut names: Vec<_> = entries.filter_map(Result::ok).collect();
+    names.sort_by_key(|entry| entry.file_name());
+    let mut fallback = None;
+    for entry in names {
+        let file_name = entry.file_name();
+        let event_name = file_name.to_string_lossy();
+        if !event_name.starts_with("event") {
+            continue;
+        }
+        let Ok(dev_name) = fs::read_to_string(entry.path().join("device/name")) else {
+            continue;
+        };
+        let dev_name = dev_name.trim();
+        let candidate = event_root.join(event_name.as_ref());
+        if !candidate.exists() {
+            continue;
+        }
+        if dev_name == "qcom-hv-haptics" {
+            return Some(candidate);
+        }
+        if fallback.is_none() && dev_name.to_ascii_lowercase().contains("haptics") {
+            fallback = Some(candidate);
+        }
+    }
+    fallback
+}
+
+struct HapticsShared {
+    pending: Option<(HapticKind, u16, i16)>,
+    stop: bool,
+}
+
+struct HapticsWorker {
+    shared: Arc<(Mutex<HapticsShared>, Condvar)>,
+    prefs_path: PathBuf,
+    cached_mtime: Option<SystemTime>,
+    prefs_loaded: bool,
+    cached_prefs: HapticsPrefs,
+    last_click: Option<Instant>,
+    last_tick: Option<Instant>,
+    _handle: thread::JoinHandle<()>,
+}
+
+impl HapticsWorker {
+    fn start(config: &Config) -> Self {
+        let shared = Arc::new((
+            Mutex::new(HapticsShared {
+                pending: None,
+                stop: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_shared = Arc::clone(&shared);
+        let override_device = config.haptics_device.clone();
+        let input_root = config.input_root.clone();
+        let event_root = config.event_root.clone();
+        let test_log = config.haptics_test_log.clone();
+
+        let handle = thread::spawn(move || {
+            let (lock, cv) = &*worker_shared;
+            let mut cached_dev: Option<(PathBuf, bool, bool)> = None;
+            let mut last_probe: Option<Instant> = None;
+            loop {
+                let (kind, duration_ms, level) = {
+                    let mut guard = match lock.lock() {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                    while !guard.stop && guard.pending.is_none() {
+                        guard = match cv.wait(guard) {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        };
+                    }
+                    if guard.stop {
+                        return;
+                    }
+                    match guard.pending.take() {
+                        Some(req) => req,
+                        None => continue,
+                    }
+                };
+
+                if let Some(ref log_path) = test_log {
+                    let kind_label = match kind {
+                        HapticKind::Click => "click",
+                        HapticKind::Tick => "tick",
+                    };
+                    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+                        let _ = writeln!(f, "{kind_label} {duration_ms} {level}");
+                    }
+                    continue;
+                }
+
+                if cached_dev.is_none() {
+                    let now = Instant::now();
+                    if last_probe
+                        .map(|t| now.duration_since(t) < Duration::from_secs(5))
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    last_probe = Some(now);
+                    let Some(dev_path) =
+                        find_haptics_device(override_device.as_deref(), &input_root, &event_root)
+                    else {
+                        continue;
+                    };
+                    cached_dev = Some((dev_path, true, false));
+                }
+
+                let (dev_path, mut use_constant, mut cap_checked) =
+                    cached_dev.clone().expect("cached_dev initialized");
+                let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&dev_path) else {
+                    cached_dev = None;
+                    continue;
+                };
+                let fd = file.as_raw_fd();
+                if !cap_checked {
+                    let mut ff_bits = [0u8; 16];
+                    let got_bits = unsafe { ioctl(fd, EVIOCGBIT_FF_16, ff_bits.as_mut_ptr()) } >= 0;
+                    use_constant = !got_bits || ff_bit_supported(&ff_bits, FF_CONSTANT);
+                    let has_rumble = !got_bits || ff_bit_supported(&ff_bits, FF_RUMBLE);
+                    cap_checked = true;
+                    if !use_constant && !has_rumble {
+                        cached_dev = None;
+                        continue;
+                    }
+                    cached_dev = Some((dev_path, use_constant, cap_checked));
+                }
+
+                let mut effect = if use_constant {
+                    RawFfEffect::constant(level, duration_ms)
+                } else {
+                    let mag = u16::try_from(level.max(0)).unwrap_or(0).saturating_mul(2);
+                    RawFfEffect::rumble(mag / 2, mag, duration_ms)
+                };
+
+                if unsafe { ioctl(fd, EVIOCSFF, effect.0.as_mut_ptr()) } < 0 {
+                    continue;
+                }
+                let eff_id = effect.effect_id();
+                let mut ev = [0u8; 24];
+                ev[16..18].copy_from_slice(&EV_FF.to_ne_bytes());
+                ev[18..20].copy_from_slice(&(eff_id as u16).to_ne_bytes());
+                ev[20..24].copy_from_slice(&1i32.to_ne_bytes());
+                if file.write_all(&ev).is_ok() {
+                    // Wait for the full pulse + closed-loop braking window before erasing
+                    // so qcom-hv-haptics never hits HPWR_DISABLED mid-brake.
+                    let wait_dur = Duration::from_millis(u64::from(duration_ms) + 18);
+                    if let Ok(guard) = lock.lock() {
+                        let _ = cv.wait_timeout_while(guard, wait_dur, |s| !s.stop);
+                    }
+                }
+
+                unsafe {
+                    ioctl(fd, EVIOCRMFF, i32::from(eff_id));
+                }
+            }
+        });
+
+        let mut worker = Self {
+            shared,
+            prefs_path: config.hardware_config.clone(),
+            cached_mtime: None,
+            prefs_loaded: false,
+            cached_prefs: HapticsPrefs::default(),
+            last_click: None,
+            last_tick: None,
+            _handle: handle,
+        };
+        worker.refresh_prefs();
+        worker
+    }
+
+    fn refresh_prefs(&mut self) {
+        let mtime = fs::metadata(&self.prefs_path)
+            .ok()
+            .and_then(|meta| meta.modified().ok());
+        if self.prefs_loaded && mtime == self.cached_mtime {
+            return;
+        }
+        self.prefs_loaded = true;
+        self.cached_mtime = mtime;
+        if mtime.is_some() {
+            if let Ok(text) = fs::read_to_string(&self.prefs_path) {
+                self.cached_prefs = parse_haptics_prefs(&text);
+                return;
+            }
+        }
+        self.cached_prefs = HapticsPrefs::default();
+    }
+
+    fn trigger(&mut self, kind: HapticKind) {
+        let now = Instant::now();
+        match kind {
+            HapticKind::Click => {
+                if self
+                    .last_click
+                    .map(|t| now.duration_since(t) < Duration::from_millis(30))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+            }
+            HapticKind::Tick => {
+                if self
+                    .last_tick
+                    .map(|t| now.duration_since(t) < Duration::from_millis(55))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+            }
+        }
+        self.refresh_prefs();
+        if !self.cached_prefs.clicks_enabled {
+            return;
+        }
+        match kind {
+            HapticKind::Click => self.last_click = Some(now),
+            HapticKind::Tick => self.last_tick = Some(now),
+        }
+        let (duration_ms, level) = haptics_pulse_params(kind, self.cached_prefs.strength);
+        let (lock, cv) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.pending = Some((kind, duration_ms, level));
+            cv.notify_one();
+        }
+    }
+}
+
+impl Drop for HapticsWorker {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.shared;
+        if let Ok(mut guard) = lock.lock() {
+            guard.stop = true;
+            cv.notify_one();
+        }
+    }
 }
 
 struct InputWatcher {
@@ -200,6 +915,9 @@ struct Config {
     mouse_state_file: PathBuf,
     mouse_speed: f64,
     mouse_scroll_speed: f64,
+    hardware_config: PathBuf,
+    haptics_device: Option<PathBuf>,
+    haptics_test_log: Option<PathBuf>,
 }
 
 struct UinputMouse {
@@ -516,6 +1234,7 @@ impl Config {
                     "AYN Odin2 Gamepad",
                     "RSInput Gamepad",
                     "InputPlumber Keyboard",
+                    "InputPlumber Mouse",
                     "Microsoft Xbox Series S|X Controller",
                     "Steam Deck",
                     "Valve Steam Deck Controller",
@@ -584,6 +1303,12 @@ impl Config {
             )),
             mouse_speed: env_f64(&["THORCH_INPUTD_MOUSE_SPEED"], 14.0),
             mouse_scroll_speed: env_f64(&["THORCH_INPUTD_MOUSE_SCROLL_SPEED"], 8.0),
+            hardware_config: PathBuf::from(env_or(
+                &["THORCH_HAPTICS_CONFIG", "THORCH_HARDWARE_CONFIG"],
+                "/etc/thorch/hardware.conf",
+            )),
+            haptics_device: env_value(&["THORCH_HAPTICS_DEVICE"]).map(PathBuf::from),
+            haptics_test_log: env_value(&["THORCH_HAPTICS_TEST_LOG"]).map(PathBuf::from),
         }
     }
 }
@@ -648,6 +1373,10 @@ fn is_controller_device(name: &str) -> bool {
             | "Valve Software Steam Deck Controller"
             | "Microsoft Xbox Series S|X Controller"
     )
+}
+
+fn is_pointer_device(name: &str) -> bool {
+    matches!(name, "InputPlumber Mouse")
 }
 
 // InputPlumber owns rsinput-gamepad/input0 and gpio-keys-ayn; gpio-keys
@@ -811,16 +1540,9 @@ fn set_grab(file: &File, enabled: bool) {
     }
 }
 
-fn query_axis_bounds(file: &File) -> HashMap<u16, AxisBounds> {
-    let mut map = HashMap::new();
-    for (axis, default_min, default_max) in [
-        (ABS_X, -1024, 1024),
-        (ABS_Y, -1024, 1024),
-        (ABS_RX, -1024, 1024),
-        (ABS_RY, -1024, 1024),
-        (ABS_Z, 0, 255),
-        (ABS_RZ, 0, 255),
-    ] {
+fn query_axis_bounds(file: &File) -> ControllerAxisBounds {
+    let mut bounds = ControllerAxisBounds::default();
+    let probe = |axis: u16, fallback: AxisBounds| -> AxisBounds {
         let mut info = InputAbsInfo::default();
         let rc = unsafe {
             ioctl(
@@ -830,34 +1552,46 @@ fn query_axis_bounds(file: &File) -> HashMap<u16, AxisBounds> {
             )
         };
         if rc >= 0 && info.maximum > info.minimum {
-            map.insert(
-                axis,
-                AxisBounds {
-                    minimum: info.minimum,
-                    maximum: info.maximum,
-                },
-            );
+            AxisBounds {
+                minimum: info.minimum,
+                maximum: info.maximum,
+            }
         } else {
-            map.insert(
-                axis,
-                AxisBounds {
-                    minimum: default_min,
-                    maximum: default_max,
-                },
-            );
+            fallback
         }
-    }
-    map
+    };
+    bounds.x = probe(ABS_X, bounds.x);
+    bounds.y = probe(ABS_Y, bounds.y);
+    bounds.rx = probe(ABS_RX, bounds.rx);
+    bounds.ry = probe(ABS_RY, bounds.ry);
+    bounds.z = probe(ABS_Z, bounds.z);
+    bounds.rz = probe(ABS_RZ, bounds.rz);
+    bounds
 }
 
-fn read_event(file: &mut File) -> io::Result<(u16, u16, i32)> {
-    let mut buf = [0u8; 24];
-    file.read_exact(&mut buf)?;
-
-    let event_type = u16::from_ne_bytes([buf[16], buf[17]]);
-    let code = u16::from_ne_bytes([buf[18], buf[19]]);
-    let value = i32::from_ne_bytes([buf[20], buf[21], buf[22], buf[23]]);
-    Ok((event_type, code, value))
+fn read_events_batch(file: &mut File, out: &mut Vec<(u16, u16, i32)>) -> io::Result<bool> {
+    out.clear();
+    let mut buf = [0u8; 24 * 64];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(false),
+            Ok(n) => {
+                for chunk in buf[..n].as_chunks::<24>().0 {
+                    let event_type = u16::from_ne_bytes([chunk[16], chunk[17]]);
+                    let code = u16::from_ne_bytes([chunk[18], chunk[19]]);
+                    let value = i32::from_ne_bytes([chunk[20], chunk[21], chunk[22], chunk[23]]);
+                    out.push((event_type, code, value));
+                }
+                if n < buf.len() {
+                    return Ok(true);
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                return Ok(true);
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 fn mouse_state_enabled(path: &Path) -> bool {
@@ -1004,7 +1738,11 @@ fn open_new_devices(
             .and_then(|name| name.to_str())
             .unwrap_or("");
         let device_name = input_device_name(config, event_name);
-        let Ok(file) = File::open(&path) else {
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&path)
+        else {
             continue;
         };
         if should_grab_on_open(&device_name) {
@@ -1012,11 +1750,8 @@ fn open_new_devices(
         }
 
         let is_controller = is_controller_device(&device_name);
-        let axis_bounds = if is_controller {
-            query_axis_bounds(&file)
-        } else {
-            HashMap::new()
-        };
+        let is_pointer = is_pointer_device(&device_name);
+        let axis_bounds = is_controller.then(|| query_axis_bounds(&file));
 
         let fd = file.as_raw_fd();
         log(&format!("opened {} ({})", path.display(), device_name));
@@ -1029,6 +1764,7 @@ fn open_new_devices(
                 name: device_name.clone(),
                 grab_allowed: can_grab_device(&device_name),
                 is_controller,
+                is_pointer,
                 axis_bounds,
             },
         );
@@ -1140,12 +1876,17 @@ fn main() {
     if uinput_mouse.is_some() {
         log("created Thorch Controller Mouse (/dev/uinput)");
     }
+    let mut haptics = HapticsWorker::start(&config);
+    let _touch_watchdog = start_bottom_touch_watchdog(&config);
 
     let mut mouse_state = MouseControllerState::default();
     let mut last_tick = Instant::now();
-    let mut last_proc_scan = Instant::now() - Duration::from_secs(5);
+    let mut last_proc_scan: Option<Instant> = None;
     let mut cached_mouse_enabled = config.mouse_enable;
     let mut cached_external_busy = false;
+    let mut poll_fds: Vec<PollFd> = Vec::with_capacity(16);
+    let mut failed_fds: Vec<i32> = Vec::with_capacity(8);
+    let mut event_batch: Vec<(u16, u16, i32)> = Vec::with_capacity(64);
 
     let mut pressed = HashSet::new();
     let mut modifier_fds: HashMap<i32, HashSet<u16>> = HashMap::new();
@@ -1160,11 +1901,13 @@ fn main() {
     loop {
         let now = Instant::now();
         if uinput_mouse.is_some()
-            && now.duration_since(last_proc_scan) >= Duration::from_millis(800)
+            && last_proc_scan
+                .map(|t| now.duration_since(t) >= Duration::from_millis(800))
+                .unwrap_or(true)
         {
             cached_mouse_enabled = mouse_state_enabled(&config.mouse_state_file);
             cached_external_busy = is_external_gamepad_busy();
-            last_proc_scan = now;
+            last_proc_scan = Some(now);
         }
 
         let any_chord_held = pressed.iter().any(|c| all_chord_modifiers.contains(c));
@@ -1229,14 +1972,14 @@ fn main() {
         }
 
         let watcher_fd = watcher.as_ref().map(|watcher| watcher.file.as_raw_fd());
-        let mut poll_fds: Vec<PollFd> = devices
-            .keys()
-            .map(|fd| PollFd {
-                fd: *fd,
+        poll_fds.clear();
+        for &fd in devices.keys() {
+            poll_fds.push(PollFd {
+                fd,
                 events: POLLIN,
                 revents: 0,
-            })
-            .collect();
+            });
+        }
         if let Some(fd) = watcher_fd {
             poll_fds.push(PollFd {
                 fd,
@@ -1274,7 +2017,7 @@ fn main() {
         }
 
         let mut rescan = false;
-        let mut failed_fds = Vec::new();
+        failed_fds.clear();
 
         for poll_fd in poll_fds.iter().filter(|fd| fd.revents != 0) {
             if poll_fd.revents & POLLIN == 0 {
@@ -1298,269 +2041,284 @@ fn main() {
             };
             let grab_allowed = opened.grab_allowed;
             let is_controller = opened.is_controller;
-            let axis_bounds = if is_controller {
-                Some(opened.axis_bounds.clone())
-            } else {
-                None
-            };
-            let (event_type, code, value) = match read_event(&mut opened.file) {
-                Ok(event) => event,
-                Err(_) => {
+            let is_pointer = opened.is_pointer;
+            let axis_bounds = opened.axis_bounds;
+            match read_events_batch(&mut opened.file, &mut event_batch) {
+                Ok(true) => {}
+                Ok(false) | Err(_) => {
                     failed_fds.push(poll_fd.fd);
+                    if event_batch.is_empty() {
+                        continue;
+                    }
+                }
+            }
+
+            for &(event_type, code, value) in &event_batch {
+                if is_pointer {
+                    if event_type == EV_KEY
+                        && value == 1
+                        && matches!(code, BTN_LEFT | BTN_RIGHT | BTN_MIDDLE)
+                    {
+                        haptics.trigger(HapticKind::Click);
+                    } else if event_type == EV_REL && code == REL_WHEEL && value != 0 {
+                        haptics.trigger(HapticKind::Tick);
+                    }
                     continue;
                 }
-            };
 
-            if event_type == EV_ABS {
-                if let Some(ref bounds_map) = axis_bounds {
-                    match code {
-                        ABS_X | ABS_Y | ABS_RX | ABS_RY => {
-                            let bounds = bounds_map.get(&code).copied().unwrap_or(AxisBounds {
-                                minimum: -1024,
-                                maximum: 1024,
-                            });
-                            let val = bounds.normalize_signed(value);
-                            match code {
-                                ABS_X => mouse_state.lx = val,
-                                ABS_Y => mouse_state.ly = val,
-                                ABS_RX => mouse_state.rx = val,
-                                ABS_RY => mouse_state.ry = val,
-                                _ => {}
-                            }
-                            continue;
-                        }
-                        ABS_Z | ABS_RZ => {
-                            let bounds = bounds_map.get(&code).copied().unwrap_or(AxisBounds {
-                                minimum: 0,
-                                maximum: 255,
-                            });
-                            let val = bounds.normalize_trigger(value);
-                            if code == ABS_Z {
-                                mouse_state.l2 = val;
-                                if val >= TRIGGER_PRESS_THRESHOLD {
-                                    mouse_state.l2_latched = true;
-                                } else if val <= TRIGGER_RELEASE_THRESHOLD {
-                                    mouse_state.l2_latched = false;
+                if event_type == EV_ABS {
+                    if let Some(bounds_set) = axis_bounds {
+                        match code {
+                            ABS_X | ABS_Y | ABS_RX | ABS_RY => {
+                                let bounds = bounds_set.for_code(code).unwrap_or(AxisBounds {
+                                    minimum: -1024,
+                                    maximum: 1024,
+                                });
+                                let val = bounds.normalize_signed(value);
+                                match code {
+                                    ABS_X => mouse_state.lx = val,
+                                    ABS_Y => mouse_state.ly = val,
+                                    ABS_RX => mouse_state.rx = val,
+                                    ABS_RY => mouse_state.ry = val,
+                                    _ => {}
                                 }
-                            } else {
-                                mouse_state.r2 = val;
-                                if val >= TRIGGER_PRESS_THRESHOLD {
-                                    mouse_state.r2_latched = true;
-                                } else if val <= TRIGGER_RELEASE_THRESHOLD {
-                                    mouse_state.r2_latched = false;
+                                continue;
+                            }
+                            ABS_Z | ABS_RZ => {
+                                let bounds = bounds_set.for_code(code).unwrap_or(AxisBounds {
+                                    minimum: 0,
+                                    maximum: 255,
+                                });
+                                let val = bounds.normalize_trigger(value);
+                                if code == ABS_Z {
+                                    mouse_state.l2 = val;
+                                    if val >= TRIGGER_PRESS_THRESHOLD {
+                                        mouse_state.l2_latched = true;
+                                    } else if val <= TRIGGER_RELEASE_THRESHOLD {
+                                        mouse_state.l2_latched = false;
+                                    }
+                                } else {
+                                    mouse_state.r2 = val;
+                                    if val >= TRIGGER_PRESS_THRESHOLD {
+                                        mouse_state.r2_latched = true;
+                                    } else if val <= TRIGGER_RELEASE_THRESHOLD {
+                                        mouse_state.r2_latched = false;
+                                    }
                                 }
-                            }
-                            if mouse_active {
-                                if let Some(ref mut mouse) = uinput_mouse {
-                                    mouse.set_buttons(
-                                        pressed.contains(&BTN_SOUTH) || mouse_state.r2_latched,
-                                        pressed.contains(&BTN_EAST) || mouse_state.l2_latched,
-                                        pressed.contains(&BTN_NORTH),
-                                    );
+                                if mouse_active {
+                                    if let Some(ref mut mouse) = uinput_mouse {
+                                        mouse.set_buttons(
+                                            pressed.contains(&BTN_SOUTH) || mouse_state.r2_latched,
+                                            pressed.contains(&BTN_EAST) || mouse_state.l2_latched,
+                                            pressed.contains(&BTN_NORTH),
+                                        );
+                                    }
                                 }
+                                continue;
                             }
-                            continue;
-                        }
-                        _ => {}
-                    }
-                }
-
-                if config.dpad_events {
-                    let direction = match (code, value) {
-                        (ABS_HAT0Y, -1) => Some("up"),
-                        (ABS_HAT0Y, 1) => Some("down"),
-                        (ABS_HAT0X, 1) => Some("right"),
-                        (ABS_HAT0X, -1) => Some("left"),
-                        _ => None,
-                    };
-                    if let Some(direction) = direction {
-                        let has_brightness_mod = pressed
-                            .iter()
-                            .any(|pressed_code| config.brightness_modifiers.contains(pressed_code));
-                        let has_window_mod = is_controller
-                            && pressed
-                                .iter()
-                                .any(|pressed_code| config.window_modifiers.contains(pressed_code));
-                        if has_brightness_mod {
-                            match direction {
-                                "up" => run_volume(&config, "up"),
-                                "down" => run_volume(&config, "down"),
-                                "right" => run_backlight(&config, "up"),
-                                "left" => run_backlight(&config, "down"),
-                                _ => {}
-                            }
-                        } else if has_window_mod {
-                            run_window_dpad_chord(&config, direction);
+                            _ => {}
                         }
                     }
+
+                    if config.dpad_events {
+                        let direction = match (code, value) {
+                            (ABS_HAT0Y, -1) => Some("up"),
+                            (ABS_HAT0Y, 1) => Some("down"),
+                            (ABS_HAT0X, 1) => Some("right"),
+                            (ABS_HAT0X, -1) => Some("left"),
+                            _ => None,
+                        };
+                        if let Some(direction) = direction {
+                            let has_brightness_mod = pressed.iter().any(|pressed_code| {
+                                config.brightness_modifiers.contains(pressed_code)
+                            });
+                            let has_window_mod = is_controller
+                                && pressed.iter().any(|pressed_code| {
+                                    config.window_modifiers.contains(pressed_code)
+                                });
+                            if has_brightness_mod {
+                                match direction {
+                                    "up" => run_volume(&config, "up"),
+                                    "down" => run_volume(&config, "down"),
+                                    "right" => run_backlight(&config, "up"),
+                                    "left" => run_backlight(&config, "down"),
+                                    _ => {}
+                                }
+                            } else if has_window_mod {
+                                run_window_dpad_chord(&config, direction);
+                            }
+                        }
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if event_type != EV_KEY {
-                continue;
-            }
+                if event_type != EV_KEY {
+                    continue;
+                }
 
-            if value == 1 || value == 2 {
-                pressed.insert(code);
-            } else if value == 0 {
-                pressed.remove(&code);
-            }
-
-            if grab_modifiers.contains(&code) {
-                let fd_modifiers = modifier_fds.entry(poll_fd.fd).or_default();
                 if value == 1 || value == 2 {
-                    fd_modifiers.insert(code);
+                    pressed.insert(code);
                 } else if value == 0 {
-                    fd_modifiers.remove(&code);
-                    if fd_modifiers.is_empty() {
-                        modifier_fds.remove(&poll_fd.fd);
-                    }
+                    pressed.remove(&code);
                 }
-                sync_grabs(
-                    &devices,
-                    &pressed,
-                    &grab_modifiers,
-                    &modifier_fds,
-                    &mut grabbed_fds,
-                );
-            }
 
-            let has_brightness_modifier = pressed
-                .iter()
-                .any(|pressed_code| config.brightness_modifiers.contains(pressed_code));
-            let has_led_modifier = pressed
-                .iter()
-                .any(|pressed_code| config.led_modifiers.contains(pressed_code));
-            let has_window_modifier = pressed
-                .iter()
-                .any(|pressed_code| config.window_modifiers.contains(pressed_code));
-
-            if value == 1 && !is_controller {
-                let any_chord_modifier =
-                    has_window_modifier || has_brightness_modifier || has_led_modifier;
-                match code {
-                    KEY_F14 if !any_chord_modifier => {
-                        spawn_user_action(&config.windowctl, &["snap-left"]);
-                        continue;
+                if grab_modifiers.contains(&code) {
+                    let fd_modifiers = modifier_fds.entry(poll_fd.fd).or_default();
+                    if value == 1 || value == 2 {
+                        fd_modifiers.insert(code);
+                    } else if value == 0 {
+                        fd_modifiers.remove(&code);
+                        if fd_modifiers.is_empty() {
+                            modifier_fds.remove(&poll_fd.fd);
+                        }
                     }
-                    KEY_F15 if !any_chord_modifier => {
-                        spawn_user_action(&config.windowctl, &["snap-right"]);
-                        continue;
-                    }
-                    KEY_F16 if !any_chord_modifier => {
-                        spawn_user_action(&config.windowctl, &["swap-screens"]);
-                        continue;
-                    }
-                    KEY_F17 if !any_chord_modifier => {
-                        spawn_user_action(&config.windowctl, &["toggle-maximize"]);
-                        continue;
-                    }
-                    KEY_F18 if !has_brightness_modifier => {
-                        cached_mouse_enabled = !cached_mouse_enabled;
-                        spawn_user_action(&config.mousectl, &["toggle"]);
-                        continue;
-                    }
-                    KEY_F19 => {
-                        spawn_user_action(&config.bottom_shell_ctl, &["toggle-keyboard"]);
-                        continue;
-                    }
-                    KEY_F24 => {
-                        spawn_user_action(&config.bottom_shell_ctl, &["toggle"]);
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-
-            if value == 1 && has_brightness_modifier {
-                if config.dpad_events {
-                    match code {
-                        BTN_DPAD_UP => run_volume(&config, "up"),
-                        BTN_DPAD_DOWN => run_volume(&config, "down"),
-                        BTN_DPAD_RIGHT => run_backlight(&config, "up"),
-                        BTN_DPAD_LEFT => run_backlight(&config, "down"),
-                        _ => {}
-                    }
-                }
-                if is_controller && code == BTN_THUMBR {
-                    cached_mouse_enabled = !cached_mouse_enabled;
-                    spawn_user_action(&config.mousectl, &["toggle"]);
-                }
-            } else if value == 1 && has_window_modifier && is_controller {
-                match code {
-                    BTN_DPAD_UP => run_window_dpad_chord(&config, "up"),
-                    BTN_DPAD_DOWN => run_window_dpad_chord(&config, "down"),
-                    BTN_DPAD_LEFT => run_window_dpad_chord(&config, "left"),
-                    BTN_DPAD_RIGHT => run_window_dpad_chord(&config, "right"),
-                    BTN_WEST => spawn_user_action(&config.windowctl, &["swap-screens"]),
-                    BTN_NORTH => spawn_user_action(&config.windowctl, &["toggle-maximize"]),
-                    BTN_SOUTH => spawn_user_action(&config.bottom_shell_ctl, &["toggle"]),
-                    BTN_EAST => spawn_user_action(&config.bottom_shell_ctl, &["toggle-keyboard"]),
-                    BTN_TR => spawn_user_action(&config.windowctl, &["cycle-window"]),
-                    BTN_TL => spawn_user_action(
-                        &config.qdbus,
-                        &[
-                            "org.kde.kglobalaccel",
-                            "/component/kwin",
-                            "invokeShortcut",
-                            "Overview",
-                        ],
-                    ),
-                    _ => {}
-                }
-            } else if uinput_mouse.is_some()
-                && cached_mouse_enabled
-                && !cached_external_busy
-                && !has_brightness_modifier
-                && !has_led_modifier
-                && !has_window_modifier
-                && is_controller
-                && matches!(code, BTN_SOUTH | BTN_EAST | BTN_NORTH)
-            {
-                if let Some(ref mut mouse) = uinput_mouse {
-                    mouse.set_buttons(
-                        pressed.contains(&BTN_SOUTH) || mouse_state.r2_latched,
-                        pressed.contains(&BTN_EAST) || mouse_state.l2_latched,
-                        pressed.contains(&BTN_NORTH),
+                    sync_grabs(
+                        &devices,
+                        &pressed,
+                        &grab_modifiers,
+                        &modifier_fds,
+                        &mut grabbed_fds,
                     );
                 }
-            }
 
-            let direction = match code {
-                KEY_VOLUMEUP if value == 1 || value == 2 => "up",
-                KEY_VOLUMEDOWN if value == 1 || value == 2 => "down",
-                _ => continue,
-            };
+                let has_brightness_modifier = pressed
+                    .iter()
+                    .any(|pressed_code| config.brightness_modifiers.contains(pressed_code));
+                let has_led_modifier = pressed
+                    .iter()
+                    .any(|pressed_code| config.led_modifiers.contains(pressed_code));
+                let has_window_modifier = pressed
+                    .iter()
+                    .any(|pressed_code| config.window_modifiers.contains(pressed_code));
 
-            let event_time = Instant::now();
-            if value == 2 {
-                if let Some(last) = last_adjust.get(&code) {
-                    if event_time.duration_since(*last) < config.repeat_delay {
-                        continue;
+                if value == 1 && !is_controller {
+                    let any_chord_modifier =
+                        has_window_modifier || has_brightness_modifier || has_led_modifier;
+                    match code {
+                        KEY_F14 if !any_chord_modifier => {
+                            spawn_user_action(&config.windowctl, &["snap-left"]);
+                            continue;
+                        }
+                        KEY_F15 if !any_chord_modifier => {
+                            spawn_user_action(&config.windowctl, &["snap-right"]);
+                            continue;
+                        }
+                        KEY_F16 if !any_chord_modifier => {
+                            spawn_user_action(&config.windowctl, &["swap-screens"]);
+                            continue;
+                        }
+                        KEY_F17 if !any_chord_modifier => {
+                            spawn_user_action(&config.windowctl, &["toggle-maximize"]);
+                            continue;
+                        }
+                        KEY_F18 if !has_brightness_modifier => {
+                            cached_mouse_enabled = !cached_mouse_enabled;
+                            spawn_user_action(&config.mousectl, &["toggle"]);
+                            continue;
+                        }
+                        KEY_F19 => {
+                            spawn_user_action(&config.bottom_shell_ctl, &["toggle-keyboard"]);
+                            continue;
+                        }
+                        KEY_F24 => {
+                            spawn_user_action(&config.bottom_shell_ctl, &["toggle"]);
+                            continue;
+                        }
+                        _ => {}
                     }
                 }
-            }
-            last_adjust.insert(code, event_time);
 
-            if !has_brightness_modifier && !has_led_modifier {
-                // InputPlumber Keyboard stays ungrabbed when no modifier is held so
-                // Plasma/KWin receives KEY_VOLUMEUP directly without double-stepping.
-                if !grab_allowed {
-                    run_volume(&config, direction);
+                if value == 1 && has_brightness_modifier {
+                    if config.dpad_events {
+                        match code {
+                            BTN_DPAD_UP => run_volume(&config, "up"),
+                            BTN_DPAD_DOWN => run_volume(&config, "down"),
+                            BTN_DPAD_RIGHT => run_backlight(&config, "up"),
+                            BTN_DPAD_LEFT => run_backlight(&config, "down"),
+                            _ => {}
+                        }
+                    }
+                    if is_controller && code == BTN_THUMBR {
+                        cached_mouse_enabled = !cached_mouse_enabled;
+                        spawn_user_action(&config.mousectl, &["toggle"]);
+                    }
+                } else if value == 1 && has_window_modifier && is_controller {
+                    match code {
+                        BTN_DPAD_UP => run_window_dpad_chord(&config, "up"),
+                        BTN_DPAD_DOWN => run_window_dpad_chord(&config, "down"),
+                        BTN_DPAD_LEFT => run_window_dpad_chord(&config, "left"),
+                        BTN_DPAD_RIGHT => run_window_dpad_chord(&config, "right"),
+                        BTN_WEST => spawn_user_action(&config.windowctl, &["swap-screens"]),
+                        BTN_NORTH => spawn_user_action(&config.windowctl, &["toggle-maximize"]),
+                        BTN_SOUTH => spawn_user_action(&config.bottom_shell_ctl, &["toggle"]),
+                        BTN_EAST => {
+                            spawn_user_action(&config.bottom_shell_ctl, &["toggle-keyboard"])
+                        }
+                        BTN_TR => spawn_user_action(&config.windowctl, &["cycle-window"]),
+                        BTN_TL => spawn_user_action(
+                            &config.qdbus,
+                            &[
+                                "org.kde.kglobalaccel",
+                                "/component/kwin",
+                                "invokeShortcut",
+                                "Overview",
+                            ],
+                        ),
+                        _ => {}
+                    }
+                } else if uinput_mouse.is_some()
+                    && cached_mouse_enabled
+                    && !cached_external_busy
+                    && !has_brightness_modifier
+                    && !has_led_modifier
+                    && !has_window_modifier
+                    && is_controller
+                    && matches!(code, BTN_SOUTH | BTN_EAST | BTN_NORTH)
+                {
+                    if let Some(ref mut mouse) = uinput_mouse {
+                        mouse.set_buttons(
+                            pressed.contains(&BTN_SOUTH) || mouse_state.r2_latched,
+                            pressed.contains(&BTN_EAST) || mouse_state.l2_latched,
+                            pressed.contains(&BTN_NORTH),
+                        );
+                    }
                 }
-                continue;
-            }
 
-            if has_brightness_modifier && has_led_modifier {
-                run_wifi(&config, direction == "up");
-            } else if has_led_modifier {
-                run_rgb(&config, direction == "up");
-            } else {
-                run_backlight(&config, direction);
+                let direction = match code {
+                    KEY_VOLUMEUP if value == 1 || value == 2 => "up",
+                    KEY_VOLUMEDOWN if value == 1 || value == 2 => "down",
+                    _ => continue,
+                };
+
+                let event_time = Instant::now();
+                if value == 2 {
+                    if let Some(last) = last_adjust.get(&code) {
+                        if event_time.duration_since(*last) < config.repeat_delay {
+                            continue;
+                        }
+                    }
+                }
+                last_adjust.insert(code, event_time);
+
+                if !has_brightness_modifier && !has_led_modifier {
+                    // InputPlumber Keyboard stays ungrabbed when no modifier is held so
+                    // Plasma/KWin receives KEY_VOLUMEUP directly without double-stepping.
+                    if !grab_allowed {
+                        run_volume(&config, direction);
+                    }
+                    continue;
+                }
+
+                if has_brightness_modifier && has_led_modifier {
+                    run_wifi(&config, direction == "up");
+                } else if has_led_modifier {
+                    run_rgb(&config, direction == "up");
+                } else {
+                    run_backlight(&config, direction);
+                }
             }
         }
 
-        for fd in failed_fds {
+        for fd in failed_fds.drain(..) {
             remove_device(
                 fd,
                 &mut devices,
@@ -1750,6 +2508,9 @@ mod tests {
             mouse_state_file: root.join("mouse.state"),
             mouse_speed: 14.0,
             mouse_scroll_speed: 8.0,
+            hardware_config: root.join("hardware.conf"),
+            haptics_device: None,
+            haptics_test_log: None,
         };
 
         assert_eq!(
@@ -1808,6 +2569,43 @@ mod tests {
         assert!(can_grab_device("pmic_resin"));
         assert!(!can_grab_device("RSInput Gamepad"));
         assert!(!can_grab_device("Microsoft Xbox Series S|X Controller"));
+        assert!(!can_grab_device("InputPlumber Mouse"));
         assert!(can_grab_device("InputPlumber Keyboard"));
+        assert!(is_pointer_device("InputPlumber Mouse"));
+        assert!(!is_pointer_device("InputPlumber Keyboard"));
+    }
+
+    #[test]
+    fn haptics_prefs_and_pulse_params_parse_cleanly() {
+        let defaults = parse_haptics_prefs("");
+        assert!(defaults.clicks_enabled);
+        assert_eq!(defaults.strength, HapticsStrength::Medium);
+
+        let custom = parse_haptics_prefs(
+            "# comment\nTHORCH_HAPTICS_CLICKS=0\nTHORCH_HAPTICS_STRENGTH=strong # inline\n",
+        );
+        assert!(!custom.clicks_enabled);
+        assert_eq!(custom.strength, HapticsStrength::Strong);
+
+        let light = parse_haptics_prefs("THORCH_HAPTICS_CLICKS=1\nTHORCH_HAPTICS_STRENGTH=light\n");
+        assert!(light.clicks_enabled);
+        assert_eq!(light.strength, HapticsStrength::Light);
+
+        let (d_light, l_light) = haptics_pulse_params(HapticKind::Click, HapticsStrength::Light);
+        let (d_med, l_med) = haptics_pulse_params(HapticKind::Click, HapticsStrength::Medium);
+        let (d_strong, l_strong) = haptics_pulse_params(HapticKind::Click, HapticsStrength::Strong);
+        assert!(d_light <= d_med && d_med <= d_strong);
+        assert!(l_light < l_med && l_med < l_strong);
+
+        let eff = RawFfEffect::constant(0x5600, 14);
+        assert_eq!(u16::from_ne_bytes([eff.0[0], eff.0[1]]), FF_CONSTANT);
+        assert_eq!(eff.effect_id(), -1);
+        assert_eq!(u16::from_ne_bytes([eff.0[10], eff.0[11]]), 14);
+        assert_eq!(i16::from_ne_bytes([eff.0[16], eff.0[17]]), 0x5600);
+
+        let mut key_bits = [0u8; 96];
+        assert!(!evdev_key_bit_pressed(&key_bits, BTN_TOUCH));
+        key_bits[usize::from(BTN_TOUCH) / 8] |= 1u8 << (usize::from(BTN_TOUCH) % 8);
+        assert!(evdev_key_bit_pressed(&key_bits, BTN_TOUCH));
     }
 }

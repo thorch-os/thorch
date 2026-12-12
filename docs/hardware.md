@@ -3,7 +3,7 @@
 ## Dual Displays & Screen Control
 
 - **Top panel (`DSI-2`)**: 1080p120 OLED (`armada,dpu-8bpc-dither`, `icna3520.oled.lua` profile, toggleable 120 Hz ↔ 60 Hz from the Bottom Deck).
-- **Bottom panel (`DSI-1`)**: 1240×1080 touchscreen with `pocknix,brightness-gamma-milli = <2700>` gamma matching, dynamic `WL_OUTPUT` touch routing in KWin (`thorch-kwin`), the native **Thorch Bottom Shell / Deck** (`thorch-bottom-shell`: Top/Bottom brightness & Volume capsules, paginated 3×3 quick toggles, Apps/Windows/Vitals/System tabs), and `thorch-plasma-keyboard` (`6.8.4`) with the 9-key Thorch utility row (`123`/`Ctrl`/`Alt`/`Space`/`Nav↔ABC`/`Swap Screen`/`Settings`/`Hide`/`Enter`), sticky modifier chord forwarding, and theme-adaptive palette.
+- **Bottom panel (`DSI-1`)**: 1240×1080 touchscreen with `pocknix,brightness-gamma-milli = <2700>` gamma matching, dynamic `WL_OUTPUT` touch routing in KWin (`thorch-kwin`), the native **Thorch Bottom Shell / Deck** (`thorch-bottom-shell`: Top/Bottom brightness & Volume capsules, paginated 3×3 quick toggles, dedicated **Trackpad** and **Keyboard** laptop-mode tabs with reversible multi-touch QWERTY/Symbols/Nav keyboard + glass trackpad & mouse buttons via `/dev/uinput`, plus Apps, Windows, GPU-rendered **Vitals**, and built-in **System** settings tabs), and `thorch-plasma-keyboard` (`6.8.4`) with the 9-key Thorch utility row (`123`/`Ctrl`/`Alt`/`Space`/`Nav↔ABC`/`Swap Screen`/`Settings`/`Hide`/`Enter`), sticky modifier chord forwarding, native PM8550B LRA key-tap haptics, and theme-adaptive palette.
 - **Themes & Accents (`thorch-themectl`)**: Unified **Slate Dark**, **Paper Light**, and **OLED Black** themes with customizable accent colors synced across Plasma, GTK3/GTK4, Bottom Shell, Thorch Tools, Firstboot, Keyboard, and joystick RGB LEDs.
 
 Control screens and virtual keyboard routing with `thorch-screenctl`:
@@ -13,7 +13,7 @@ thorch-screenctl status
 thorch-screenctl bottom toggle        # Disables/enables DSI-1 panel + bottom_touchscreen
 thorch-screenctl top off              # Turn upper panel off
 thorch-screenctl docked auto          # Promote external DP/HDMI, sleep internal panels
-thorch-screenctl keyboard top|bottom|auto
+thorch-screenctl keyboard top|bottom|auto|opposite
 thorch-run-bottom <command> [args...] # Launch app moved to DSI-1
 ```
 
@@ -34,7 +34,8 @@ Global shortcuts (`thorch-action-{move-top,move-bottom,swap-window,toggle-bottom
 
 ## Power, Thermal, Audio & USB Gadget
 
-- **Hardware settings**: `thorch-hardwarectl`, **Thorch Tools**, and the **Thorch Hardware** System Settings KCM manage performance presets (`Eco`/`Balanced`/`Performance`/`Max`), `scx_lavd` scheduler toggle, CPU/GPU governors, fan curves, and RGB LEDs.
+- **Hardware settings**: `thorch-hardwarectl`, **Thorch Tools**, and the **Thorch Hardware** System Settings KCM manage performance presets (`Eco`/`Balanced`/`Performance`/`Max`), `scx_lavd` scheduler toggle, CPU/GPU governors, fan curves, RGB LEDs, and LRA click haptics (`THORCH_HAPTICS_CLICKS` / `THORCH_HAPTICS_STRENGTH`).
+- **LRA Haptics (`pm8550b_hv_haptics`)**: `/usr/lib/udev/rules.d/90-thorch-haptics.rules` exposes `/dev/input/thorch-haptics` (`qcom-hv-haptics`, 1300 mV LRA with active closed-loop braking) to the desktop session. Click feedback (Bottom Shell controls/sliders, Laptop Trackpad clicks & scroll detents, and Controller Desktop Mouse clicks via `thorch-inputd`) is configurable or disableable in **Hardware Settings → Haptics** and the Bottom Shell **System** / **Keyboard** settings. Keyboard tap vibration and strength (`Light`/`Medium`/`Strong`) for both `thorch-plasma-keyboard` and the Bottom Shell Laptop keyboard are configurable or disableable in **Keyboard Settings** (`kcm_plasmakeyboard`).
 - **Fan control**: `thorch-fancontrol` uses a 3 °C downward temperature hysteresis, powers off the 5 V fan boost rail at idle (`pwm1_enable=3`), excludes PMIC/battery thermal zones, and sets `pwm1_sleep_charging` (`THORCH_FAN_SLEEP_CHARGING_PWM=64`).
 - **Speaker EQ**: PipeWire loads a SM8550 biquad EQ node (`thorch_speaker_eq`) in `91-thorch-speaker-eq.conf` as a WirePlumber 0.5 Smart Filter attached directly to the internal speaker sink, keeping `@DEFAULT_SINK@` on the real hardware sink for 1:1 volume control and automatic Bluetooth/USB/headphone switching.
 - **Suspend (`s2idle`) & Low Battery**: `cpuidle/state1` and `usb_role` are managed across suspend/resume via `/usr/lib/systemd/system-sleep/thorch-{cpuidle-state1,usb-role}`. UPower cleanly powers off at `3%` battery to prevent brownouts.

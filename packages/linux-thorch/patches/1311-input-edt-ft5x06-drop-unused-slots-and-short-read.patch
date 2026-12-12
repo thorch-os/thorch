@@ -1,0 +1,134 @@
+From: Thorch contributors <jaewun@users.noreply.github.com>
+Subject: [PATCH] input: edt-ft5x06: drop unused MT slots and short-read no-bulk frames
+
+On AYN Thor's lower FT5452 touchscreen (`i2c_hub_3` at 100 kHz with
+`no-regmap-bulk-read`), reading all 33 bytes via single-byte I2C transactions
+takes ~15-25 ms per IRQ, frequently tearing across scan frames on rapid or
+multi-finger lifts and missing `TOUCH_EVENT_UP`. Because edt-ft5x06 initializes
+MT slots without `INPUT_MT_DROP_UNUSED` and calls
+`input_mt_report_pointer_emulation()` instead of `input_mt_sync_frame()`, any
+missed lift leaves that slot and `BTN_TOUCH` permanently stuck down.
+
+Enable `INPUT_MT_DROP_UNUSED` with `input_mt_sync_frame()`, release active
+slots cleanly when `edt,retain-power-in-suspend` skips suspend poweroff, and
+for `no-regmap-bulk-read` non-M06 controllers read `TD_STATUS` (reg 0x02) first
+and only fetch the 4 active coordinate bytes per contact (stopping once
+`TD_STATUS` active contacts are found, and reading just 1 byte on full lift).
+---
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -327,6 +327,66 @@
+ 	return 0;
+ }
+ 
++static int edt_read_no_bulk_points(struct edt_ft5x06_ts_data *tsdata,
++				   u8 *rdbuf)
++{
++	u8 td_status = 0;
++	unsigned int n_points;
++	unsigned int active_found = 0;
++	int i, error;
++
++	/* Pre-mark every slot as RESERVED so unread slots are skipped cleanly */
++	for (i = 0; i < tsdata->max_support_points; i++)
++		rdbuf[i * tsdata->point_len + tsdata->tdata_offset] =
++			TOUCH_EVENT_RESERVED << 6;
++
++	/*
++	 * Register 0x02 (TD_STATUS) holds the active contact count on
++	 * FocalTech M09/M12/EV_FT/GENERIC_FT controllers. Reading it first
++	 * avoids 32 unnecessary 1-byte I2C transactions on finger-up and
++	 * skips unused trailing bytes (buf[4..5]) on active touches.
++	 */
++	error = edt_bulk_read(tsdata->regmap, 0x02, &td_status, 1);
++	if (error)
++		return error;
++
++	n_points = td_status & 0x0f;
++	if (n_points > tsdata->max_support_points)
++		return -EAGAIN;
++
++	if (n_points == 0)
++		return 0;
++
++	for (i = 0; i < tsdata->max_support_points; i++) {
++		unsigned int base = i * tsdata->point_len + tsdata->tdata_offset;
++		u8 *buf = &rdbuf[base];
++		int type;
++
++		error = edt_bulk_read(tsdata->regmap, tsdata->tdata_cmd + base,
++				      buf, 1);
++		if (error)
++			return error;
++
++		type = buf[0] >> 6;
++		if (type == TOUCH_EVENT_RESERVED)
++			continue;
++
++		error = edt_bulk_read(tsdata->regmap,
++				      tsdata->tdata_cmd + base + 1,
++				      buf + 1, 3);
++		if (error)
++			return error;
++
++		if (type != TOUCH_EVENT_UP) {
++			active_found++;
++			if (active_found >= n_points)
++				break;
++		}
++	}
++
++	return 0;
++}
++
+ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
+ {
+ 	struct edt_ft5x06_ts_data *tsdata = dev_id;
+@@ -336,7 +396,11 @@
+ 	int error;
+ 
+ 	memset(rdbuf, 0, sizeof(rdbuf));
+-	if(tsdata->no_regmap_bulk_read) {
++	if (tsdata->no_regmap_bulk_read && tsdata->version != EDT_M06) {
++		error = edt_read_no_bulk_points(tsdata, rdbuf);
++		if (error == -EAGAIN)
++			goto out;
++	} else if (tsdata->no_regmap_bulk_read) {
+ 		error = edt_bulk_read(tsdata->regmap, tsdata->tdata_cmd, rdbuf,
+ 					tsdata->tdata_len);
+ 	} else {
+@@ -378,7 +442,7 @@
+ 					       x, y, true);
+ 	}
+ 
+-	input_mt_report_pointer_emulation(tsdata->input, true);
++	input_mt_sync_frame(tsdata->input);
+ 	input_sync(tsdata->input);
+ 
+ out:
+@@ -1350,7 +1414,7 @@
+ 	touchscreen_parse_properties(input, true, &tsdata->prop);
+ 
+ 	error = input_mt_init_slots(input, tsdata->max_support_points,
+-				    INPUT_MT_DIRECT);
++				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
+ 	if (error) {
+ 		dev_err(&client->dev, "Unable to init MT slots.\n");
+ 		return error;
+@@ -1398,7 +1462,15 @@
+ 	struct gpio_desc *reset_gpio = tsdata->reset_gpio;
+ 	int ret;
+ 
+-	if (device_may_wakeup(dev) || tsdata->retain_power_in_suspend)
++	if (tsdata->retain_power_in_suspend) {
++		disable_irq(tsdata->client->irq);
++		input_mt_sync_frame(tsdata->input);
++		input_sync(tsdata->input);
++		enable_irq(tsdata->client->irq);
++		return 0;
++	}
++
++	if (device_may_wakeup(dev))
+ 		return 0;
+ 
+ 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)

@@ -204,6 +204,30 @@ assert d["gpu_min_mhz"] == 295
 assert d["gpu_max_mhz"] == 615
 assert 3187200 in d["cpu_available_khz"]["policy7"]
 assert 680 in d["gpu_available_mhz"]
+assert d["haptics_clicks"] == "1"
+assert d["haptics_clicks_enabled"] is True
+assert d["haptics_strength"] == "medium"
+PY
+
+run_ctl set haptics-clicks off
+grep -qx 'THORCH_HAPTICS_CLICKS=0' "${tmp}/hardware.conf" || fail "haptics-clicks off did not persist"
+run_ctl set haptics-strength strong
+grep -qx 'THORCH_HAPTICS_STRENGTH=strong' "${tmp}/hardware.conf" || fail "haptics-strength strong did not persist"
+run_ctl set haptics-state on light
+grep -qx 'THORCH_HAPTICS_CLICKS=1' "${tmp}/hardware.conf" || fail "haptics-state on did not persist"
+grep -qx 'THORCH_HAPTICS_STRENGTH=light' "${tmp}/hardware.conf" || fail "haptics-state light did not persist"
+
+haptics_status="$(run_ctl status)"
+grep -q '^haptics_clicks: 1$' <<< "${haptics_status}" || fail "status did not report haptics_clicks"
+grep -q '^haptics_strength: light$' <<< "${haptics_status}" || fail "status did not report haptics_strength"
+
+haptics_json="$(run_ctl status-json)"
+python - "${haptics_json}" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["haptics_clicks"] == "1"
+assert d["haptics_clicks_enabled"] is True
+assert d["haptics_strength"] == "light"
 PY
 
 printf 'ok\n'
