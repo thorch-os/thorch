@@ -218,4 +218,29 @@ int_out="$(
 [[ "$(jq -r '.interrupted' <<<"${int_out}")" == "true" ]] || fail "interrupted update not detected: ${int_out}"
 [[ "$(jq -r '.exit_code' <<<"${int_out}")" == "-1" ]] || fail "interrupted update exit_code != -1: ${int_out}"
 
+# Test 7: Detached runner helper avoids systemd ExecStart $VAR/%specifier expansion
+runner_bin="${upd_pkg}/usr/lib/thorch/thorch-update-runner"
+[[ -x "${runner_bin}" ]] || fail "thorch-update-runner must exist and be executable"
+if grep -Fq '/bin/bash -c' "${upd_cli}"; then
+  fail "thorch-update must not pass inline /bin/bash -c snippets to systemd-run"
+fi
+runner_state="${tmp}/runner.state"
+runner_pacman="${tmp}/runner-pacman"
+cat > "${runner_pacman}" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "${RUNNER_ARGS_LOG}"
+exit "${RUNNER_EXIT_CODE:-0}"
+EOF
+chmod +x "${runner_pacman}"
+RUNNER_ARGS_LOG="${tmp}/runner.args" RUNNER_EXIT_CODE=0 \
+  "${runner_bin}" "${runner_pacman}" "${tmp}/pacman.conf" "${runner_state}"
+[[ "$(cat "${runner_state}")" == "0" ]] || fail "runner did not record exit 0"
+grep -Fq -- "--config ${tmp}/pacman.conf -Syu --noconfirm --noprogressbar" "${tmp}/runner.args" ||
+  fail "runner passed unexpected pacman args: $(cat "${tmp}/runner.args")"
+rc=0
+RUNNER_ARGS_LOG="${tmp}/runner.args" RUNNER_EXIT_CODE=42 \
+  "${runner_bin}" "${runner_pacman}" "${tmp}/pacman.conf" "${runner_state}" || rc=$?
+[[ "${rc}" -eq 42 ]] || fail "runner did not propagate non-zero exit code (got ${rc})"
+[[ "$(cat "${runner_state}")" == "42" ]] || fail "runner did not record non-zero exit code"
+
 printf 'thorch ota update & channel checks passed\n'

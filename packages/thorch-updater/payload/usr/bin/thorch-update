@@ -12,6 +12,7 @@ set -euo pipefail
 if [[ "${EUID}" -eq 0 ]]; then
   _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
   SELF="/usr/bin/thorch-update"
+  RUNNER_BIN="/usr/lib/thorch/thorch-update-runner"
   PACMAN_BIN="/usr/bin/pacman"
   CHANNEL_BIN="/usr/bin/thorch-channel"
   UPDATE_RUN_DIR="/run/thorch"
@@ -27,6 +28,7 @@ if [[ "${EUID}" -eq 0 ]]; then
 else
   _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
   SELF="${THORCH_UPDATE_SELF:-/usr/bin/thorch-update}"
+  RUNNER_BIN="${THORCH_UPDATE_RUNNER:-/usr/lib/thorch/thorch-update-runner}"
   PACMAN_BIN="${THORCH_PACMAN_BIN:-/usr/bin/pacman}"
   CHANNEL_BIN="${THORCH_CHANNEL_BIN:-/usr/bin/thorch-channel}"
   UPDATE_RUN_DIR="${THORCH_UPDATE_RUN_DIR:-/run/thorch}"
@@ -310,7 +312,8 @@ do_apply() {
     return 0
   fi
 
-  # Pass binary/config/state paths as positional args (never shell-interpolated).
+  # Invoke a standalone helper script so systemd ExecStart never performs
+  # $VAR or %specifier expansion on inline shell snippets.
   systemd-run --quiet --collect --unit "${UNIT}" \
     --property "StandardOutput=append:${LOG_FILE}" \
     --property "StandardError=inherit" \
@@ -319,16 +322,7 @@ do_apply() {
       --who=thorch-update \
       --why="Installing Thorch OS system updates" \
       --mode=block \
-      /bin/bash -c '
-        set -uo pipefail
-        pacman_bin="$1"
-        pacman_conf="$2"
-        state_file="$3"
-        "${pacman_bin}" --config "${pacman_conf}" -Syu --noconfirm --noprogressbar
-        rc=$?
-        printf "%d\n" "${rc}" > "${state_file}.tmp" && mv -f "${state_file}.tmp" "${state_file}"
-        exit "${rc}"
-      ' thorch-update-runner "${PACMAN_BIN}" "${PACMAN_CONF}" "${STATE_FILE}" || {
+      "${RUNNER_BIN}" "${PACMAN_BIN}" "${PACMAN_CONF}" "${STATE_FILE}" || {
         printf '1\n' > "${STATE_FILE}.tmp"
         mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
         die "failed to launch detached systemd update unit"

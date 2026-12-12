@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Detached runner executed under systemd-run + systemd-inhibit by thorch-update --apply.
+# Kept as a standalone script so systemd ExecStart never performs $VAR/%specifier expansion.
+set -uo pipefail
+
+if [[ "$#" -ne 3 ]]; then
+  printf 'usage: thorch-update-runner <pacman_bin> <pacman_conf> <state_file>\n' >&2
+  exit 2
+fi
+
+pacman_bin="$1"
+pacman_conf="$2"
+state_file="$3"
+
+"${pacman_bin}" --config "${pacman_conf}" -Syu --noconfirm --noprogressbar
+rc=$?
+printf '%d\n' "${rc}" > "${state_file}.tmp" && mv -f "${state_file}.tmp" "${state_file}"
+exit "${rc}"
