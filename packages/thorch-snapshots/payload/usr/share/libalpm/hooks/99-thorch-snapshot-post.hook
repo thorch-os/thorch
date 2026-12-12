@@ -1,0 +1,12 @@
+# Runs after 90-linux-thorch.hook and 95-thorch-openabl.hook so /boot is deployed.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = thorch: finalizing snapshot metadata and reboot status...
+When = PostTransaction
+Exec = /usr/bin/thorch-snapshot-post

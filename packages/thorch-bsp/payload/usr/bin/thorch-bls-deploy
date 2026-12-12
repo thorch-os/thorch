@@ -9,6 +9,7 @@ ROOT_PARTUUID="${ROOT_PARTUUID:-}"
 ROOT_FSTYPE="${ROOT_FSTYPE:-}"
 ROOT_FLAGS="${ROOT_FLAGS:-}"
 DTB_DEFAULT="${THORCH_DTB_DEFAULT:-qcs8550-ayn-thor.dtb}"
+STAGE_SUFFIX="${THORCH_BLS_STAGE_SUFFIX:-}"
 MARGIN=$((8 * 1024 * 1024))
 
 say() { echo "thorch-bls-deploy: $*"; }
@@ -33,7 +34,9 @@ sanitize_kernel_rootflags() {
     case "${opt}" in
       # init/do_mounts.c passes rootflags= directly to vfs_parse_fs_param();
       # per-mount VFS/userspace options cause -EINVAL (root mount panic).
-      rw|ro|noatime|atime|relatime|norelatime|strictatime|nostrictatime|nodiratime|diratime|lazytime|nolazytime|nosuid|suid|nodev|dev|noexec|exec|defaults|auto|noauto|user|nouser|async|sync|dirsync|mand|nomand|iversion|noiversion|_netdev|nofail|seclabel|x-*)
+      # Also strip subvol=/subvolid= so Btrfs always boots its default subvolume
+      # (required for atomic rollback via btrfs subvolume set-default).
+      rw|ro|noatime|atime|relatime|norelatime|strictatime|nostrictatime|nodiratime|diratime|lazytime|nolazytime|nosuid|suid|nodev|dev|noexec|exec|defaults|auto|noauto|user|nouser|async|sync|dirsync|mand|nomand|iversion|noiversion|_netdev|nofail|seclabel|x-*|subvol=*|subvolid=*)
         continue
         ;;
     esac
@@ -147,6 +150,38 @@ rm -f "${BOOT_DIR}"/Image*.tmp "${BOOT_DIR}"/dtbs/*.tmp \
   "${BOOT_DIR}"/loader/*.tmp "${BOOT_DIR}"/loader/entries/*.tmp 2>/dev/null || true
 # OpenABL checks /boot/grub before /dtbs; clear any legacy grub directory.
 rm -rf "${BOOT_DIR}/boot/grub"
+
+if [[ -n "${STAGE_SUFFIX}" ]]; then
+  [[ "${STAGE_SUFFIX}" =~ ^\.[A-Za-z0-9_-]+$ ]] ||
+    die "invalid THORCH_BLS_STAGE_SUFFIX: ${STAGE_SUFFIX}"
+  # Staging mode for atomic rollback: write <target><STAGE_SUFFIX> without
+  # mutating live /Image, /Image.bak, or pruning active DTBs before commit.
+  # Budget for both Image.new and a post-commit Image.bak.tmp backup copy.
+  need="$(stat -c%s "${image_src}")"
+  if [[ -f "${BOOT_DIR}/Image" ]]; then
+    need=$((need + $(stat -c%s "${BOOT_DIR}/Image")))
+  else
+    need=$((need * 2))
+  fi
+  avail="$(df -B1 --output=avail "${BOOT_DIR}" | tail -n1 | tr -d ' ')"
+  (( need + MARGIN <= avail )) ||
+    die "${BOOT_DIR} needs $(((need + MARGIN) >> 20)) MiB free for staging, has $((avail >> 20)) MiB"
+
+  mkdir -p "${BOOT_DIR}/dtbs" "${BOOT_DIR}/loader/entries"
+  put_fat "${image_src}" "${BOOT_DIR}/Image${STAGE_SUFFIX}"
+  for d in "${dtbs[@]}"; do
+    base="$(basename "${d}")"
+    put_fat "${d}" "${BOOT_DIR}/dtbs/${base}${STAGE_SUFFIX}"
+  done
+  put_fat "${tmp}/thorch.conf" "${BOOT_DIR}/loader/entries/thorch.conf${STAGE_SUFFIX}"
+  if [[ -f "${BOOT_DIR}/Image.bak" ]] || { [[ -f "${BOOT_DIR}/Image" ]] && ! same_file "${image_src}" "${BOOT_DIR}/Image"; }; then
+    put_fat "${tmp}/thorch-previous.conf" "${BOOT_DIR}/loader/entries/thorch-previous.conf${STAGE_SUFFIX}"
+  fi
+  put_fat "${tmp}/loader.conf" "${BOOT_DIR}/loader/loader.conf${STAGE_SUFFIX}"
+  sync
+  say "staged BLS boot payload (${kver}) with suffix ${STAGE_SUFFIX}"
+  exit 0
+fi
 
 image_new=1
 same_file "${image_src}" "${BOOT_DIR}/Image" && image_new=0

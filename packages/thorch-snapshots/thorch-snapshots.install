@@ -1,0 +1,7 @@
+post_install() {
+  systemctl preset thorch-rollback-repair.service >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+  systemctl preset thorch-rollback-repair.service >/dev/null 2>&1 || true
+}

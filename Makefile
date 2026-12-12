@@ -4,7 +4,7 @@ IMAGE ?= output/thorch-arch-aarch64.img
 DEVICE ?=
 THORCH_CONFIG ?= config/thorch.conf
 ROCKNIX_REF ?= $(shell bash -c 'source "$(THORCH_CONFIG)" >/dev/null 2>&1; printf "%s" "$$ROCKNIX_REF"')
-THORCH_SUDO_ENV := THORCH_USER,THORCH_PASSWORD,THORCH_ENABLE_SSH,THORCH_IMAGE_SIZE,THORCH_IMAGE_AUTO_HEADROOM,THORCH_ROOT_FSTYPE,THORCH_BTRFS_MOUNT_OPTIONS,THORCH_USER_CACHE_TMPFS_SIZE,THORCH_BOOT_SIZE,THORCH_BOOT_LABEL,THORCH_ROOT_LABEL,THORCH_DEFAULT_SESSION,THORCH_IMAGE_PACKAGES,THORCH_BUILD_DIR,THORCH_ROOTFS_RUNNER,THORCH_OUTPUT_DIR,THORCH_LOCAL_REPO_DIR,THORCH_ROCKNIX_DIR,THORCH_KERNEL_OUT_DIR,THORCH_KERNEL_REPO,THORCH_KERNEL_REF,THORCH_KERNEL_TARBALL_URL,THORCH_KERNEL_TARBALL_SHA256,THORCH_KERNEL_CONFIG,THORCH_KERNEL_CONFIG_FRAGMENT,THORCH_KERNEL_PATCH_DIRS,THORCH_KERNEL_DTS_DIR,THORCH_KERNEL_DTS_PATCH_DIRS,THORCH_KERNEL_SOURCE_DIR,THORCH_KERNEL_BUILD_DIR,THORCH_KERNEL_CROSS_COMPILE,THORCH_KERNEL_JOBS,THORCH_PACKAGE_JOBS,FEX_NINJA_JOBS,ROCKNIX_REF,ROCKNIX_REPO,ALARM_ROOTFS_URL,ALARM_ROOTFS_SIG_URL,ALARM_ROOTFS_SHA256,ALARM_ROOTFS_SIGNING_KEYS,ALARM_ROOTFS_KEYRING_URL,ALARM_ROOTFS_KEYSERVER,ALARM_ROOTFS_KEY_FETCH_TIMEOUT,ALARM_MIRRORS,ALARM_MIRROR,THORCH_DISTCC,THORCH_DISTCC_PORT
+THORCH_SUDO_ENV := THORCH_USER,THORCH_PASSWORD,THORCH_ENABLE_SSH,THORCH_SOC,THORCH_IMAGE_SIZE,THORCH_IMAGE_AUTO_HEADROOM,THORCH_ROOT_FSTYPE,THORCH_BTRFS_MOUNT_OPTIONS,THORCH_USER_CACHE_TMPFS_SIZE,THORCH_BOOT_SIZE,THORCH_BOOT_LABEL,THORCH_ROOT_LABEL,THORCH_DEFAULT_SESSION,THORCH_IMAGE_PACKAGES,THORCH_BUILD_DIR,THORCH_ROOTFS_RUNNER,THORCH_OUTPUT_DIR,THORCH_LOCAL_REPO_DIR,THORCH_ROCKNIX_DIR,THORCH_KERNEL_OUT_DIR,THORCH_KERNEL_REPO,THORCH_KERNEL_REF,THORCH_KERNEL_TARBALL_URL,THORCH_KERNEL_TARBALL_SHA256,THORCH_KERNEL_CONFIG,THORCH_KERNEL_CONFIG_FRAGMENT,THORCH_KERNEL_PATCH_DIRS,THORCH_KERNEL_DTS_DIR,THORCH_KERNEL_DTS_PATCH_DIRS,THORCH_KERNEL_SOURCE_DIR,THORCH_KERNEL_BUILD_DIR,THORCH_KERNEL_CROSS_COMPILE,THORCH_KERNEL_JOBS,THORCH_PACKAGE_JOBS,FEX_NINJA_JOBS,ROCKNIX_REF,ROCKNIX_REPO,ALARM_ROOTFS_URL,ALARM_ROOTFS_SIG_URL,ALARM_ROOTFS_SHA256,ALARM_ROOTFS_SIGNING_KEYS,ALARM_ROOTFS_KEYRING_URL,ALARM_ROOTFS_KEYSERVER,ALARM_ROOTFS_KEY_FETCH_TIMEOUT,ALARM_MIRRORS,ALARM_MIRROR,THORCH_DISTCC,THORCH_DISTCC_PORT,THORCH_REPO_URL,THORCH_REPO_CHANNEL,THORCH_REPO_SIGLEVEL,THORCH_REPO_GPG_KEY,THORCH_REPO_PUBKEY,THORCH_REPO_RCLONE_REMOTE,THORCH_BASE_URL,THORCH_BASE_SNAPSHOT,THORCH_BASE_RCLONE_REMOTE
 THORCH_SUDO := sudo --preserve-env=$(THORCH_SUDO_ENV)
 
 comma := ,
@@ -34,7 +34,7 @@ endif
 
 docker-audit docker-check docker-test docker-test-rust: THORCH_DOCKER_FIX_OWNERSHIP=0
 
-.PHONY: help doctor ci audit sync kernel packages packages-userspace build fast nightly test test-rust check write clean docker-image-build docker-image-pull docker-shell
+.PHONY: help doctor ci audit sync kernel packages packages-userspace build fast nightly test test-rust check write clean docker-image-build docker-image-pull docker-shell publish-repo publish-repo-shared publish-repo-soc serve-repo snapshot-base
 
 help:
 	@printf '%s\n' \
@@ -56,6 +56,11 @@ help:
 	  '  make test-rust                    Run Rust component unit tests' \
 	  '  make check [IMAGE=...]            Validate a raw image or block device' \
 	  '  make write DEVICE=/dev/sdX        Write IMAGE to removable media' \
+	  '  make publish-repo                 Sign and publish all scopes to R2' \
+	  '  make publish-repo-shared          Sign and publish [thorch-shared] to R2' \
+	  '  make publish-repo-soc             Sign and publish [thorch-<soc>] to R2' \
+	  '  make serve-repo                   Serve local packages on HTTP :8000 for LAN testing' \
+	  '  make snapshot-base                Harvest and publish a frozen [thorch-base] snapshot' \
 	  '  make audit                        Run release/source checks' \
 	  '  make clean                        Remove generated build/output artifacts'
 
@@ -137,6 +142,21 @@ write:
 	@test -n "$(DEVICE)" || { echo 'DEVICE is required, for example DEVICE=/dev/sdX'; exit 2; }
 	./scripts/check-thorch-image.sh "$(IMAGE)"
 	$(THORCH_SUDO) ./scripts/write-image.sh "$(IMAGE)" "$(DEVICE)"
+
+publish-repo:
+	./scripts/publish-repo.sh --scope all
+
+publish-repo-shared:
+	./scripts/publish-repo.sh --scope shared
+
+publish-repo-soc:
+	./scripts/publish-repo.sh --scope soc
+
+serve-repo:
+	./scripts/publish-repo.sh --scope all --serve --unsigned
+
+snapshot-base:
+	$(THORCH_SUDO) ./scripts/snapshot-base.sh
 
 clean:
 	sudo rm -rf build output

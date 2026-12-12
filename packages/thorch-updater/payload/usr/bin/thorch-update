@@ -1,0 +1,465 @@
+#!/usr/bin/env bash
+# thorch-update — handheld-safe OTA system updater for Thorch.
+#   thorch-update                   interactive terminal update (re-execs via pkexec)
+#   thorch-update --check [--json]  check updates in a throwaway dbpath (never mutates /var/lib/pacman/sync)
+#   thorch-update --apply [--force] run pacman -Syu detached under systemd-run + systemd-inhibit
+#   thorch-update --status [--json] report active/finished update status and capped log tail
+#   thorch-update --follow          tail the live update log until completion
+set -euo pipefail
+
+# When running as root, ignore test-override path/binary env vars so
+# env-preserving invocations (e.g. sudo -E) cannot redirect privileged commands.
+if [[ "${EUID}" -eq 0 ]]; then
+  _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
+  SELF="/usr/bin/thorch-update"
+  PACMAN_BIN="/usr/bin/pacman"
+  CHANNEL_BIN="/usr/bin/thorch-channel"
+  UPDATE_RUN_DIR="/run/thorch"
+  PACMAN_LOCAL_DIR="/var/lib/pacman/local"
+  PACMAN_DB_LOCK="/var/lib/pacman/db.lck"
+  PACMAN_CONF="/etc/pacman.conf"
+  POWER_SUPPLY_DIR="/sys/class/power_supply"
+  TEST_MODE=""
+  TEST_UNIT_RUNNING=""
+  TEST_EPOCH=""
+  TEST_YEAR=""
+  MIN_BATTERY_PCT=15
+else
+  _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+  SELF="${THORCH_UPDATE_SELF:-/usr/bin/thorch-update}"
+  PACMAN_BIN="${THORCH_PACMAN_BIN:-/usr/bin/pacman}"
+  CHANNEL_BIN="${THORCH_CHANNEL_BIN:-/usr/bin/thorch-channel}"
+  UPDATE_RUN_DIR="${THORCH_UPDATE_RUN_DIR:-/run/thorch}"
+  PACMAN_LOCAL_DIR="${THORCH_PACMAN_LOCAL_DIR:-/var/lib/pacman/local}"
+  PACMAN_DB_LOCK="${THORCH_PACMAN_DB_LOCK:-/var/lib/pacman/db.lck}"
+  PACMAN_CONF="${THORCH_PACMAN_CONF:-/etc/pacman.conf}"
+  POWER_SUPPLY_DIR="${THORCH_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+  TEST_MODE="${THORCH_UPDATE_TEST_MODE:-}"
+  TEST_UNIT_RUNNING="${THORCH_TEST_UNIT_RUNNING:-}"
+  TEST_EPOCH="${THORCH_TEST_EPOCH:-}"
+  TEST_YEAR="${THORCH_TEST_YEAR:-}"
+  MIN_BATTERY_PCT="${THORCH_UPDATE_MIN_BATTERY_PCT:-15}"
+  [[ "${MIN_BATTERY_PCT}" =~ ^[0-9]+$ ]] || MIN_BATTERY_PCT=15
+fi
+
+if [[ -r "${_snap_lib}" ]]; then
+  # shellcheck source=../../../../thorch-snapshots/payload/usr/lib/thorch/snapshot-lib.sh
+  source "${_snap_lib}"
+fi
+
+UNIT="thorch-update"
+CHECK_DB="${UPDATE_RUN_DIR}/update-check-db"
+CHECK_LOCK="${UPDATE_RUN_DIR}/update-check.lock"
+OTA_LOCK_FILE="${UPDATE_RUN_DIR}/ota.lock"
+LOG_FILE="${UPDATE_RUN_DIR}/update.log"
+STATE_FILE="${UPDATE_RUN_DIR}/update.state"
+# Thorch GPG master key creation epoch (2026-12-12 UTC); clocks earlier than
+# this fail GPG signature verification with opaque "key created in the future".
+MIN_VALID_EPOCH=1797040000
+LOG_TAIL_LINES=200
+
+die() { printf 'thorch-update: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  thorch-update [--force]
+  thorch-update --check [--json]
+  thorch-update --apply [--force]
+  thorch-update --status [--json]
+  thorch-update --follow
+EOF
+}
+
+unit_running() {
+  if [[ -n "${TEST_UNIT_RUNNING}" ]]; then
+    [[ "${TEST_UNIT_RUNNING}" == "1" ]]
+    return
+  fi
+  local st
+  st="$(systemctl is-active "${UNIT}.service" 2>/dev/null || true)"
+  [[ "${st}" == "active" || "${st}" == "activating" || "${st}" == "deactivating" ]]
+}
+
+check_clock_sanity() {
+  local now_epoch now_year
+  if [[ -n "${TEST_YEAR}" ]]; then
+    now_year="${TEST_YEAR}"
+    if [[ "${now_year}" =~ ^[0-9]+$ ]] && (( now_year < 2026 )); then
+      printf 'System clock appears unsynced (%s). Connect to Wi-Fi and wait for NTP time sync before updating.\n' "${now_year}"
+      return 1
+    fi
+    return 0
+  fi
+  now_epoch="${TEST_EPOCH:-$(date -u +%s)}"
+  if [[ "${now_epoch}" =~ ^[0-9]+$ ]] && (( now_epoch < MIN_VALID_EPOCH )); then
+    printf 'System clock appears unsynced (%s). Connect to Wi-Fi and wait for NTP time sync before updating.\n' "$(date -u -d "@${now_epoch}" +%Y-%m-%d 2>/dev/null || printf '%s' "${now_epoch}")"
+    return 1
+  fi
+  return 0
+}
+
+check_battery_guard() {
+  local force="$1" ps type scope status cap
+  [[ "${force}" -eq 1 ]] && return 0
+  [[ -d "${POWER_SUPPLY_DIR}" ]] || return 0
+  shopt -s nullglob
+  for ps in "${POWER_SUPPLY_DIR}"/*; do
+    [[ -r "${ps}/type" && -r "${ps}/capacity" ]] || continue
+    type="$(tr -d '[:space:]' < "${ps}/type")"
+    [[ "${type}" == "Battery" ]] || continue
+    if [[ -r "${ps}/scope" ]]; then
+      scope="$(tr -d '[:space:]' < "${ps}/scope" 2>/dev/null || true)"
+      [[ "${scope}" == "Device" ]] && continue
+    fi
+    status="$(tr -d '[:space:]' < "${ps}/status" 2>/dev/null || true)"
+    cap="$(tr -d '[:space:]' < "${ps}/capacity" 2>/dev/null || true)"
+    if [[ "${status}" == "Discharging" && "${cap}" =~ ^[0-9]+$ ]] && (( cap < MIN_BATTERY_PCT )); then
+      shopt -u nullglob
+      die "battery is at ${cap}% and discharging (minimum ${MIN_BATTERY_PCT}%). Plug in a charger or pass --force."
+    fi
+  done
+  shopt -u nullglob
+  return 0
+}
+
+channel_json() {
+  if [[ -x "${CHANNEL_BIN}" ]]; then
+    "${CHANNEL_BIN}" status --json 2>/dev/null && return 0
+  fi
+  printf '{"soc":"sm8550","channel":"nightly","base_mode":"rolling","base_snapshot":"0","repo_url":"","base_url":""}\n'
+}
+
+is_reboot_required() {
+  if declare -F snap_reboot_required >/dev/null 2>&1; then
+    snap_reboot_required && return 0
+  fi
+  [[ -f "${UPDATE_RUN_DIR}/reboot-required" ]]
+}
+
+is_rollback_pending() {
+  if declare -F snap_rollback_pending >/dev/null 2>&1; then
+    snap_rollback_pending && return 0
+  fi
+  return 1
+}
+
+check_err_file=""
+cleanup_check_err() {
+  if [[ -n "${check_err_file}" ]]; then
+    rm -f "${check_err_file}"
+  fi
+}
+
+emit_check_error() {
+  local json="$1" msg="$2"
+  cleanup_check_err
+  if [[ "${json}" -eq 1 ]]; then
+    jq -n --arg error "${msg}" '{ok: false, error: $error, updates: []}'
+    exit 1
+  fi
+  die "${msg}"
+}
+
+do_check() {
+  local json="$1"
+  mkdir -p "${UPDATE_RUN_DIR}"
+  chmod 0755 "${UPDATE_RUN_DIR}"
+  exec 9>"${CHECK_LOCK}"
+  if ! flock -n 9; then
+    emit_check_error "${json}" "Already checking for updates — try again in a moment."
+  fi
+  if unit_running; then
+    emit_check_error "${json}" "An update is currently running."
+  fi
+
+  local clock_err=""
+  if ! clock_err="$(check_clock_sanity)"; then
+    emit_check_error "${json}" "${clock_err}"
+  fi
+
+  # Create throwaway DB directory with 0755 so pacman's DownloadUser=alpm can
+  # traverse sync/ while never touching /var/lib/pacman/sync. Wipe stale sync
+  # DBs so switching channels (e.g. nightly -> stable) never hits HTTP 304.
+  mkdir -p -m 0755 "${CHECK_DB}" "${CHECK_DB}/sync"
+  chmod 0755 "${CHECK_DB}" "${CHECK_DB}/sync"
+  rm -rf "${CHECK_DB:?}/sync"/*
+  ln -sfn "${PACMAN_LOCAL_DIR}" "${CHECK_DB}/local"
+  rm -f "${CHECK_DB}/db.lck"
+
+  check_err_file="$(mktemp "${UPDATE_RUN_DIR}/check-err.XXXXXX")"
+  trap cleanup_check_err EXIT
+
+  local sy_out sup_out
+  if ! "${PACMAN_BIN}" --config "${PACMAN_CONF}" -Sy \
+      --dbpath "${CHECK_DB}" --logfile /dev/null --noconfirm >/dev/null 2>"${check_err_file}"; then
+    sy_out="$(tail -n 6 "${check_err_file}" | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//')"
+    emit_check_error "${json}" "Could not refresh package databases: ${sy_out:-network or signature error}"
+  fi
+
+  if ! sup_out="$("${PACMAN_BIN}" --config "${PACMAN_CONF}" -Sup \
+      --dbpath "${CHECK_DB}" --noconfirm --print-format $'THORCH_PKG\t%n\t%v' 2>"${check_err_file}")"; then
+    sy_out="$(tail -n 6 "${check_err_file}" | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//')"
+    emit_check_error "${json}" "Could not resolve updates: ${sy_out:-dependency resolution failed}"
+  fi
+  cleanup_check_err
+
+  local -A local_vers=()
+  local l_name l_ver
+  while read -r l_name l_ver; do
+    [[ -n "${l_name}" ]] && local_vers["${l_name}"]="${l_ver}"
+  done < <("${PACMAN_BIN}" --config "${PACMAN_CONF}" -Q --dbpath "${CHECK_DB}" 2>/dev/null || true)
+
+  local updates_tsv="" tag name latest cur kernel_update=false
+  while IFS=$'\t' read -r tag name latest; do
+    [[ "${tag}" == "THORCH_PKG" && -n "${name}" && -n "${latest}" ]] || continue
+    [[ "${name}" == "linux-thorch" ]] && kernel_update=true
+    cur="${local_vers[${name}]:-}"
+    updates_tsv+="${name}"$'\t'"${cur}"$'\t'"${latest}"$'\n'
+  done <<< "${sup_out}"
+
+  local updates_json="[]"
+  if [[ -n "${updates_tsv}" ]]; then
+    updates_json="$(
+      printf '%s' "${updates_tsv}" | sort -u | jq -R -s '
+        split("\n") | map(select(length > 0)) | map(
+          split("\t") | {
+            name: .[0],
+            current: (if .[1] == "" then null else .[1] end),
+            latest: .[2]
+          }
+        )'
+    )"
+  fi
+
+  local ch_json reboot_req=false rb_pending=false
+  ch_json="$(channel_json)"
+  is_reboot_required && reboot_req=true
+  is_rollback_pending && rb_pending=true
+
+  if [[ "${json}" -eq 1 ]]; then
+    jq -n \
+      --argjson ch "${ch_json}" \
+      --argjson updates "${updates_json}" \
+      --argjson kernel_update "${kernel_update}" \
+      --argjson reboot_required "${reboot_req}" \
+      --argjson rollback_pending "${rb_pending}" \
+      '{
+        ok: true,
+        soc: $ch.soc,
+        channel: $ch.channel,
+        base_mode: $ch.base_mode,
+        base_snapshot: $ch.base_snapshot,
+        kernel_update: $kernel_update,
+        reboot_required: $reboot_required,
+        rollback_pending: $rollback_pending,
+        updates: $updates
+      }'
+  else
+    local count
+    count="$(jq 'length' <<<"${updates_json}")"
+    if [[ "${count}" -eq 0 ]]; then
+      printf 'Thorch is up to date (channel: %s, base: %s).\n' \
+        "$(jq -r '.channel' <<<"${ch_json}")" "$(jq -r '.base_mode' <<<"${ch_json}")"
+    else
+      printf '%s update(s) available:\n' "${count}"
+      jq -r '.[] | "  \(.name): \(.current // "new") -> \(.latest)"' <<<"${updates_json}"
+    fi
+  fi
+}
+
+do_apply() {
+  local force="$1"
+  [[ "${EUID}" -eq 0 || -n "${TEST_MODE}" ]] || die "must run as root"
+
+  mkdir -p "${UPDATE_RUN_DIR}"
+  chmod 0755 "${UPDATE_RUN_DIR}"
+  exec 7>"${OTA_LOCK_FILE}"
+  flock -n 7 || die "another OTA, channel, or rollback operation is currently in progress"
+
+  if unit_running; then
+    die "an update is already running"
+  fi
+  if [[ -e "${PACMAN_DB_LOCK}" ]]; then
+    die "pacman database is locked (${PACMAN_DB_LOCK}); another package operation is running"
+  fi
+  if is_rollback_pending; then
+    die "a rollback is pending reboot; reboot first before installing updates"
+  fi
+
+  local clock_err=""
+  if ! clock_err="$(check_clock_sanity)"; then
+    die "${clock_err}"
+  fi
+  check_battery_guard "${force}"
+
+  : > "${LOG_FILE}"
+  chmod 0644 "${LOG_FILE}"
+  printf 'running\n' > "${STATE_FILE}.tmp"
+  mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
+
+  if [[ -n "${TEST_MODE}" ]]; then
+    local rc=0
+    "${PACMAN_BIN}" --config "${PACMAN_CONF}" -Syu --noconfirm --noprogressbar >> "${LOG_FILE}" 2>&1 || rc=$?
+    printf '%d\n' "${rc}" > "${STATE_FILE}.tmp" && mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
+    do_status 1
+    return 0
+  fi
+
+  # Pass binary/config/state paths as positional args (never shell-interpolated).
+  systemd-run --quiet --collect --unit "${UNIT}" \
+    --property "StandardOutput=append:${LOG_FILE}" \
+    --property "StandardError=inherit" \
+    /usr/bin/systemd-inhibit \
+      --what=sleep:shutdown:idle \
+      --who=thorch-update \
+      --why="Installing Thorch OS system updates" \
+      --mode=block \
+      /bin/bash -c '
+        set -uo pipefail
+        pacman_bin="$1"
+        pacman_conf="$2"
+        state_file="$3"
+        "${pacman_bin}" --config "${pacman_conf}" -Syu --noconfirm --noprogressbar
+        rc=$?
+        printf "%d\n" "${rc}" > "${state_file}.tmp" && mv -f "${state_file}.tmp" "${state_file}"
+        exit "${rc}"
+      ' thorch-update-runner "${PACMAN_BIN}" "${PACMAN_CONF}" "${STATE_FILE}" || {
+        printf '1\n' > "${STATE_FILE}.tmp"
+        mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
+        die "failed to launch detached systemd update unit"
+      }
+  do_status 1
+}
+
+do_status() {
+  local json="$1"
+  local running=false interrupted=false exit_code="null" log_tail="" reboot_req=false rb_pending=false state_val=""
+
+  unit_running && running=true
+  if [[ -r "${STATE_FILE}" ]]; then
+    state_val="$(tr -d '[:space:]' < "${STATE_FILE}")"
+  fi
+
+  if [[ "${running}" == "false" ]]; then
+    if [[ "${state_val}" == "running" ]]; then
+      interrupted=true
+      exit_code="-1"
+    elif [[ "${state_val}" =~ ^-?[0-9]+$ ]]; then
+      exit_code="${state_val}"
+    fi
+  fi
+
+  if [[ -r "${LOG_FILE}" ]]; then
+    log_tail="$(tail -n "${LOG_TAIL_LINES}" "${LOG_FILE}" 2>/dev/null || true)"
+  fi
+  is_reboot_required && reboot_req=true
+  is_rollback_pending && rb_pending=true
+
+  if [[ "${json}" -eq 1 ]]; then
+    jq -n \
+      --argjson running "${running}" \
+      --argjson interrupted "${interrupted}" \
+      --argjson exit_code "${exit_code}" \
+      --argjson reboot_required "${reboot_req}" \
+      --argjson rollback_pending "${rb_pending}" \
+      --arg log "${log_tail}" \
+      '{
+        running: $running,
+        interrupted: $interrupted,
+        exit_code: $exit_code,
+        reboot_required: $reboot_required,
+        rollback_pending: $rollback_pending,
+        log: $log
+      }'
+  else
+    printf 'Running:          %s\n' "${running}"
+    printf 'Exit code:        %s\n' "${exit_code}"
+    printf 'Interrupted:      %s\n' "${interrupted}"
+    printf 'Reboot required:  %s\n' "${reboot_req}"
+    printf 'Rollback pending: %s\n' "${rb_pending}"
+    if [[ -n "${log_tail}" ]]; then
+      printf '\n--- recent log ---\n%s\n' "${log_tail}"
+    fi
+  fi
+}
+
+mode=""
+json=0
+force=0
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --check|--apply|--status|--follow)
+      [[ -z "${mode}" ]] || die "multiple modes specified"
+      mode="$1"
+      shift
+      ;;
+    --json) json=1; shift ;;
+    --force) force=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage; die "unknown argument: $1" ;;
+  esac
+done
+
+case "${mode}" in
+  --check)
+    [[ "${EUID}" -eq 0 || -n "${TEST_MODE}" ]] || emit_check_error "${json}" "must run as root (pkexec thorch-update --check --json)"
+    do_check "${json}"
+    ;;
+  --apply)
+    do_apply "${force}"
+    ;;
+  --status)
+    do_status "${json}"
+    ;;
+  --follow)
+    [[ -f "${LOG_FILE}" ]] || die "no active or recent update log at ${LOG_FILE}"
+    tail -n +"1" -f "${LOG_FILE}" &
+    tail_pid=$!
+    trap 'kill "${tail_pid}" 2>/dev/null || true' EXIT
+    while unit_running; do
+      sleep 1
+    done
+    sleep 0.5
+    kill "${tail_pid}" 2>/dev/null || true
+    ;;
+  "")
+    if [[ "${EUID}" -eq 0 ]]; then
+      mkdir -p "${UPDATE_RUN_DIR}"
+      exec 7>"${OTA_LOCK_FILE}"
+      flock -n 7 || die "another OTA, channel, or rollback operation is currently in progress"
+      if unit_running; then
+        die "an update is already running (check progress with: thorch-update --follow)"
+      fi
+      if [[ -e "${PACMAN_DB_LOCK}" ]]; then
+        die "pacman database is locked (${PACMAN_DB_LOCK}); wait for any active package transaction to finish"
+      fi
+      if is_rollback_pending; then
+        die "a rollback is pending reboot; reboot first before installing updates"
+      fi
+      clock_err=""
+      if ! clock_err="$(check_clock_sanity)"; then
+        die "${clock_err}"
+      fi
+      check_battery_guard "${force}"
+      exec /usr/bin/systemd-inhibit \
+        --what=sleep:shutdown:idle \
+        --who=thorch-update \
+        --why="Installing Thorch OS system updates" \
+        --mode=block \
+        "${PACMAN_BIN}" --config "${PACMAN_CONF}" -Syu
+    fi
+    printf 'Thorch System Updater\n'
+    printf 'This refreshes package databases and installs all available updates.\n\n'
+    read -rp 'Check and install updates now? [y/N]: ' ans
+    case "${ans}" in
+      y|Y) ;;
+      *) printf 'Cancelled.\n'; exit 0 ;;
+    esac
+    reexec_args=("${SELF}")
+    if [[ "${force}" -eq 1 ]]; then
+      reexec_args+=(--force)
+    fi
+    exec pkexec "${reexec_args[@]}"
+    ;;
+esac

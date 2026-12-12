@@ -168,7 +168,8 @@ configure_root_filesystem() {
       ;;
     btrfs)
       require_cmd btrfs mkfs.btrfs mount umount
-      root_mount_options="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,relatime,compress=zstd:1}"
+      root_mount_options="$(sanitize_btrfs_mount_options "${THORCH_BTRFS_MOUNT_OPTIONS:-rw,relatime,compress=zstd:1}")"
+      [[ -n "${root_mount_options}" ]] || root_mount_options="rw,relatime,compress=zstd:1"
       root_fstab_pass=0
       ;;
     *)
@@ -299,6 +300,7 @@ stage_image_repository() {
   sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/gtk-doc/* usr/share/help/*' \
     "${rootfs_dir}/etc/pacman.conf"
   cp "${rootfs_dir}/etc/pacman.conf" "${pacman_build_conf}"
+  strip_thorch_remote_includes_from_pacman_conf "${pacman_build_conf}"
   configure_pacman_for_emulated_build "${pacman_build_conf}"
   cat >> "${pacman_build_conf}" <<'EOF'
 
@@ -309,11 +311,14 @@ EOF
 }
 
 image_boot_transaction_hook_names=(
+  05-thorch-snapshot.hook
   60-mkinitcpio-remove.hook
   90-mkinitcpio-install.hook
   90-linux-thorch.hook
   91-thorch-cmdline.hook
   95-thorch-openabl.hook
+  95-thorch-paccache.hook
+  99-thorch-snapshot-post.hook
 )
 
 mask_image_boot_transaction_hooks() {
@@ -376,7 +381,11 @@ install_image_packages() {
   remove_chroot_packages_if_installed \
     "${rootfs_dir}" "${rootfs_machine}" "${stock_kernel_firmware[@]}" "${alarm_bloat_packages[@]}" || status=$?
   if [[ "${status}" -eq 0 ]]; then
-    run_rootfs "pacman --config /etc/pacman-thorch-build.conf -Syu --noconfirm ${package_args}" || status=$?
+    if [[ -n "${THORCH_BASE_SNAPSHOT:-}" ]]; then
+      run_rootfs "pacman --config /etc/pacman-thorch-build.conf -Syuu --noconfirm ${package_args}" || status=$?
+    else
+      run_rootfs "pacman --config /etc/pacman-thorch-build.conf -Syu --noconfirm ${package_args}" || status=$?
+    fi
   fi
   unmask_image_boot_transaction_hooks || status=$?
   [[ "${status}" -eq 0 ]] || return "${status}"
@@ -391,10 +400,13 @@ unstage_image_repository() {
     -e '/^# Thorch ABI-pinned packages/d' \
     -e '/^IgnorePkg[[:space:]]*=.*linux-thorch/d' \
     "${rootfs_dir}/etc/pacman.conf"
-  sed -i \
-    -e '/^\[options\]/a IgnorePkg = linux-thorch thorch-kwin thorch-plasma-keyboard thorch-mesa thorch-gamescope thorch-fex thorch-mangohud thorch-inputplumber' \
-    -e '/^\[options\]/a # Thorch ABI-pinned packages (upgrade via Thorch repo/releases)' \
-    "${rootfs_dir}/etc/pacman.conf"
+  render_thorch_ota_pacman_config "${rootfs_dir}"
+  if [[ -z "${THORCH_REPO_URL:-}" ]]; then
+    sed -i \
+      -e '/^\[options\]/a IgnorePkg = linux-thorch thorch-kwin thorch-plasma-keyboard thorch-mesa thorch-gamescope thorch-fex thorch-mangohud thorch-inputplumber' \
+      -e '/^\[options\]/a # Thorch ABI-pinned packages (upgrade via Thorch repo/releases)' \
+      "${rootfs_dir}/etc/pacman.conf"
+  fi
 }
 
 cleanup_rootfs_for_image() {
@@ -446,7 +458,8 @@ create_root_filesystem_image() {
 
 populate_btrfs_image() {
   local populate_mount="${build_dir}/btrfs-populate-root"
-  local min_size shrink_size
+  local min_size shrink_size root_subvol_id subvol
+  local -a subvolumes=(@ @home @snapshots @pacman-cache @var-log @var-lib-flatpak)
 
   rm -rf "${populate_mount}"
   install -d "${populate_mount}"
@@ -454,10 +467,65 @@ populate_btrfs_image() {
     rmdir "${populate_mount}" 2>/dev/null || true
     die "unable to mount ${root_img} for btrfs population"
   fi
-  if ! rsync -aHAX --numeric-ids "${rootfs_dir}/" "${populate_mount}/"; then
+
+  for subvol in "${subvolumes[@]}"; do
+    if ! btrfs subvolume create "${populate_mount}/${subvol}" >/dev/null; then
+      umount "${populate_mount}" >/dev/null 2>&1 || true
+      rmdir "${populate_mount}" 2>/dev/null || true
+      die "unable to create btrfs subvolume ${subvol}"
+    fi
+  done
+
+  if ! rsync -aHAX --numeric-ids \
+      --exclude='/home/*' \
+      --exclude='/.snapshots/*' \
+      --exclude='/var/cache/pacman/*' \
+      --exclude='/var/log/*' \
+      --exclude='/var/lib/flatpak/*' \
+      "${rootfs_dir}/" "${populate_mount}/@/"; then
     umount "${populate_mount}" >/dev/null 2>&1 || true
     rmdir "${populate_mount}" 2>/dev/null || true
-    die "unable to populate btrfs root image"
+    die "unable to populate btrfs @ root subvolume"
+  fi
+  install -d -m 0755 \
+    "${populate_mount}/@/home" \
+    "${populate_mount}/@/.snapshots" \
+    "${populate_mount}/@/var/cache/pacman" \
+    "${populate_mount}/@/var/log" \
+    "${populate_mount}/@/var/lib/flatpak"
+
+  if [[ -d "${rootfs_dir}/home" ]] && ! rsync -aHAX --numeric-ids "${rootfs_dir}/home/" "${populate_mount}/@home/"; then
+    umount "${populate_mount}" >/dev/null 2>&1 || true
+    rmdir "${populate_mount}" 2>/dev/null || true
+    die "unable to populate btrfs @home subvolume"
+  fi
+  if [[ -d "${rootfs_dir}/var/cache/pacman" ]] && ! rsync -aHAX --numeric-ids "${rootfs_dir}/var/cache/pacman/" "${populate_mount}/@pacman-cache/"; then
+    umount "${populate_mount}" >/dev/null 2>&1 || true
+    rmdir "${populate_mount}" 2>/dev/null || true
+    die "unable to populate btrfs @pacman-cache subvolume"
+  fi
+  install -d -m 0755 "${populate_mount}/@pacman-cache/pkg"
+  if [[ -d "${rootfs_dir}/var/log" ]] && ! rsync -aHAX --numeric-ids "${rootfs_dir}/var/log/" "${populate_mount}/@var-log/"; then
+    umount "${populate_mount}" >/dev/null 2>&1 || true
+    rmdir "${populate_mount}" 2>/dev/null || true
+    die "unable to populate btrfs @var-log subvolume"
+  fi
+  if [[ -d "${rootfs_dir}/var/lib/flatpak" ]] && ! rsync -aHAX --numeric-ids "${rootfs_dir}/var/lib/flatpak/" "${populate_mount}/@var-lib-flatpak/"; then
+    umount "${populate_mount}" >/dev/null 2>&1 || true
+    rmdir "${populate_mount}" 2>/dev/null || true
+    die "unable to populate btrfs @var-lib-flatpak subvolume"
+  fi
+
+  root_subvol_id="$(btrfs subvolume list "${populate_mount}" | awk '$NF == "@" {print $2; exit}')"
+  if [[ ! "${root_subvol_id}" =~ ^[0-9]+$ ]]; then
+    umount "${populate_mount}" >/dev/null 2>&1 || true
+    rmdir "${populate_mount}" 2>/dev/null || true
+    die "unable to determine btrfs subvolume id for @"
+  fi
+  if ! btrfs subvolume set-default "${root_subvol_id}" "${populate_mount}"; then
+    umount "${populate_mount}" >/dev/null 2>&1 || true
+    rmdir "${populate_mount}" 2>/dev/null || true
+    die "unable to set default btrfs subvolume to @ (${root_subvol_id})"
   fi
   sync "${populate_mount}"
 
@@ -469,6 +537,9 @@ populate_btrfs_image() {
       die "unable to determine minimum populated btrfs size"
     }
     shrink_size="$(round_up_bytes "$((min_size + 64 * 1024 * 1024))" $((1024 * 1024)))"
+    if (( shrink_size > root_bytes )); then
+      shrink_size="${root_bytes}"
+    fi
     if ! btrfs filesystem resize "${shrink_size}" "${populate_mount}" >/dev/null; then
       umount "${populate_mount}" >/dev/null 2>&1 || true
       rmdir "${populate_mount}" 2>/dev/null || true
@@ -485,18 +556,42 @@ populate_btrfs_image() {
 
 verify_btrfs_image_readable() {
   local verify_mount="${build_dir}/btrfs-verify-root"
+  local subvol default_subvol
 
   rm -rf "${verify_mount}"
   install -d "${verify_mount}"
-  if ! mount -o loop,ro "${root_img}" "${verify_mount}"; then
+  if ! mount -o loop,ro,subvolid=5 "${root_img}" "${verify_mount}"; then
     rmdir "${verify_mount}" 2>/dev/null || true
     die "unable to mount ${root_img} for full data verification"
   fi
-  if ! find "${verify_mount}" -xdev -type f -exec cat -- {} + >/dev/null; then
+  default_subvol="$(btrfs subvolume get-default "${verify_mount}" | sed -n 's/.* path //p')"
+  if [[ "${default_subvol}" != "@" ]]; then
     umount "${verify_mount}" >/dev/null 2>&1 || true
     rmdir "${verify_mount}" 2>/dev/null || true
-    die "btrfs root image contains unreadable file data"
+    die "btrfs root image default subvolume is '${default_subvol}', expected '@'"
   fi
+  if [[ ! -f "${verify_mount}/@/usr/bin/pacman" || ! -d "${verify_mount}/@home/${THORCH_USER}" ]]; then
+    umount "${verify_mount}" >/dev/null 2>&1 || true
+    rmdir "${verify_mount}" 2>/dev/null || true
+    die "btrfs root image is missing expected files under @ or @home/${THORCH_USER}"
+  fi
+  # Traverse each subvolume explicitly (subvolumes have distinct st_dev, so
+  # `find -xdev` on subvolid=5 would silently skip all subvolume contents).
+  for subvol in @ @home @snapshots @pacman-cache @var-log @var-lib-flatpak; do
+    if [[ ! -d "${verify_mount}/${subvol}" ]]; then
+      umount "${verify_mount}" >/dev/null 2>&1 || true
+      rmdir "${verify_mount}" 2>/dev/null || true
+      die "btrfs root image is missing required subvolume ${subvol}"
+    fi
+    if [[ "${subvol}" == "@snapshots" ]]; then
+      continue
+    fi
+    if ! find "${verify_mount}/${subvol}" -xdev -type f -exec cat -- {} + >/dev/null; then
+      umount "${verify_mount}" >/dev/null 2>&1 || true
+      rmdir "${verify_mount}" 2>/dev/null || true
+      die "btrfs root image subvolume ${subvol} contains unreadable file data"
+    fi
+  done
   umount "${verify_mount}"
   rmdir "${verify_mount}" 2>/dev/null || true
 }
@@ -598,9 +693,20 @@ if [[ "${reuse_rootfs}" -eq 0 ]]; then
   log "installing Arch and Thorch packages"
   run_rootfs "pacman-key --init >/dev/null 2>&1 || true"
   run_rootfs "pacman-key --populate archlinuxarm >/dev/null 2>&1 || true"
+  if [[ -n "${THORCH_BASE_SNAPSHOT:-}" ]]; then
+    render_thorch_base_pacman_include \
+      "${rootfs_dir}" locked "snapshots/${THORCH_BASE_SNAPSHOT}" \
+      "${THORCH_BASE_URL}" "${THORCH_REPO_SIGLEVEL}"
+    cat > "${rootfs_dir}/etc/pacman.d/thorch.conf" <<'EOF'
+# Local image build: remote Thorch repos disabled during staging
+EOF
+    rewrite_pacman_conf_with_thorch_includes "${rootfs_dir}/etc/pacman.conf"
+    bootstrap_thorch_keyring_in_rootfs "${rootfs_dir}" "${rootfs_machine}" "${root}"
+  fi
   stage_image_repository
   log "installing local Thorch packages through the staged repository: ${image_packages[*]}"
   install_image_packages
+  populate_thorch_keyring_in_rootfs "${rootfs_dir}" "${rootfs_machine}" "${root}"
   run_rootfs "gpgconf --kill all >/dev/null 2>&1 || pkill gpg-agent >/dev/null 2>&1 || true"
   ensure_btrfs_root_support
   remove_orphaned_dependencies
@@ -610,10 +716,28 @@ else
   repair_alarm_usrmerge_links "${rootfs_dir}"
   configure_chroot_resolver "${rootfs_dir}"
   configure_alarm_pacman "${rootfs_dir}"
+  if [[ -n "${THORCH_BASE_SNAPSHOT:-}" ]]; then
+    render_thorch_base_pacman_include \
+      "${rootfs_dir}" locked "snapshots/${THORCH_BASE_SNAPSHOT}" \
+      "${THORCH_BASE_URL}" "${THORCH_REPO_SIGLEVEL}"
+    cat > "${rootfs_dir}/etc/pacman.d/thorch.conf" <<'EOF'
+# Local image build: remote Thorch repos disabled during staging
+EOF
+    rewrite_pacman_conf_with_thorch_includes "${rootfs_dir}/etc/pacman.conf"
+    bootstrap_thorch_keyring_in_rootfs "${rootfs_dir}" "${rootfs_machine}" "${root}"
+  else
+    render_thorch_base_pacman_include "${rootfs_dir}" rolling
+    cat > "${rootfs_dir}/etc/pacman.d/thorch.conf" <<'EOF'
+# Local image build: remote Thorch repos disabled during staging
+EOF
+    rewrite_pacman_conf_with_thorch_includes "${rootfs_dir}/etc/pacman.conf"
+  fi
   log "reusing populated rootfs ${rootfs_dir}"
   stage_image_repository
   log "refreshing the full system and local Thorch packages in reused rootfs"
   install_image_packages
+  populate_thorch_keyring_in_rootfs "${rootfs_dir}" "${rootfs_machine}" "${root}"
+  run_rootfs "gpgconf --kill all >/dev/null 2>&1 || pkill gpg-agent >/dev/null 2>&1 || true"
   ensure_btrfs_root_support
   remove_orphaned_dependencies
 fi
@@ -689,11 +813,29 @@ if cache_tmpfs_enabled; then
   cache_tmpfs_fstab="tmpfs /home/${THORCH_USER}/.cache tmpfs rw,nosuid,nodev,relatime,size=${cache_tmpfs_size_bytes},mode=0700,uid=${thorch_uid},gid=${thorch_gid} 0 0"
 fi
 
-cat > "${rootfs_dir}/etc/fstab" <<EOF
-PARTUUID=${root_partuuid} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
-PARTUUID=${boot_partuuid} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
-${cache_tmpfs_fstab}
+btrfs_subvol_fstab=
+if [[ "${root_fstype}" == "btrfs" ]]; then
+  btrfs_subvol_fstab=$(
+    cat <<EOF
+PARTUUID=${root_partuuid} /home btrfs ${root_mount_options},subvol=@home 0 0
+PARTUUID=${root_partuuid} /.snapshots btrfs ${root_mount_options},subvol=@snapshots 0 0
+PARTUUID=${root_partuuid} /var/cache/pacman btrfs ${root_mount_options},subvol=@pacman-cache 0 0
+PARTUUID=${root_partuuid} /var/log btrfs ${root_mount_options},subvol=@var-log 0 0
+PARTUUID=${root_partuuid} /var/lib/flatpak btrfs ${root_mount_options},subvol=@var-lib-flatpak 0 0
 EOF
+  )
+fi
+
+{
+  printf 'PARTUUID=%s / %s %s 0 %s\n' "${root_partuuid}" "${root_fstype}" "${root_mount_options}" "${root_fstab_pass}"
+  if [[ -n "${btrfs_subvol_fstab}" ]]; then
+    printf '%s\n' "${btrfs_subvol_fstab}"
+  fi
+  printf 'PARTUUID=%s /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2\n' "${boot_partuuid}"
+  if [[ -n "${cache_tmpfs_fstab}" ]]; then
+    printf '%s\n' "${cache_tmpfs_fstab}"
+  fi
+} > "${rootfs_dir}/etc/fstab"
 BOOT_DIR="${rootfs_dir}/boot" \
 SRCROOT="${rootfs_dir}" \
 THORCH_BLS_REQUIRE_MOUNT=0 \

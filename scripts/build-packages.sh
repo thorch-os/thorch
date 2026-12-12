@@ -150,7 +150,7 @@ else
   assert_path_beneath "${root}" "${build_dir}" THORCH_BUILD_DIR
 fi
 base_root="${build_dir}/pkg-base-root"
-base_root_schema=3
+base_root_schema="4:${THORCH_BASE_SNAPSHOT:-rolling}"
 base_root_schema_file="${base_root}/.thorch-package-base-schema"
 build_root="${build_dir}/pkg-root"
 cache_dir="${build_dir}/cache"
@@ -271,7 +271,7 @@ input_fingerprint_for() {
     fingerprint_args+=("${input}" "${resolved}")
   done <<< "${input_lines}"
 
-  python3 - "${root}" "${fingerprint_args[@]}" <<'PY'
+  python3 - "${root}" "${THORCH_BASE_SNAPSHOT:-rolling}" "${fingerprint_args[@]}" <<'PY'
 import hashlib
 import os
 import stat
@@ -284,6 +284,10 @@ digest = hashlib.sha256()
 def field(value: bytes) -> None:
     digest.update(len(value).to_bytes(8, "big"))
     digest.update(value)
+
+
+field(b"base_snapshot")
+field(sys.argv[2].encode("utf-8"))
 
 
 def visit(path: str, relative: str) -> None:
@@ -318,7 +322,7 @@ def visit(path: str, relative: str) -> None:
 
 
 root = sys.argv[1]
-arguments = sys.argv[2:]
+arguments = sys.argv[3:]
 if len(arguments) % 2:
     raise SystemExit("input fingerprint arguments must be spec/path pairs")
 for index in range(0, len(arguments), 2):
@@ -514,6 +518,15 @@ if [[ "$(uname -m)" != "aarch64" && "$(uname -m)" != "arm64" ]]; then
 fi
 configure_chroot_resolver "${base_root}"
 configure_alarm_pacman "${base_root}"
+if [[ -n "${THORCH_BASE_SNAPSHOT:-}" ]]; then
+  render_thorch_base_pacman_include \
+    "${base_root}" locked "snapshots/${THORCH_BASE_SNAPSHOT}" \
+    "${THORCH_BASE_URL}" "${THORCH_REPO_SIGLEVEL}"
+  cat > "${base_root}/etc/pacman.d/thorch.conf" <<'EOF'
+# Local package build root: remote Thorch repos disabled
+EOF
+  rewrite_pacman_conf_with_thorch_includes "${base_root}/etc/pacman.conf"
+fi
 # This root exists only to build packages under emulation; unlike the image
 # root, its pacman configuration is never shipped to users.
 configure_pacman_for_emulated_build "${base_root}/etc/pacman.conf"
@@ -763,11 +776,18 @@ fi
 log "preparing pristine aarch64 package base root"
 run_base_chroot "pacman-key --init >/dev/null 2>&1 || true"
 run_base_chroot "pacman-key --populate archlinuxarm >/dev/null 2>&1 || true"
+if [[ -n "${THORCH_BASE_SNAPSHOT:-}" ]]; then
+  bootstrap_thorch_keyring_in_rootfs "${base_root}" "${base_machine_name}" "${root}"
+fi
 base_packages=(base-devel python)
 if [[ "${distcc_wanted}" -eq 1 ]]; then
   base_packages+=(distcc)
 fi
-run_base_chroot "pacman -Syu --noconfirm --needed ${base_packages[*]}"
+if [[ -n "${THORCH_BASE_SNAPSHOT:-}" ]]; then
+  run_base_chroot "pacman -Syuu --noconfirm --needed ${base_packages[*]}"
+else
+  run_base_chroot "pacman -Syu --noconfirm --needed ${base_packages[*]}"
+fi
 # Package roots never boot. Remove firmware that the Thorch replacement package
 # conflicts with so makepkg can install it as a dependency without an
 # interactive pacman replacement prompt.

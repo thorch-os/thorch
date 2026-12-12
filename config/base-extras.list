@@ -1,0 +1,36 @@
+# Curated Arch Linux ARM packages mirrored into [thorch-base] even when not
+# preinstalled in the default image rootfs. Keep one package name per line;
+# comments (#) and blank lines are ignored.
+
+# Runtime-installed by thorch-gaming-installers & thorch-waydroid-installer
+lsb-release
+python-pyclip
+sdl3_image
+vulkan-tools
+waydroid
+xorg-server-xvfb
+xorg-xwininfo
+
+# KDE optional apps (thorch-kde-defaults optdepends)
+discover
+gwenview
+kate
+kcalc
+okular
+spectacle
+vlc
+
+# Essential handheld power-user / networking / debugging CLI tools
+btop
+curl
+git
+htop
+jq
+neovim
+openssh
+rclone
+ripgrep
+rsync
+tailscale
+tmux
+wireguard-tools

@@ -35,6 +35,7 @@ file
 git
 gpg
 gpgv
+jq
 make
 makepkg
 mcopy
@@ -185,6 +186,37 @@ python3 scripts/package-manifest.py validate-dependencies \
   --srcinfo-dir "${srcinfo_tmp}"
 rm -rf "${srcinfo_tmp}"
 trap - EXIT
+
+if [[ -n "${comparison_base}" ]]; then
+  note "package version bump check for modified packages"
+  mapfile -t touched_pkg_dirs < <(
+    {
+      git diff --name-only "${comparison_base}" -- packages/
+      git ls-files --others --exclude-standard -- packages/
+    } | awk -F/ '$1 == "packages" && NF >= 3 { print $2 }' | sort -u
+  )
+  for pkg in "${touched_pkg_dirs[@]}"; do
+    pkgbuild="packages/${pkg}/PKGBUILD"
+    [[ -f "${pkgbuild}" ]] || continue
+    if ! git cat-file -e "${comparison_base}:${pkgbuild}" 2>/dev/null; then
+      continue
+    fi
+    old_ver="$(
+      git show "${comparison_base}:${pkgbuild}" |
+        python3 -c '
+import re, sys
+t = sys.stdin.read()
+vals = dict(re.findall(r"(?m)^(epoch|pkgver|pkgrel)=([^\s#]+)", t))
+e = vals.get("epoch", "0").strip("\x27\"")
+print(("" if e == "0" else e + ":") + vals.get("pkgver", "").strip("\x27\"") + "-" + vals.get("pkgrel", "").strip("\x27\""))
+'
+    )"
+    new_ver="$(python3 scripts/package-manifest.py version "${pkg}")"
+    if [[ -n "${old_ver}" ]] && (( $(vercmp "${new_ver}" "${old_ver}") <= 0 )); then
+      die "packages/${pkg} changed since ${comparison_base:0:12} without bumping epoch/pkgver/pkgrel (old=${old_ver}, new=${new_ver}); bump pkgrel so OTA publishes the update"
+    fi
+  done
+fi
 
 note "ShellCheck"
 shell_files=()

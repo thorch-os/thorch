@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
@@ -46,6 +47,26 @@ QString cmdGamepadCalibration()
 QString cmdThemeCtl()
 {
     return QStringLiteral("/usr/bin/thorch-themectl");
+}
+
+QString cmdUpdate()
+{
+    return QStringLiteral("/usr/bin/thorch-update");
+}
+
+QString cmdChannel()
+{
+    return QStringLiteral("/usr/bin/thorch-channel");
+}
+
+QString cmdSnapshots()
+{
+    return QStringLiteral("/usr/bin/thorch-snapshots");
+}
+
+QString cmdRollback()
+{
+    return QStringLiteral("/usr/bin/thorch-rollback");
 }
 
 QColor parseRgbTriplet(const QString &raw)
@@ -145,6 +166,8 @@ ToolsBackend::ToolsBackend(bool bootstrapMode, QObject *parent)
             m_padProc->write("\n");
         }
     });
+    m_otaPollTimer.setInterval(1500);
+    connect(&m_otaPollTimer, &QTimer::timeout, this, &ToolsBackend::pollOtaUpdateStatus);
     setupThemeWatcher();
     reloadThemeFromKdeglobals();
     if (!bootstrapMode) {
@@ -155,6 +178,14 @@ ToolsBackend::ToolsBackend(bool bootstrapMode, QObject *parent)
 ToolsBackend::~ToolsBackend()
 {
     m_padHeartbeatTimer.stop();
+    m_otaPollTimer.stop();
+    if (m_otaPollProc && m_otaPollProc->state() != QProcess::NotRunning) {
+        m_otaPollProc->terminate();
+        if (!m_otaPollProc->waitForFinished(800)) {
+            m_otaPollProc->kill();
+            m_otaPollProc->waitForFinished(400);
+        }
+    }
     if (m_padProc && m_padProc->state() == QProcess::Running) {
         m_padProc->write("discard\n");
         m_padProc->closeWriteChannel();
@@ -409,6 +440,7 @@ void ToolsBackend::refreshAll()
     probeStorage();
     refreshAbl();
     refreshGamepad();
+    refreshOta();
 }
 
 void ToolsBackend::refreshOverview()
@@ -1514,4 +1546,405 @@ void ToolsBackend::cancelBootstrap()
     if (m_bootstrapExitOnSuccess) {
         Q_EMIT bootstrapExitRequested(1);
     }
+}
+
+void ToolsBackend::refreshOta()
+{
+    m_otaAvailable = QFileInfo::exists(cmdUpdate());
+    if (!m_otaAvailable) {
+        m_otaSnapshotsSupported = false;
+        m_otaSnapshotsReason = tr("OTA updater package (thorch-updater) is not installed on this image.");
+        Q_EMIT otaChanged();
+        return;
+    }
+
+    // Channel & base mode (read-only; runs without elevation)
+    if (QFileInfo::exists(cmdChannel())) {
+        auto *proc = new QProcess(this);
+        connect(proc, &QProcess::errorOccurred, this, [proc](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                proc->deleteLater();
+            }
+        });
+        connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+            const QByteArray out = proc->readAllStandardOutput();
+            proc->deleteLater();
+            if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+                const QJsonDocument doc = QJsonDocument::fromJson(out);
+                if (doc.isObject()) {
+                    const QJsonObject obj = doc.object();
+                    m_otaChannel = obj.value(QStringLiteral("channel")).toString(QStringLiteral("nightly"));
+                    m_otaBaseMode = obj.value(QStringLiteral("base_mode")).toString(QStringLiteral("rolling"));
+                    m_otaBaseSnapshot = obj.value(QStringLiteral("base_snapshot")).toString(QStringLiteral("0"));
+                    Q_EMIT otaChanged();
+                }
+            }
+        });
+        proc->start(cmdChannel(), {QStringLiteral("status"), QStringLiteral("--json")});
+    }
+
+    refreshOtaSnapshots();
+    pollOtaUpdateStatus();
+}
+
+void ToolsBackend::refreshOtaSnapshots()
+{
+    if (m_otaSnapshotsRefreshing) {
+        return;
+    }
+    if (!QFileInfo::exists(cmdSnapshots())) {
+        m_otaSnapshotsSupported = false;
+        m_otaSnapshotsReason = tr("Snapshot tooling (thorch-snapshots) is not installed.");
+        m_otaSnapshots.clear();
+        Q_EMIT otaChanged();
+        return;
+    }
+    m_otaSnapshotsRefreshing = true;
+
+    auto *statusProc = new QProcess(this);
+    connect(statusProc, &QProcess::errorOccurred, this, [this, statusProc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        statusProc->deleteLater();
+        m_otaSnapshotsRefreshing = false;
+        m_otaSnapshotsSupported = false;
+        m_otaSnapshotsReason = tr("Unable to inspect snapshots (%1).").arg(statusProc->errorString());
+        Q_EMIT otaChanged();
+    });
+    connect(statusProc, &QProcess::finished, this, [this, statusProc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QByteArray out = statusProc->readAllStandardOutput();
+        const QString err = QString::fromUtf8(statusProc->readAllStandardError()).trimmed();
+        statusProc->deleteLater();
+        m_otaSnapshotsRefreshing = false;
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            const QJsonDocument doc = QJsonDocument::fromJson(out);
+            if (doc.isObject()) {
+                const QJsonObject obj = doc.object();
+                m_otaSnapshotsSupported = obj.value(QStringLiteral("supported")).toBool(false);
+                m_otaRollbackPending = obj.value(QStringLiteral("rollback_pending")).toBool(false);
+                m_otaRolledBackFrom = obj.value(QStringLiteral("rolled_back_from")).toString();
+                if (obj.value(QStringLiteral("reboot_required")).toBool(false)) {
+                    m_otaRebootRequired = true;
+                }
+                if (!m_otaSnapshotsSupported) {
+                    const QString fs = obj.value(QStringLiteral("fstype")).toString(QStringLiteral("unknown"));
+                    if (fs != QLatin1String("btrfs")) {
+                        m_otaSnapshotsReason = tr("Snapshots require a Btrfs subvolume root (current filesystem: %1).").arg(fs);
+                    } else {
+                        m_otaSnapshotsReason = tr("This Btrfs root uses the legacy flat layout without @snapshots. Fresh installs enable automatic rollback.");
+                    }
+                } else {
+                    m_otaSnapshotsReason.clear();
+                }
+                Q_EMIT otaChanged();
+                return;
+            }
+        }
+        m_otaSnapshotsSupported = false;
+        m_otaSnapshotsReason = err.isEmpty()
+            ? tr("Unable to query snapshot status (exit %1).").arg(exitCode)
+            : err;
+        Q_EMIT otaChanged();
+    });
+    statusProc->start(QStringLiteral("pkexec"), {cmdSnapshots(), QStringLiteral("status"), QStringLiteral("--json")});
+
+    auto *listProc = new QProcess(this);
+    connect(listProc, &QProcess::errorOccurred, this, [listProc](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            listProc->deleteLater();
+        }
+    });
+    connect(listProc, &QProcess::finished, this, [this, listProc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QByteArray out = listProc->readAllStandardOutput();
+        listProc->deleteLater();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            const QJsonDocument doc = QJsonDocument::fromJson(out);
+            if (doc.isArray()) {
+                QVariantList reversed;
+                const QJsonArray arr = doc.array();
+                for (int i = arr.size() - 1; i >= 0; --i) {
+                    if (arr.at(i).isObject()) {
+                        reversed.append(arr.at(i).toObject().toVariantMap());
+                    }
+                }
+                m_otaSnapshots = reversed;
+                Q_EMIT otaChanged();
+            }
+        }
+    });
+    listProc->start(QStringLiteral("pkexec"), {cmdSnapshots(), QStringLiteral("list"), QStringLiteral("--json")});
+}
+
+void ToolsBackend::pollOtaUpdateStatus()
+{
+    if (!m_otaAvailable || m_otaApplying) {
+        return;
+    }
+    if (m_otaPollProc && m_otaPollProc->state() != QProcess::NotRunning) {
+        return;
+    }
+
+    auto *proc = new QProcess(this);
+    m_otaPollProc = proc;
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_otaPollTimer.stop();
+        m_otaUpdating = false;
+        m_otaError = tr("Unable to poll update status (%1).").arg(proc->errorString());
+        Q_EMIT otaChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QByteArray out = proc->readAllStandardOutput();
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        auto handlePollFailure = [this, exitCode, &err]() {
+            ++m_otaPollFailures;
+            if (exitCode == 126 || exitCode == 127 || m_otaPollFailures >= 3) {
+                m_otaPollTimer.stop();
+                m_otaUpdating = false;
+                m_otaError = err.isEmpty()
+                    ? tr("Unable to poll update status (exit %1).").arg(exitCode)
+                    : err;
+                Q_EMIT otaChanged();
+            }
+        };
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            handlePollFailure();
+            return;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(out);
+        if (!doc.isObject()) {
+            handlePollFailure();
+            return;
+        }
+        m_otaPollFailures = 0;
+        const QJsonObject obj = doc.object();
+        const bool wasUpdating = m_otaUpdating;
+        m_otaUpdating = obj.value(QStringLiteral("running")).toBool(false);
+        const bool interrupted = obj.value(QStringLiteral("interrupted")).toBool(false);
+        const QJsonValue codeVal = obj.value(QStringLiteral("exit_code"));
+        m_otaUpdateExitCode = codeVal.isNull() ? -999 : codeVal.toInt(-1);
+        m_otaUpdateLog = obj.value(QStringLiteral("log")).toString();
+        m_otaRebootRequired = obj.value(QStringLiteral("reboot_required")).toBool(false);
+        m_otaRollbackPending = obj.value(QStringLiteral("rollback_pending")).toBool(false);
+
+        if (m_otaUpdating) {
+            if (!m_otaPollTimer.isActive()) {
+                m_otaPollTimer.start();
+            }
+        } else {
+            m_otaPollTimer.stop();
+            if (interrupted) {
+                m_otaError = tr("Previous update was interrupted unexpectedly. Review the log below or retry.");
+            } else if (m_otaUpdateExitCode != -999 && m_otaUpdateExitCode != 0) {
+                m_otaError = tr("Update finished with exit code %1. Review the log below.").arg(m_otaUpdateExitCode);
+            } else if (wasUpdating && m_otaUpdateExitCode == 0) {
+                m_otaPendingUpdates.clear();
+                m_otaKernelUpdate = false;
+                m_otaError.clear();
+                setActionStatus(tr("System updates installed successfully."));
+            }
+            if (wasUpdating) {
+                refreshOverview();
+                refreshOtaSnapshots();
+            }
+        }
+        Q_EMIT otaChanged();
+    });
+    // Use pkexec (allowlisted passwordlessly in 51-thorch-update.rules) so
+    // btrfs subvolume show/get-default accurately report rollback_pending.
+    proc->start(QStringLiteral("pkexec"), {cmdUpdate(), QStringLiteral("--status"), QStringLiteral("--json")});
+}
+
+void ToolsBackend::checkOtaUpdates()
+{
+    if (!m_otaAvailable || m_otaChecking || m_otaUpdating || m_otaApplying || m_otaChannelBusy) {
+        return;
+    }
+    m_otaChecking = true;
+    m_otaError.clear();
+    Q_EMIT otaChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_otaChecking = false;
+        m_otaError = tr("Failed to run thorch-update: %1").arg(proc->errorString());
+        Q_EMIT otaChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QByteArray out = proc->readAllStandardOutput();
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        m_otaChecking = false;
+        m_otaCheckedOnce = true;
+
+        const QJsonDocument doc = QJsonDocument::fromJson(out);
+        if (doc.isObject()) {
+            const QJsonObject obj = doc.object();
+            if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                m_otaError = obj.value(QStringLiteral("error")).toString(err.isEmpty() ? tr("Update check failed.") : err);
+                Q_EMIT otaChanged();
+                return;
+            }
+            m_otaChannel = obj.value(QStringLiteral("channel")).toString(m_otaChannel);
+            m_otaBaseMode = obj.value(QStringLiteral("base_mode")).toString(m_otaBaseMode);
+            m_otaBaseSnapshot = obj.value(QStringLiteral("base_snapshot")).toString(m_otaBaseSnapshot);
+            m_otaKernelUpdate = obj.value(QStringLiteral("kernel_update")).toBool(false);
+            m_otaRebootRequired = obj.value(QStringLiteral("reboot_required")).toBool(false);
+            m_otaRollbackPending = obj.value(QStringLiteral("rollback_pending")).toBool(false);
+
+            QVariantList updates;
+            const QJsonArray arr = obj.value(QStringLiteral("updates")).toArray();
+            for (const QJsonValue &val : arr) {
+                if (val.isObject()) {
+                    updates.append(val.toObject().toVariantMap());
+                }
+            }
+            m_otaPendingUpdates = updates;
+            m_otaError.clear();
+            setActionStatus(updates.isEmpty() ? tr("Thorch is up to date.") : tr("%1 update(s) available.").arg(updates.size()));
+            Q_EMIT otaChanged();
+            return;
+        }
+
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            m_otaError = err.isEmpty() ? tr("Update check failed (exit %1).").arg(exitCode) : err;
+        } else {
+            m_otaError = tr("Unexpected response from thorch-update.");
+        }
+        Q_EMIT otaChanged();
+    });
+    proc->start(QStringLiteral("pkexec"), {cmdUpdate(), QStringLiteral("--check"), QStringLiteral("--json")});
+}
+
+void ToolsBackend::startOtaUpdate(bool force)
+{
+    if (!m_otaAvailable || m_otaUpdating || m_otaApplying || m_otaRollbackBusy || m_otaChannelBusy) {
+        return;
+    }
+    m_otaError.clear();
+    m_otaUpdateExitCode = -999;
+    m_otaPollFailures = 0;
+    m_otaApplying = true;
+    m_otaUpdating = true;
+    m_otaPollTimer.stop();
+    Q_EMIT otaChanged();
+
+    QStringList args{cmdUpdate(), QStringLiteral("--apply")};
+    if (force) {
+        args.append(QStringLiteral("--force"));
+    }
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_otaApplying = false;
+        m_otaUpdating = false;
+        m_otaError = tr("Failed to launch updater (%1).").arg(proc->errorString());
+        Q_EMIT otaChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        m_otaApplying = false;
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            m_otaUpdating = false;
+            m_otaError = err.isEmpty() ? tr("Could not start update (exit %1).").arg(exitCode) : err;
+            Q_EMIT otaChanged();
+            return;
+        }
+        m_otaPollTimer.start();
+        pollOtaUpdateStatus();
+    });
+    proc->start(QStringLiteral("pkexec"), args);
+}
+
+void ToolsBackend::switchOtaChannel(const QString &channel)
+{
+    if (channel != QLatin1String("nightly") && channel != QLatin1String("stable")) {
+        return;
+    }
+    if (m_otaUpdating || m_otaApplying || m_otaChecking || m_otaRollbackBusy || m_otaRollbackPending || m_otaChannelBusy || channel == m_otaChannel) {
+        return;
+    }
+    m_otaChannelBusy = true;
+    m_otaError.clear();
+    Q_EMIT otaChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_otaChannelBusy = false;
+        m_otaError = tr("Failed to launch channel switcher (%1).").arg(proc->errorString());
+        Q_EMIT otaChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc, channel](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        m_otaChannelBusy = false;
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            m_otaChannel = channel;
+            m_otaPendingUpdates.clear();
+            m_otaCheckedOnce = false;
+            setActionStatus(tr("Switched OTA channel to %1.").arg(channel));
+            Q_EMIT otaChanged();
+            refreshOta();
+        } else {
+            m_otaError = err.isEmpty() ? tr("Failed to switch channel (exit %1).").arg(exitCode) : err;
+            Q_EMIT otaChanged();
+        }
+    });
+    proc->start(QStringLiteral("pkexec"), {cmdChannel(), QStringLiteral("set-channel"), channel});
+}
+
+void ToolsBackend::rollbackToSnapshot(const QString &snapshotId)
+{
+    static const QRegularExpression idRe(QStringLiteral("^[0-9]{4,}$"));
+    if (!idRe.match(snapshotId).hasMatch() || m_otaRollbackBusy || m_otaUpdating || m_otaApplying || m_otaChannelBusy) {
+        return;
+    }
+    m_otaRollbackBusy = true;
+    m_otaError.clear();
+    Q_EMIT otaChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) {
+            return;
+        }
+        proc->deleteLater();
+        m_otaRollbackBusy = false;
+        m_otaError = tr("Failed to launch rollback helper (%1).").arg(proc->errorString());
+        Q_EMIT otaChanged();
+    });
+    connect(proc, &QProcess::finished, this, [this, proc, snapshotId](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        m_otaRollbackBusy = false;
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            m_otaRebootRequired = true;
+            m_otaRollbackPending = true;
+            setActionStatus(tr("Snapshot %1 restored. Reboot to boot into it.").arg(snapshotId));
+            Q_EMIT otaChanged();
+            refreshOtaSnapshots();
+        } else {
+            m_otaError = err.isEmpty() ? tr("Rollback failed (exit %1).").arg(exitCode) : err;
+            Q_EMIT otaChanged();
+        }
+    });
+    proc->start(QStringLiteral("pkexec"), {cmdRollback(), QStringLiteral("--to"), snapshotId, QStringLiteral("--yes")});
 }

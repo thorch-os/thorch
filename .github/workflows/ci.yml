@@ -43,6 +43,7 @@ jobs:
             fakechroot \
             git \
             gnupg \
+            jq \
             kirigami \
             libarchive \
             mtools \

@@ -1,0 +1,24 @@
+# Maintainer: Thorch contributors
+
+pkgname=thorch-keyring
+pkgver=20261212
+pkgrel=1
+pkgdesc='Thorch OS Pacman GPG keyring for signed OTA repositories'
+arch=(any)
+url='https://github.com/thorch-os/thorch'
+license=('GPL-2.0-or-later')
+depends=(pacman)
+install=thorch-keyring.install
+source=()
+sha256sums=()
+
+package() {
+  install -Dm0644 "${startdir}/thorch.gpg" \
+    "${pkgdir}/usr/share/pacman/keyrings/thorch.gpg"
+  install -Dm0644 "${startdir}/thorch-trusted" \
+    "${pkgdir}/usr/share/pacman/keyrings/thorch-trusted"
+  # thorch-revoked must contain ONLY bare 40-char primary key fingerprints (no '#' comments),
+  # because pacman-key feeds every line raw to gpg. Keep 0-byte until a master key is revoked.
+  install -Dm0644 "${startdir}/thorch-revoked" \
+    "${pkgdir}/usr/share/pacman/keyrings/thorch-revoked"
+}

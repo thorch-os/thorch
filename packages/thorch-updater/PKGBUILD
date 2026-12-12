@@ -1,0 +1,22 @@
+# Maintainer: Thorch contributors
+
+pkgname=thorch-updater
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Handheld-safe OTA system updater and channel manager for Thorch'
+arch=(any)
+url='https://github.com/thorch-os/thorch'
+license=('GPL-2.0-or-later')
+depends=(bash coreutils curl jq pacman polkit systemd util-linux thorch-keyring thorch-base-lock thorch-snapshots)
+source=()
+sha256sums=()
+
+package() {
+  cd "${startdir}/payload"
+  cp -a . "${pkgdir}/"
+  chmod 755 \
+    "${pkgdir}/usr/bin/thorch-update" \
+    "${pkgdir}/usr/bin/thorch-channel"
+  chmod 644 \
+    "${pkgdir}/usr/share/polkit-1/rules.d/51-thorch-update.rules"
+}

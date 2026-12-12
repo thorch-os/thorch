@@ -1,0 +1,210 @@
+name: Snapshot Frozen ALARM Base
+
+on:
+  workflow_dispatch:
+    inputs:
+      snapshot_id:
+        description: "Snapshot ID (YYYYMMDD.N; leave empty for today UTC .1)"
+        required: false
+        default: ""
+      promote_channel:
+        description: "Optional: promote an existing immutable snapshot to nightly instead of harvesting (use Promote Nightly OTA to Stable for stable)"
+        required: true
+        type: choice
+        options:
+          - none
+          - nightly
+        default: "none"
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: thorch-ota-publisher
+  cancel-in-progress: false
+
+jobs:
+  # Job 1: Secret-free privileged build against live rolling ALARM to capture
+  # the exact tested pacman DBs + archlinuxarm keyring without exposing any
+  # GPG signing or R2 secrets to the build container.
+  harvest-build:
+    name: Build & Harvest Rolling ALARM Metadata
+    if: github.ref == 'refs/heads/main' && inputs.promote_channel == 'none'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      THORCH_BUILDER_DIGEST: sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+      THORCH_DOCKER_IMAGE: ghcr.io/${{ github.repository_owner }}/thorch-build@sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - name: Prepare runner
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          sudo modprobe loop || true
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull immutable Thorch builder image
+        run: |
+          set -euo pipefail
+          make docker-image-pull
+          repo_digests="$(docker image inspect "${THORCH_DOCKER_IMAGE}" --format '{{json .RepoDigests}}')"
+          grep -Fq "@${THORCH_BUILDER_DIGEST}" <<< "${repo_digests}"
+
+      - name: Build against live ALARM (secret-free)
+        run: |
+          set -euo pipefail
+          THORCH_BASE_SNAPSHOT="" make docker-nightly
+          sudo chown -R "$(id -u):$(id -g)" output vendor build 2>/dev/null || true
+
+      - name: Stage lightweight harvest metadata
+        run: |
+          set -euo pipefail
+          mkdir -p harvest/image-rootfs/var/lib/pacman harvest/image-rootfs/usr/share/pacman/keyrings
+          cp -a build/image-rootfs/var/lib/pacman/local harvest/image-rootfs/var/lib/pacman/
+          cp -a build/image-rootfs/var/lib/pacman/sync harvest/image-rootfs/var/lib/pacman/
+          cp -a build/image-rootfs/usr/share/pacman/keyrings/archlinuxarm* harvest/image-rootfs/usr/share/pacman/keyrings/
+          if [[ -d build/pkg-base-root/var/lib/pacman/local ]]; then
+            mkdir -p harvest/pkg-base-root/var/lib/pacman
+            cp -a build/pkg-base-root/var/lib/pacman/local harvest/pkg-base-root/var/lib/pacman/
+            cp -a build/pkg-base-root/var/lib/pacman/sync harvest/pkg-base-root/var/lib/pacman/
+          fi
+          # Pack into a tar.gz because pacman/local contains epoch (':') directory
+          # names that actions/upload-artifact rejects.
+          tar -czf harvest.tar.gz -C harvest .
+
+      - name: Upload harvest metadata artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thorch-base-harvest
+          path: harvest.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  # Job 2: Non-privileged signing and publishing job holding repo-nightly secrets.
+  sign-and-publish:
+    name: Verify, Sign & Publish Frozen Base Snapshot
+    needs: harvest-build
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (needs.harvest-build.result == 'success' || needs.harvest-build.result == 'skipped')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    environment: repo-nightly
+    env:
+      THORCH_BUILDER_DIGEST: sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+      THORCH_DOCKER_IMAGE: ghcr.io/${{ github.repository_owner }}/thorch-build@sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - name: Download harvest metadata artifact
+        if: ${{ inputs.promote_channel == 'none' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: thorch-base-harvest
+          path: .
+
+      - name: Extract harvest metadata archive
+        if: ${{ inputs.promote_channel == 'none' }}
+        run: |
+          set -euo pipefail
+          mkdir -p harvest
+          tar -xzf harvest.tar.gz -C harvest
+          rm -f harvest.tar.gz
+
+      - name: Install rclone on host runner
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rclone
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull immutable Thorch builder image
+        run: |
+          set -euo pipefail
+          make docker-image-pull
+          repo_digests="$(docker image inspect "${THORCH_DOCKER_IMAGE}" --format '{{json .RepoDigests}}')"
+          grep -Fq "@${THORCH_BUILDER_DIGEST}" <<< "${repo_digests}"
+
+      - name: Run snapshot-base.sh in non-privileged container
+        env:
+          INPUT_SNAPSHOT_ID: ${{ inputs.snapshot_id }}
+          INPUT_PROMOTE_CHANNEL: ${{ inputs.promote_channel }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          RCLONE_CONFIG_R2_ACL: private
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+          THORCH_REPO_GPG_PRIVATE_KEY: ${{ secrets.THORCH_REPO_GPG_PRIVATE_KEY }}
+          THORCH_REPO_GPG_PASSPHRASE: ${{ secrets.THORCH_REPO_GPG_PASSPHRASE }}
+          THORCH_REPO_GPG_KEY: ${{ secrets.THORCH_REPO_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          rclone_bin="$(command -v rclone)"
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/work" \
+            --volume "${rclone_bin}:/usr/local/bin/rclone:ro" \
+            --workdir /work \
+            --env INPUT_SNAPSHOT_ID \
+            --env INPUT_PROMOTE_CHANNEL \
+            --env RCLONE_CONFIG_R2_TYPE \
+            --env RCLONE_CONFIG_R2_PROVIDER \
+            --env RCLONE_CONFIG_R2_ACCESS_KEY_ID \
+            --env RCLONE_CONFIG_R2_SECRET_ACCESS_KEY \
+            --env RCLONE_CONFIG_R2_ENDPOINT \
+            --env RCLONE_CONFIG_R2_ACL \
+            --env RCLONE_CONFIG_R2_NO_CHECK_BUCKET \
+            --env THORCH_REPO_GPG_PRIVATE_KEY \
+            --env THORCH_REPO_GPG_PASSPHRASE \
+            --env THORCH_REPO_GPG_KEY \
+            "${THORCH_DOCKER_IMAGE}" \
+            bash -lc '
+              set -euo pipefail
+              git config --global --add safe.directory /work 2>/dev/null || true
+              gnupg_dir="$(mktemp -d)"
+              pass_file="$(mktemp)"
+              trap "rm -rf \"${gnupg_dir}\" \"${pass_file}\"" EXIT
+              chmod 0700 "${gnupg_dir}"
+              chmod 0600 "${pass_file}"
+              export GNUPGHOME="${gnupg_dir}"
+              printf "%s\n" "${THORCH_REPO_GPG_PASSPHRASE}" > "${pass_file}"
+              gpg --batch --import config/thorch-repo.gpg
+              printf "%s\n" "${THORCH_REPO_GPG_PRIVATE_KEY}" | \
+                gpg --batch --pinentry-mode loopback --passphrase-file "${pass_file}" --import
+              unset THORCH_REPO_GPG_PRIVATE_KEY THORCH_REPO_GPG_PASSPHRASE
+
+              args=()
+              if [[ -n "${INPUT_SNAPSHOT_ID}" ]]; then
+                args+=(--snapshot "${INPUT_SNAPSHOT_ID}")
+              fi
+              if [[ "${INPUT_PROMOTE_CHANNEL}" != "none" ]]; then
+                args+=(--promote-channel "${INPUT_PROMOTE_CHANNEL}")
+              else
+                args+=(--harvest-dir /work/harvest)
+              fi
+              THORCH_REPO_GPG_PASSPHRASE_FILE="${pass_file}" \
+                ./scripts/snapshot-base.sh "${args[@]}"
+            '

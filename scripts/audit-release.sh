@@ -122,8 +122,17 @@ while IFS= read -r file; do
 done < <(
   source_files |
     grep -v '/scripts/audit-release\.sh$' |
-    xargs -r grep -IlE 'BEGIN (RSA |DSA |EC |OPENSSH |PGP )?PRIVATE KEY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|ghp_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}' 2>/dev/null || true
+    tr '\n' '\0' |
+    xargs -0 -r grep -IlE 'BEGIN (RSA |DSA |EC |OPENSSH |PGP )?PRIVATE KEY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|secret_access_key[[:space:]]*=|ghp_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}' 2>/dev/null || true
 )
+if command -v gpg >/dev/null 2>&1; then
+  while IFS= read -r keyfile; do
+    [[ -f "${keyfile}" ]] || continue
+    if gpg --batch --list-packets "${keyfile}" 2>/dev/null | grep -Eq '^:(secret key|secret sub key) packet:'; then
+      secret_files+=("${keyfile#${root}/}")
+    fi
+  done < <(source_files | grep -E '\.(gpg|pgp|asc|key|sec)$' || true)
+fi
 if [[ "${#secret_files[@]}" -gt 0 ]]; then
   printf 'secret-shaped content found in:\n' >&2
   printf '  %s\n' "${secret_files[@]}" >&2

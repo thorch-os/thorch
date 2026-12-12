@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# thorch-rollback — atomically restore a Thorch Btrfs root snapshot and keep
+# OpenABL FAT32 /boot coherent across kernel/DTB/cmdline changes.
+set -euo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
+  _snaps_bin="/usr/bin/thorch-snapshots"
+  _bls_bin="/usr/bin/thorch-bls-deploy"
+  _test_root=""
+else
+  _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+  _snaps_bin="${THORCH_SNAPSHOTS_BIN:-/usr/bin/thorch-snapshots}"
+  _bls_bin="${THORCH_BLS_DEPLOY_BIN:-/usr/bin/thorch-bls-deploy}"
+  _test_root="${THORCH_ROLLBACK_TEST_ROOT:-}"
+fi
+# shellcheck source=../lib/thorch/snapshot-lib.sh
+source "${_snap_lib}"
+
+die() { printf 'thorch-rollback: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage: thorch-rollback [--to <NNNN>] [--yes] [--internal] [--list] [--status] [--json]
+EOF
+}
+
+reject_android_part() {
+  local dev="$1" allow_system="${2:-0}" text android_names
+  android_names='(abl|boot|vendor|vendor_boot|init_boot|system|super|metadata|userdata|dtbo|vbmeta|vbmeta_system|persist|modem|bluetooth|dsp|xbl|xbl_config|tz|hyp|keymaster|recovery|aop|devcfg|qupfw|shrm|cpucp)(_[ab])?|modemst[12]|fsc|fsg|misc|frp|ssd|uefivarstore|ddr|cdt|logfs'
+  if [[ "${allow_system}" -eq 1 ]]; then
+    android_names='(abl|boot|vendor|vendor_boot|init_boot|super|metadata|userdata|dtbo|vbmeta|vbmeta_system|persist|modem|bluetooth|dsp|xbl|xbl_config|tz|hyp|keymaster|recovery|aop|devcfg|qupfw|shrm|cpucp)(_[ab])?|system_[ab]|modemst[12]|fsc|fsg|misc|frp|ssd|uefivarstore|ddr|cdt|logfs'
+  fi
+  text="$(lsblk -dnro NAME,LABEL,PARTLABEL "${dev}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  if grep -Eq "(^|[[:space:]])(${android_names})([[:space:]]|$)" <<<"${text}"; then
+    die "refusing to touch Android partition ${dev}: ${text}"
+  fi
+}
+
+action="rollback"
+target=""
+assume_yes=0
+internal=0
+json=0
+
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --to)
+      [[ "$#" -ge 2 ]] || die "--to requires a snapshot ID (e.g. 0003)"
+      target="$2"
+      shift 2
+      ;;
+    --yes)
+      assume_yes=1
+      shift
+      ;;
+    --internal)
+      internal=1
+      shift
+      ;;
+    --list)
+      action="list"
+      shift
+      ;;
+    --status)
+      action="status"
+      shift
+      ;;
+    --json)
+      json=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage
+      die "unknown argument: $1"
+      ;;
+  esac
+done
+
+if [[ -n "${target}" ]] && [[ ! "${target}" =~ ^[0-9]{4,}$ ]]; then
+  die "invalid snapshot ID '${target}' (must be numeric, at least 4 digits, e.g. 0003)"
+fi
+
+if [[ "${internal}" -eq 0 && ( "${action}" == "list" || "${action}" == "status" ) ]]; then
+  extra=()
+  [[ "${json}" -eq 1 ]] && extra+=(--json)
+  exec "${_snaps_bin}" "${action}" "${extra[@]}"
+fi
+
+[[ "${EUID}" -eq 0 || -n "${_test_root}" ]] || die "must run as root"
+
+mkdir -p "${RUN_DIR}"
+exec 7>"${OTA_LOCK}"
+flock -n 7 || die "another OTA, channel, or rollback operation is currently in progress"
+
+if [[ "${internal}" -eq 0 && -z "${_test_root}" ]]; then
+  if systemctl is-active --quiet thorch-update.service 2>/dev/null || [[ -e /var/lib/pacman/db.lck ]]; then
+    die "a package update is currently running; wait for it to finish before rolling back"
+  fi
+fi
+
+tmp_mounts=()
+tmp_dirs=()
+committed=0
+uncommitted_new_root=""
+staged_boot_dir=""
+cleanup() {
+  local i mp d f
+  if [[ "${committed}" -eq 0 ]]; then
+    if [[ -n "${staged_boot_dir}" && -d "${staged_boot_dir}" ]]; then
+      while IFS= read -r f; do
+        rm -f -- "${f}" 2>/dev/null || true
+      done < <(snap_staged_boot_files "${staged_boot_dir}")
+    fi
+    if [[ -n "${uncommitted_new_root}" && -d "${uncommitted_new_root}" ]]; then
+      if [[ -n "${_test_root}" ]]; then
+        rm -rf "${uncommitted_new_root}" 2>/dev/null || true
+      else
+        snap_delete_subvol_recursive "${uncommitted_new_root}" 2>/dev/null || true
+      fi
+    fi
+  fi
+  for (( i=${#tmp_mounts[@]}-1; i>=0; i-- )); do
+    mp="${tmp_mounts[$i]}"
+    mountpoint -q "${mp}" 2>/dev/null && umount "${mp}" 2>/dev/null || true
+  done
+  for d in "${tmp_dirs[@]}"; do
+    rmdir "${d}" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT
+
+TOP=""
+SNAPS=""
+ACTIVE_BOOT="${BOOT_DIR}"
+ROOT_PARTUUID=""
+ROOT_FLAGS=""
+CUR_DEFAULT_PATH=""
+FREE_SPACE_MOUNT="${ROOT_MOUNT}"
+
+if [[ -n "${_test_root}" ]]; then
+  TOP="${_test_root}"
+  SNAPS="${SNAP_DIR}"
+  ACTIVE_BOOT="${BOOT_DIR}"
+  ROOT_PARTUUID="${THORCH_ROLLBACK_TEST_PARTUUID:-11111111-2222-3333-4444-555555555555}"
+  ROOT_FLAGS="${THORCH_ROLLBACK_TEST_FLAGS:-compress=zstd:1}"
+  FREE_SPACE_MOUNT="${TOP}"
+elif [[ "${internal}" -eq 1 ]]; then
+  cur_dev="$(snap_root_dev)"
+  cur_pk="$(lsblk -dnro PKNAME "${cur_dev}" 2>/dev/null | head -n1 || true)"
+  [[ -n "${cur_pk}" ]] || die "unable to determine parent block device for running root ${cur_dev}"
+
+  lsblk_json="$(lsblk -J -o NAME,PKNAME,TYPE,PARTLABEL,LABEL,FSTYPE 2>/dev/null)"
+  mapfile -t root_candidates < <(
+    jq -r --arg cur_pk "${cur_pk}" '
+      [.. | objects | select(.type == "part" and (.pkname // "") != $cur_pk
+        and .fstype == "btrfs"
+        and ((.partlabel // "") == "THORCH_ROOT" or (.label // "") == "THORCH_ROOT"))]
+      | .[] | "/dev/\(.name)\t\(.pkname // "")"
+    ' <<<"${lsblk_json}"
+  )
+  (( ${#root_candidates[@]} == 1 )) ||
+    die "expected exactly 1 separate internal THORCH_ROOT btrfs partition, found ${#root_candidates[@]}"
+
+  IFS=$'\t' read -r int_root int_pk <<< "${root_candidates[0]}"
+  [[ -n "${int_pk}" ]] || die "unable to determine parent disk for internal root ${int_root}"
+
+  mapfile -t boot_candidates < <(
+    jq -r --arg int_pk "${int_pk}" '
+      [.. | objects | select(.type == "part" and (.pkname // "") == $int_pk
+        and .fstype == "vfat" and (.label // "") == "THORCH")]
+      | .[] | "/dev/\(.name)"
+    ' <<<"${lsblk_json}"
+  )
+  (( ${#boot_candidates[@]} == 1 )) ||
+    die "expected exactly 1 internal THORCH FAT32 boot partition on /dev/${int_pk}, found ${#boot_candidates[@]}"
+
+  int_boot="${boot_candidates[0]}"
+  reject_android_part "${int_root}" 0
+  reject_android_part "${int_boot}" 1
+
+  TOP="$(mktemp -d)"
+  INT_BOOT="$(mktemp -d)"
+  tmp_dirs+=("${TOP}" "${INT_BOOT}")
+  mount -o subvolid=5 "${int_root}" "${TOP}"
+  tmp_mounts+=("${TOP}")
+  mount "${int_boot}" "${INT_BOOT}"
+  tmp_mounts+=("${INT_BOOT}")
+
+  SNAPS="${TOP}/@snapshots"
+  [[ -d "${SNAPS}" ]] || die "internal installation has no @snapshots subvolume"
+  ACTIVE_BOOT="${INT_BOOT}"
+  FREE_SPACE_MOUNT="${TOP}"
+  ROOT_PARTUUID="$(blkid -s PARTUUID -o value "${int_root}" 2>/dev/null || true)"
+  [[ -n "${ROOT_PARTUUID}" ]] || die "unable to determine PARTUUID of ${int_root}"
+  CUR_DEFAULT_PATH="$(btrfs subvolume get-default "${TOP}" | sed -n 's/.* path //p')"
+
+  if [[ "${action}" == "list" ]]; then
+    if [[ "${json}" -eq 1 ]]; then
+      snap_list_json "${SNAPS}"
+    else
+      snap_list_json "${SNAPS}" | jq -r '.[] | "\(.id)\t\(.created)\t\(if .ok then "yes" else "no" end)\t\(if .kernel then "yes" else "-" end)"'
+    fi
+    exit 0
+  fi
+  if [[ "${action}" == "status" ]]; then
+    if [[ "${json}" -eq 1 ]]; then
+      jq -n --arg default "${CUR_DEFAULT_PATH}" --argjson snaps "$(snap_list_json "${SNAPS}")" \
+        '{internal: true, default_subvol: $default, snapshots: $snaps}'
+    else
+      printf 'Internal default subvolume: %s\n' "${CUR_DEFAULT_PATH}"
+    fi
+    exit 0
+  fi
+else
+  thorch_snap_supported || die "Btrfs snapshots are not active on this root filesystem"
+  mountpoint -q "${ACTIVE_BOOT}" || die "${ACTIVE_BOOT} is not mounted — cannot keep kernel and rootfs coherent"
+  root_dev="$(snap_root_dev)"
+  [[ -n "${root_dev}" ]] || die "unable to determine root block device"
+  ROOT_PARTUUID="$(blkid -s PARTUUID -o value "${root_dev}" 2>/dev/null || true)"
+  [[ -n "${ROOT_PARTUUID}" ]] || die "unable to determine PARTUUID of ${root_dev}"
+  TOP="$(mktemp -d)"
+  tmp_dirs+=("${TOP}")
+  mount -o subvolid=5 "${root_dev}" "${TOP}"
+  tmp_mounts+=("${TOP}")
+  SNAPS="${SNAP_DIR}"
+  FREE_SPACE_MOUNT="${ROOT_MOUNT}"
+fi
+
+if [[ -z "${target}" ]]; then
+  target="$(
+    snap_list_json "${SNAPS}" | jq -r '[.[] | select(.ok == true)] | last | .id // empty'
+  )"
+  [[ -n "${target}" ]] || target="$(snap_list_json "${SNAPS}" | jq -r 'last | .id // empty')"
+  [[ -n "${target}" ]] || die "no snapshots exist yet"
+fi
+
+src="${SNAPS}/${target}/snapshot"
+info="${SNAPS}/${target}/info.json"
+[[ -d "${src}" && -f "${info}" ]] || die "snapshot ${target} not found under ${SNAPS}"
+
+if [[ "${assume_yes}" -ne 1 ]]; then
+  created="$(jq -r '.created' "${info}")"
+  printf 'Roll back system root to snapshot %s (%s)?\n' "${target}" "${created}"
+  printf 'Your /home data, games, saves, and Flatpaks will NOT be modified.\n'
+  read -rp 'Continue? [y/N]: ' ans
+  case "${ans}" in
+    y|Y) ;;
+    *) printf 'Cancelled.\n'; exit 0 ;;
+  esac
+fi
+
+# 1. Take a pre-rollback snapshot of the current root so the user can roll
+#    forward again if desired (skipped gracefully if low space).
+if [[ -z "${_test_root}" ]]; then
+  free_mib="$(snap_free_mib "${FREE_SPACE_MOUNT}")"
+  if [[ "${free_mib}" =~ ^[0-9]+$ ]] && (( free_mib >= THORCH_SNAPSHOT_MIN_FREE_MIB )); then
+    pre_id="$(snap_next_id "${SNAPS}")"
+    pre_src="${ROOT_MOUNT}"
+    if [[ "${internal}" -eq 1 && -n "${CUR_DEFAULT_PATH}" && -d "${TOP}/${CUR_DEFAULT_PATH}" ]]; then
+      pre_src="${TOP}/${CUR_DEFAULT_PATH}"
+    fi
+    # Use `mkdir` (not `mkdir -p`) so a collision never overwrites an existing snapshot!
+    if mkdir "${SNAPS}/${pre_id}" 2>/dev/null; then
+      if btrfs subvolume snapshot -r "${pre_src}" "${SNAPS}/${pre_id}/snapshot" >/dev/null 2>&1; then
+        if ! jq -n \
+          --arg id "${pre_id}" \
+          --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          --arg to "${target}" \
+          '{
+            id: $id,
+            created: $created,
+            transaction_ok: true,
+            pre_rollback: true,
+            kernel_in_transaction: false,
+            kernel_pkg: "",
+            targets_head: ["pre-rollback (before -> " + $to + ")"],
+            targets_count: 1
+          }' > "${SNAPS}/${pre_id}/info.json.tmp" ||
+          ! mv -f "${SNAPS}/${pre_id}/info.json.tmp" "${SNAPS}/${pre_id}/info.json"; then
+          snap_delete_subvol_recursive "${SNAPS}/${pre_id}/snapshot" || true
+          rm -rf "${SNAPS}/${pre_id}"
+        fi
+      else
+        rm -rf "${SNAPS}/${pre_id}"
+      fi
+    fi
+  fi
+fi
+
+# 2. Clone the chosen read-only snapshot into a fresh writable root subvolume.
+stamp="$(date -u +%Y%m%d%H%M%S)"
+new_name="@rb-${target}-${stamp}-$$"
+suffix=1
+while [[ -e "${TOP}/${new_name}" ]]; do
+  new_name="@rb-${target}-${stamp}-$$-${suffix}"
+  suffix=$((suffix + 1))
+done
+new_root="${TOP}/${new_name}"
+if [[ -n "${_test_root}" ]]; then
+  cp -a "${src}" "${new_root}"
+else
+  btrfs subvolume snapshot "${src}" "${new_root}" >/dev/null
+fi
+uncommitted_new_root="${new_root}"
+
+# 3. Check whether /boot (Image, DTBs, loader/entries, or kernel-cmdline) differs.
+boot_needs_sync=0
+if [[ -f "${new_root}/usr/lib/thorch/kernel/Image" ]]; then
+  if [[ ! -f "${ACTIVE_BOOT}/Image" || ! -f "${ACTIVE_BOOT}/loader/entries/thorch.conf" || ! -f "${ACTIVE_BOOT}/loader/loader.conf" ]] ||
+     ! cmp -s "${new_root}/usr/lib/thorch/kernel/Image" "${ACTIVE_BOOT}/Image"; then
+    boot_needs_sync=1
+  fi
+  if [[ "${boot_needs_sync}" -eq 0 && -d "${new_root}/usr/lib/thorch/kernel/dtbs" ]]; then
+    shopt -s nullglob
+    for dtb in "${new_root}"/usr/lib/thorch/kernel/dtbs/*.dtb; do
+      base="$(basename "${dtb}")"
+      if [[ ! -f "${ACTIVE_BOOT}/dtbs/${base}" ]] || ! cmp -s "${dtb}" "${ACTIVE_BOOT}/dtbs/${base}"; then
+        boot_needs_sync=1
+        break
+      fi
+    done
+    shopt -u nullglob
+  fi
+  if [[ "${boot_needs_sync}" -eq 0 ]]; then
+    kver_new="$(tr -d '[:space:]' < "${new_root}/usr/lib/thorch/kernel/kernelrelease" 2>/dev/null || true)"
+    kver_boot="$(awk '$1 == "version" {print $2; exit}' "${ACTIVE_BOOT}/loader/entries/thorch.conf" 2>/dev/null || true)"
+    if [[ "${kver_new}" != "${kver_boot}" ]]; then
+      boot_needs_sync=1
+    fi
+  fi
+  if [[ "${boot_needs_sync}" -eq 0 && -f "${new_root}/usr/lib/thorch/kernel-cmdline" ]]; then
+    want_base_opts="$(head -n 1 "${new_root}/usr/lib/thorch/kernel-cmdline" | tr -d '\r' | sed -E "s|root=[^ ]*|root=PARTUUID=${ROOT_PARTUUID}|; s|(rootfstype=)[^ ]*|\\1btrfs|; s/(^| )rootflags=[^ ]*//g; s/[[:space:]]+/ /g; s/^ //; s/ \$//")"
+    live_base_opts="$(awk '$1 == "options" { $1=""; sub(/^[[:space:]]+/, ""); print; exit }' "${ACTIVE_BOOT}/loader/entries/thorch.conf" | sed -E "s/(^| )rootflags=[^ ]*//g; s/[[:space:]]+/ /g; s/^ //; s/ \$//")"
+    if [[ "${want_base_opts}" != "${live_base_opts}" ]]; then
+      boot_needs_sync=1
+    fi
+  fi
+fi
+
+if [[ "${boot_needs_sync}" -eq 1 ]]; then
+  # Clear any pre-existing orphaned *.new staged files before fresh staging.
+  while IFS= read -r stale_f; do
+    [[ -n "${stale_f}" ]] && rm -f -- "${stale_f}"
+  done < <(snap_staged_boot_files "${ACTIVE_BOOT}")
+  staged_boot_dir="${ACTIVE_BOOT}"
+  BOOT_DIR="${ACTIVE_BOOT}" \
+  SRCROOT="${new_root}" \
+  THORCH_BLS_REQUIRE_MOUNT=0 \
+  THORCH_BLS_STAGE_SUFFIX=".new" \
+  ROOT_PARTUUID="${ROOT_PARTUUID}" \
+  ROOT_FSTYPE="btrfs" \
+  ROOT_FLAGS="${ROOT_FLAGS}" \
+    "${_bls_bin}"
+fi
+
+# 4. Place rollback markers ONLY inside the new root subvolume BEFORE set-default.
+install -d -m 0755 "${new_root}/var/lib/thorch"
+printf '%s\n' "${target}" > "${new_root}/var/lib/thorch/rolled-back-from"
+if [[ "${boot_needs_sync}" -eq 1 ]]; then
+  printf '%s\n' "${target}" > "${new_root}/var/lib/thorch/rollback-pending"
+fi
+sync
+
+# 5. COMMIT POINT: atomically flip Btrfs default subvolume and flush the Btrfs
+#    transaction to disk BEFORE modifying any live file on FAT32 /boot!
+if [[ -n "${_test_root}" ]]; then
+  printf '%s\n' "${new_name}" > "${TOP}/.test-default-subvol"
+else
+  new_id="$(btrfs subvolume show "${new_root}" | awk -F: '/Subvolume ID:/ { gsub(/[^0-9]/, "", $2); print $2; exit }')"
+  [[ "${new_id}" =~ ^[0-9]+$ ]] || die "unable to determine subvolume ID for ${new_name}"
+  btrfs subvolume set-default "${new_id}" "${TOP}"
+  btrfs filesystem sync "${TOP}"
+  sync
+fi
+committed=1
+uncommitted_new_root=""
+
+# 6. Post-commit: immediately rename staged *.new boot files and clear marker.
+if [[ "${boot_needs_sync}" -eq 1 ]]; then
+  rm -f "${ACTIVE_BOOT}/Image.bak.tmp" 2>/dev/null || true
+  if [[ -f "${ACTIVE_BOOT}/Image.new" ]]; then
+    if [[ -f "${ACTIVE_BOOT}/Image" ]] && ! cmp -s "${ACTIVE_BOOT}/Image" "${ACTIVE_BOOT}/Image.new"; then
+      if cp -f "${ACTIVE_BOOT}/Image" "${ACTIVE_BOOT}/Image.bak.tmp" 2>/dev/null; then
+        sync "${ACTIVE_BOOT}/Image.bak.tmp" 2>/dev/null || sync
+        mv -f "${ACTIVE_BOOT}/Image.bak.tmp" "${ACTIVE_BOOT}/Image.bak"
+      else
+        rm -f "${ACTIVE_BOOT}/Image.bak.tmp" 2>/dev/null || true
+        printf 'thorch-rollback: warning: skipping Image.bak backup due to tight /boot space\n' >&2
+      fi
+    fi
+    mv -f "${ACTIVE_BOOT}/Image.new" "${ACTIVE_BOOT}/Image"
+  fi
+  shopt -s nullglob
+  for f in "${ACTIVE_BOOT}"/dtbs/*.dtb.new; do
+    mv -f "${f}" "${f%.new}"
+  done
+  if [[ -d "${new_root}/usr/lib/thorch/kernel/dtbs" ]]; then
+    for existing in "${ACTIVE_BOOT}"/dtbs/*.dtb; do
+      base="$(basename "${existing}")"
+      if [[ ! -f "${new_root}/usr/lib/thorch/kernel/dtbs/${base}" ]]; then
+        rm -f "${existing}"
+      fi
+    done
+  fi
+  for f in "${ACTIVE_BOOT}"/loader/entries/*.conf.new "${ACTIVE_BOOT}/loader/loader.conf.new"; do
+    [[ -f "${f}" ]] || continue
+    if [[ "$(basename "${f}")" == "thorch-previous.conf.new" && ! -f "${ACTIVE_BOOT}/Image.bak" ]]; then
+      rm -f "${f}" "${ACTIVE_BOOT}/loader/entries/thorch-previous.conf"
+      continue
+    fi
+    mv -f "${f}" "${f%.new}"
+  done
+  shopt -u nullglob
+  sync
+  rm -f "${new_root}/var/lib/thorch/rollback-pending"
+  if [[ -z "${_test_root}" ]]; then
+    btrfs filesystem sync "${TOP}"
+  fi
+  sync
+fi
+
+if [[ "${internal}" -eq 0 ]]; then
+  mkdir -p "${RUN_DIR}"
+  : > "${RUN_DIR}/reboot-required"
+fi
+
+printf 'thorch-rollback: restored snapshot %s (%s). Reboot to boot into it.\n' "${target}" "${new_name}"

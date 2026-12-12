@@ -41,6 +41,7 @@ RUN sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf \
       pahole \
       python \
       python-yaml \
+      rclone \
       rsync \
       rust \
       squashfs-tools \
