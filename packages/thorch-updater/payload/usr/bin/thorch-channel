@@ -1,0 +1,397 @@
+#!/usr/bin/env bash
+# thorch-channel — inspect and switch Thorch OTA channel (nightly|stable) and
+# base mode (locked|rolling) by atomically updating /etc/pacman.d/thorch*.conf.
+# Never edits /etc/pacman.conf directly.
+set -euo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  OTA_ROOT=""
+  PACMAN_BIN="/usr/bin/pacman"
+  SNAP_LIB="/usr/lib/thorch/snapshot-lib.sh"
+  SKIP_NET_CHECK=""
+else
+  OTA_ROOT="${THORCH_OTA_ROOT:-}"
+  PACMAN_BIN="${THORCH_PACMAN_BIN:-/usr/bin/pacman}"
+  SNAP_LIB="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+  SKIP_NET_CHECK="${THORCH_CHANNEL_SKIP_NET_CHECK:-}"
+fi
+
+if [[ -r "${SNAP_LIB}" ]]; then
+  # shellcheck source=../../../../thorch-snapshots/payload/usr/lib/thorch/snapshot-lib.sh
+  source "${SNAP_LIB}"
+fi
+
+OTA_CONF="${OTA_ROOT}/etc/thorch/ota.conf"
+THORCH_PACMAN_INC="${OTA_ROOT}/etc/pacman.d/thorch.conf"
+BASE_PACMAN_INC="${OTA_ROOT}/etc/pacman.d/thorch-base.conf"
+BASE_LOCK_FILE="${OTA_ROOT}/usr/share/thorch/thorch-base.lock"
+PACMAN_SYNC_DIR="${OTA_ROOT}/var/lib/pacman/sync"
+LOCK_FILE="${RUN_DIR:-/run/thorch}/ota.lock"
+
+THORCH_SOC="sm8550"
+THORCH_REPO_URL="https://repo.thorch.org"
+THORCH_REPO_CHANNEL="nightly"
+THORCH_REPO_SIGLEVEL="Required DatabaseRequired"
+THORCH_BASE_URL="https://repo.thorch.org/base"
+THORCH_BASE_MODE="rolling"
+
+# Strict allowlisted KEY=VALUE reader (never executes shell from mutable config).
+if [[ -r "${OTA_CONF}" ]]; then
+  while IFS= read -r _line || [[ -n "${_line}" ]]; do
+    _line="${_line%%#*}"
+    _line="${_line#"${_line%%[![:space:]]*}"}"
+    _line="${_line%"${_line##*[![:space:]]}"}"
+    [[ "${_line}" == *=* ]] || continue
+    _k="${_line%%=*}"
+    _v="${_line#*=}"
+    _v="${_v%\"}"
+    _v="${_v#\"}"
+    _v="${_v%\'}"
+    _v="${_v#\'}"
+    case "${_k}" in
+      THORCH_SOC)
+        [[ "${_v}" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && THORCH_SOC="${_v}"
+        ;;
+      THORCH_REPO_URL)
+        [[ -z "${_v}" || "${_v}" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] && THORCH_REPO_URL="${_v}"
+        ;;
+      THORCH_REPO_CHANNEL)
+        [[ "${_v}" == "nightly" || "${_v}" == "stable" ]] && THORCH_REPO_CHANNEL="${_v}"
+        ;;
+      THORCH_REPO_SIGLEVEL)
+        [[ "${_v}" =~ ^[A-Za-z[:space:]]+$ ]] && THORCH_REPO_SIGLEVEL="${_v}"
+        ;;
+      THORCH_BASE_URL)
+        [[ "${_v}" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] && THORCH_BASE_URL="${_v}"
+        ;;
+      THORCH_BASE_MODE)
+        [[ "${_v}" == "locked" || "${_v}" == "rolling" ]] && THORCH_BASE_MODE="${_v}"
+        ;;
+    esac
+  done < "${OTA_CONF}"
+fi
+
+die() { printf 'thorch-channel: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  thorch-channel status [--json]
+  thorch-channel set-channel <nightly|stable>
+  thorch-channel set-base <locked|rolling> [--yes] [--force]
+EOF
+}
+
+MIN_VALID_EPOCH=1797040000
+MIN_BATTERY_PCT=15
+
+check_clock_and_battery() {
+  local force="$1" now_epoch ps type scope status cap
+  now_epoch="$(date -u +%s)"
+  if [[ "${now_epoch}" =~ ^[0-9]+$ ]] && (( now_epoch < MIN_VALID_EPOCH )); then
+    die "system clock appears unsynced ($(date -u -d "@${now_epoch}" +%Y-%m-%d 2>/dev/null || printf '%s' "${now_epoch}")); connect to Wi-Fi and wait for NTP time sync first"
+  fi
+  [[ "${force}" -eq 1 ]] && return 0
+  [[ -d /sys/class/power_supply ]] || return 0
+  shopt -s nullglob
+  for ps in /sys/class/power_supply/*; do
+    [[ -r "${ps}/type" && -r "${ps}/capacity" ]] || continue
+    type="$(tr -d '[:space:]' < "${ps}/type")"
+    [[ "${type}" == "Battery" ]] || continue
+    if [[ -r "${ps}/scope" ]]; then
+      scope="$(tr -d '[:space:]' < "${ps}/scope" 2>/dev/null || true)"
+      [[ "${scope}" == "Device" ]] && continue
+    fi
+    status="$(tr -d '[:space:]' < "${ps}/status" 2>/dev/null || true)"
+    cap="$(tr -d '[:space:]' < "${ps}/capacity" 2>/dev/null || true)"
+    if [[ "${status}" == "Discharging" && "${cap}" =~ ^[0-9]+$ ]] && (( cap < MIN_BATTERY_PCT )); then
+      shopt -u nullglob
+      die "battery is at ${cap}% and discharging (minimum ${MIN_BATTERY_PCT}%). Plug in a charger or pass --force."
+    fi
+  done
+  shopt -u nullglob
+}
+
+require_root() {
+  [[ "${EUID}" -eq 0 || -n "${OTA_ROOT}" ]] || die "must run as root"
+}
+
+acquire_ota_lock() {
+  [[ -z "${OTA_ROOT}" ]] || return 0
+  mkdir -p "$(dirname "${LOCK_FILE}")"
+  exec 7>"${LOCK_FILE}"
+  flock -n 7 || die "another OTA, channel, or rollback operation is already in progress"
+}
+
+guard_no_pending_rollback_or_update() {
+  [[ -z "${OTA_ROOT}" ]] || return 0
+  local unit_active=0
+  if declare -F snap_update_service_running >/dev/null 2>&1; then
+    snap_update_service_running && unit_active=1
+  else
+    local st
+    st="$(systemctl is-active thorch-update.service 2>/dev/null || true)"
+    [[ "${st}" == "active" || "${st}" == "activating" || "${st}" == "deactivating" ]] && unit_active=1
+  fi
+  if [[ "${unit_active}" -eq 1 || -e /var/lib/pacman/db.lck ]]; then
+    die "an update is currently running; wait for it to finish first"
+  fi
+  if declare -F snap_rollback_pending >/dev/null 2>&1 && snap_rollback_pending; then
+    die "a rollback is pending reboot; reboot first before changing OTA channel or base mode"
+  fi
+}
+
+current_base_snapshot() {
+  local snap=""
+  if [[ -r "${BASE_LOCK_FILE}" ]]; then
+    snap="$(sed -n 's/^#.*snapshot[[:space:]]\+\([0-9][0-9.]*\).*/\1/p' "${BASE_LOCK_FILE}" | head -n1)"
+  fi
+  printf '%s' "${snap:-0}"
+}
+
+atomic_write() {
+  local dest="$1" content="$2" dir tmp
+  dir="$(dirname "${dest}")"
+  install -d "${dir}"
+  tmp="$(mktemp "${dest}.tmp.XXXXXX")"
+  printf '%s' "${content}" > "${tmp}"
+  chmod 0644 "${tmp}"
+  sync "${tmp}" 2>/dev/null || sync
+  mv -f "${tmp}" "${dest}"
+  sync "${dir}" 2>/dev/null || sync
+}
+
+clear_stale_sync_dbs() {
+  # Remove cached Thorch sync DBs so switching to a channel with older DB mtimes
+  # (e.g. nightly -> stable) never hits HTTP 304 Not Modified and subsequent 404s.
+  shopt -s nullglob
+  local f
+  for f in "${PACMAN_SYNC_DIR}"/thorch-*.db* "${PACMAN_SYNC_DIR}"/thorch-*.files*; do
+    rm -f -- "${f}"
+  done
+  if [[ -z "${OTA_ROOT}" && -d /run/thorch/update-check-db/sync ]]; then
+    (
+      exec 9>"${RUN_DIR:-/run/thorch}/update-check.lock"
+      flock -n 9 && rm -rf /run/thorch/update-check-db/sync/*
+    ) 2>/dev/null || true
+  fi
+  shopt -u nullglob
+}
+
+write_repo_includes() {
+  local channel="$1" base_mode="$2"
+  local thorch_content base_content
+
+  if [[ -n "${THORCH_REPO_URL}" ]]; then
+    thorch_content="$(cat <<EOF
+# Managed by thorch-channel
+# SoC: ${THORCH_SOC} | Channel: ${channel}
+[thorch-${THORCH_SOC}]
+SigLevel = ${THORCH_REPO_SIGLEVEL}
+Server = ${THORCH_REPO_URL%/}/${channel}/${THORCH_SOC}
+
+[thorch-shared]
+SigLevel = ${THORCH_REPO_SIGLEVEL}
+Server = ${THORCH_REPO_URL%/}/${channel}/shared
+EOF
+)"$'\n'
+  else
+    thorch_content="# Managed by thorch-channel (remote Thorch repo disabled)"$'\n'
+  fi
+
+  if [[ "${base_mode}" == "locked" ]]; then
+    base_content="$(cat <<EOF
+# Managed by thorch-channel (base mode: locked)
+[thorch-base]
+SigLevel = ${THORCH_REPO_SIGLEVEL}
+Server = ${THORCH_BASE_URL%/}/${channel}
+EOF
+)"$'\n'
+  else
+    base_content="$(cat <<'EOF'
+# Managed by thorch-channel (base mode: rolling)
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+
+[alarm]
+Include = /etc/pacman.d/mirrorlist
+
+[aur]
+Include = /etc/pacman.d/mirrorlist
+EOF
+)"$'\n'
+  fi
+
+  atomic_write "${THORCH_PACMAN_INC}" "${thorch_content}"
+  atomic_write "${BASE_PACMAN_INC}" "${base_content}"
+}
+
+write_ota_state() {
+  local channel="$1" base_mode="$2"
+  local ota_content
+  ota_content="$(cat <<EOF
+# Thorch OTA channel & base configuration (managed by thorch-channel)
+THORCH_SOC="${THORCH_SOC}"
+THORCH_REPO_URL="${THORCH_REPO_URL}"
+THORCH_REPO_CHANNEL="${channel}"
+THORCH_REPO_SIGLEVEL="${THORCH_REPO_SIGLEVEL}"
+THORCH_BASE_URL="${THORCH_BASE_URL}"
+THORCH_BASE_MODE="${base_mode}"
+EOF
+)"$'\n'
+  atomic_write "${OTA_CONF}" "${ota_content}"
+}
+
+cmd="${1:-}"
+shift || true
+
+case "${cmd}" in
+  status)
+    json=0
+    for arg in "$@"; do
+      case "${arg}" in
+        --json) json=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "unknown argument: ${arg}" ;;
+      esac
+    done
+    snap="$(current_base_snapshot)"
+    if [[ "${json}" -eq 1 ]]; then
+      jq -n \
+        --arg soc "${THORCH_SOC}" \
+        --arg channel "${THORCH_REPO_CHANNEL}" \
+        --arg base_mode "${THORCH_BASE_MODE}" \
+        --arg base_snapshot "${snap}" \
+        --arg repo_url "${THORCH_REPO_URL}" \
+        --arg base_url "${THORCH_BASE_URL}" \
+        '{
+          soc: $soc,
+          channel: $channel,
+          base_mode: $base_mode,
+          base_snapshot: $base_snapshot,
+          repo_url: $repo_url,
+          base_url: $base_url
+        }'
+    else
+      printf 'SoC:           %s\n' "${THORCH_SOC}"
+      printf 'Channel:       %s\n' "${THORCH_REPO_CHANNEL}"
+      printf 'Base mode:     %s (snapshot %s)\n' "${THORCH_BASE_MODE}" "${snap}"
+      printf 'Repo URL:      %s\n' "${THORCH_REPO_URL:-disabled}"
+      printf 'Base URL:      %s\n' "${THORCH_BASE_URL}"
+    fi
+    ;;
+
+  set-channel)
+    require_root
+    acquire_ota_lock
+    guard_no_pending_rollback_or_update
+    new_channel="${1:-}"
+    case "${new_channel}" in
+      nightly|stable) ;;
+      *) die "channel must be 'nightly' or 'stable' (got '${new_channel}')" ;;
+    esac
+    prev_channel="${THORCH_REPO_CHANNEL}"
+    write_repo_includes "${new_channel}" "${THORCH_BASE_MODE}"
+    write_ota_state "${new_channel}" "${THORCH_BASE_MODE}"
+    clear_stale_sync_dbs
+    printf 'thorch-channel: switched channel %s -> %s\n' "${prev_channel}" "${new_channel}"
+    if [[ "${prev_channel}" == "nightly" && "${new_channel}" == "stable" ]]; then
+      printf 'note: packages already newer than stable will stay until stable catches up (or run "sudo pacman -Syuu" to converge down).\n'
+    fi
+    ;;
+
+  set-base)
+    require_root
+    new_mode="${1:-}"
+    shift || true
+    assume_yes=0
+    force=0
+    for arg in "$@"; do
+      case "${arg}" in
+        --yes) assume_yes=1 ;;
+        --force) force=1 ;;
+        *) die "unknown argument: ${arg}" ;;
+      esac
+    done
+    case "${new_mode}" in
+      locked|rolling) ;;
+      *) die "base mode must be 'locked' or 'rolling' (got '${new_mode}')" ;;
+    esac
+    base_inc_locked=0
+    if [[ -f "${BASE_PACMAN_INC}" ]] && grep -q '^\[thorch-base\]' "${BASE_PACMAN_INC}"; then
+      base_inc_locked=1
+    fi
+    if [[ "${new_mode}" == "${THORCH_BASE_MODE}" ]] &&
+       { [[ "${new_mode}" == "locked" && "${base_inc_locked}" -eq 1 ]] || [[ "${new_mode}" == "rolling" && "${base_inc_locked}" -eq 0 ]]; }; then
+      printf 'thorch-channel: already in %s base mode\n' "${new_mode}"
+      exit 0
+    fi
+    if [[ "${assume_yes}" -ne 1 ]]; then
+      if [[ "${new_mode}" == "rolling" ]]; then
+        printf 'Switch to rolling Arch Linux ARM base? Upstream ABI bumps may require waiting for Thorch rebuilds.\n'
+      else
+        printf 'Switch to locked [thorch-base] snapshot? Pacman will converge base packages to the tested snapshot (-Syuu).\n'
+      fi
+      read -rp 'Continue? [y/N]: ' ans
+      case "${ans}" in
+        y|Y) ;;
+        *) printf 'Cancelled.\n'; exit 0 ;;
+      esac
+    fi
+
+    acquire_ota_lock
+    guard_no_pending_rollback_or_update
+
+    if [[ "${new_mode}" == "locked" && -z "${OTA_ROOT}" ]]; then
+      check_clock_and_battery "${force}"
+    fi
+
+    if [[ "${new_mode}" == "locked" && -z "${SKIP_NET_CHECK}" ]]; then
+      base_db_url="${THORCH_BASE_URL%/}/${THORCH_REPO_CHANNEL}/thorch-base.db"
+      curl -fsI --max-time 15 "${base_db_url}" >/dev/null 2>&1 || \
+        die "frozen base repo is not published/reachable at ${base_db_url} yet; staying in rolling mode"
+    fi
+
+    prev_mode="${THORCH_BASE_MODE}"
+    switching_base=1
+    restore_prev_base() {
+      if [[ "${switching_base:-0}" -eq 1 ]]; then
+        write_repo_includes "${THORCH_REPO_CHANNEL}" "${prev_mode}" || true
+        clear_stale_sync_dbs || true
+      fi
+    }
+    trap restore_prev_base EXIT
+    write_repo_includes "${THORCH_REPO_CHANNEL}" "${new_mode}"
+    clear_stale_sync_dbs
+
+    if [[ "${new_mode}" == "locked" && -z "${OTA_ROOT}" ]]; then
+      if ! /usr/bin/systemd-inhibit \
+          --what=sleep:shutdown:idle \
+          --who=thorch-channel \
+          --why="Converging Thorch packages to locked base snapshot" \
+          --mode=block \
+          "${PACMAN_BIN}" -Syuu --noconfirm; then
+        printf 'thorch-channel: pacman -Syuu failed; restoring %s base mode\n' "${prev_mode}" >&2
+        exit 1
+      fi
+    fi
+
+    write_ota_state "${THORCH_REPO_CHANNEL}" "${new_mode}"
+    switching_base=0
+    trap - EXIT
+    printf 'thorch-channel: switched base mode %s -> %s\n' "${prev_mode}" "${new_mode}"
+    ;;
+
+  -h|--help|"")
+    usage
+    exit 0
+    ;;
+
+  *)
+    usage
+    die "unknown command: ${cmd}"
+    ;;
+esac

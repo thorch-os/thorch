@@ -239,7 +239,19 @@ configure_root_filesystem() {
     btrfs)
       need mkfs.btrfs
       need btrfs
-      root_mount_options="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,noatime,compress=zstd:1}"
+      local raw_opts opt
+      local -a opts=() kept=()
+      raw_opts="${THORCH_BTRFS_MOUNT_OPTIONS:-rw,noatime,compress=zstd:1}"
+      IFS=',' read -r -a opts <<<"${raw_opts}"
+      for opt in "${opts[@]}"; do
+        [[ -n "${opt}" ]] || continue
+        case "${opt}" in
+          subvol=*|subvolid=*) continue ;;
+        esac
+        kept+=("${opt}")
+      done
+      local IFS=','
+      root_mount_options="${kept[*]:-rw,noatime,compress=zstd:1}"
       root_fstab_pass=0
       ;;
   esac
@@ -365,6 +377,7 @@ delete_partitions_after_userdata() {
   while read -r name; do
     [[ -n "${name}" ]] || continue
     is_partition_after_userdata "${name}" "${ud_end_bytes}" || continue
+    reject_android_boot_partition "${name}"
     require_unmounted "${name}"
     num="${name##*[!0-9]}"
     [[ -n "${num}" ]] || fail "could not parse partition number from ${name}"
@@ -777,6 +790,9 @@ mount_target() {
 
 require_target_clear() {
   local mp
+  if findmnt -Rrn --mountpoint "${target}" >/dev/null 2>&1; then
+    fail "target mountpoint (or child mount) is already in use: ${target}"
+  fi
   for mp in "${target}/boot" "${target}"; do
     if findmnt -rn --mountpoint "${mp}" >/dev/null 2>&1; then
       fail "target mountpoint is already in use: ${mp}"
@@ -858,6 +874,10 @@ fi
 normalize_target
 is_removable_root || fail "refusing to install: current / does not appear to be booted from removable SD"
 
+# Ignore SIGPIPE before any destructive partitioning/format/copy/deploy phases
+# so a closed GUI stdout pipe can never abort mid-install and orphan GPT state.
+trap '' PIPE
+
 if [[ -z "${boot_device}" && -z "${root_device}" ]]; then
   find_thorch_internal_target
 elif [[ -z "${boot_device}" || -z "${root_device}" ]]; then
@@ -897,19 +917,44 @@ backup_existing_boot "${boot_device}"
 require_target_clear
 prepare_target_dir
 
-# Ignore SIGPIPE during destructive format/copy/deploy phases so a closed GUI
-# stdout pipe never aborts mid-install.
-trap '' PIPE
-
 echo ":: thorch-install phase=format"
 mkfs.vfat -F 32 -n THORCH "${boot_device}"
 format_root_device
 
 trap cleanup_target_mounts EXIT
 
-mount_target "${root_device}" "${target}" "${root_mount_options}"
-mkdir -p "${target}/boot"
-mount_target "${boot_device}" "${target}/boot"
+if [[ "${root_fstype}" == "btrfs" ]]; then
+  target_top="${target}.btrfs-top"
+  mkdir -p "${target_top}"
+  mount_target "${root_device}" "${target_top}" "${root_mount_options},subvolid=5"
+  for subvol in @ @home @snapshots @pacman-cache @var-log @var-lib-flatpak; do
+    btrfs subvolume create "${target_top}/${subvol}" >/dev/null
+  done
+  root_subvol_id="$(btrfs subvolume list "${target_top}" | awk '$NF == "@" {print $2; exit}')"
+  [[ "${root_subvol_id}" =~ ^[0-9]+$ ]] || fail "unable to determine btrfs subvolume id for @"
+  btrfs subvolume set-default "${root_subvol_id}" "${target_top}"
+  umount "${target_top}"
+  rmdir "${target_top}" 2>/dev/null || true
+
+  mount_target "${root_device}" "${target}" "${root_mount_options}"
+  mkdir -p \
+    "${target}/home" \
+    "${target}/.snapshots" \
+    "${target}/var/cache/pacman" \
+    "${target}/var/log" \
+    "${target}/var/lib/flatpak" \
+    "${target}/boot"
+  mount_target "${root_device}" "${target}/home" "${root_mount_options},subvol=@home"
+  mount_target "${root_device}" "${target}/.snapshots" "${root_mount_options},subvol=@snapshots"
+  mount_target "${root_device}" "${target}/var/cache/pacman" "${root_mount_options},subvol=@pacman-cache"
+  mount_target "${root_device}" "${target}/var/log" "${root_mount_options},subvol=@var-log"
+  mount_target "${root_device}" "${target}/var/lib/flatpak" "${root_mount_options},subvol=@var-lib-flatpak"
+  mount_target "${boot_device}" "${target}/boot"
+else
+  mount_target "${root_device}" "${target}" "${root_mount_options}"
+  mkdir -p "${target}/boot"
+  mount_target "${boot_device}" "${target}/boot"
+fi
 
 rsync_progress_args=()
 if [[ "${progress_enabled}" == "1" ]]; then
@@ -931,15 +976,80 @@ rsync -aAXH --numeric-ids \
   --exclude=/media/* \
   --exclude=/lost+found \
   --exclude=/boot/* \
+  --exclude=/home/* \
+  --exclude=/.snapshots/* \
+  --exclude=/var/cache/pacman/* \
+  --exclude=/var/log/* \
+  --exclude=/var/lib/flatpak/* \
+  --exclude=/var/lib/thorch/rollback-pending \
+  --exclude=/var/lib/thorch/rolled-back-from \
   / "${target}/"
+
+copy_tree_with_nested_btrfs_subvols() {
+  local src_dir="$1" dst_dir="$2" sub_rel src_path
+  [[ -d "${src_dir}" ]] || return 0
+  rsync -aAXH --numeric-ids "${rsync_progress_args[@]}" --one-file-system "${src_dir%/}/" "${dst_dir%/}/"
+  # Copy any nested Btrfs subvolumes beneath src_dir (which --one-file-system
+  # stops at because each subvolume has a distinct st_dev) while still skipping
+  # non-btrfs mounts such as ~/.cache tmpfs.
+  if [[ "$(findmnt -no FSTYPE "${src_dir}" 2>/dev/null || true)" == "btrfs" ]] && command -v btrfs >/dev/null 2>&1; then
+    local base_sub
+    base_sub="$(btrfs subvolume show "${src_dir}" 2>/dev/null | sed -n '1p')"
+    if [[ -n "${base_sub}" ]]; then
+      while IFS= read -r sub_rel; do
+        [[ -n "${sub_rel}" ]] || continue
+        src_path="${src_dir%/}/${sub_rel}"
+        [[ -d "${src_path}" ]] || continue
+        mkdir -p "${dst_dir%/}/${sub_rel}"
+        rsync -aAXH --numeric-ids "${rsync_progress_args[@]}" --one-file-system "${src_path}/" "${dst_dir%/}/${sub_rel}/"
+      done < <(
+        btrfs subvolume list "${src_dir}" 2>/dev/null |
+          awk -v pfx="${base_sub}/" '{
+            idx = index($0, " path ")
+            if (idx > 0) {
+              path = substr($0, idx + 6)
+              if (index(path, pfx) == 1) {
+                rel = substr(path, length(pfx) + 1)
+                print length(rel), rel
+              }
+            }
+          }' |
+          sort -n |
+          cut -d' ' -f2-
+      )
+    fi
+  fi
+}
+
+# Copy /home and /var/lib/flatpak unconditionally for BOTH btrfs and ext4
+# targets so booting from a 6-subvolume SD card never drops user data or
+# Flatpak apps when --one-file-system stops at subvolume boundaries.
+mkdir -p "${target}/home" "${target}/.snapshots" "${target}/var/cache/pacman/pkg" "${target}/var/log" "${target}/var/lib/flatpak"
+copy_tree_with_nested_btrfs_subvols /home "${target}/home"
+copy_tree_with_nested_btrfs_subvols /var/lib/flatpak "${target}/var/lib/flatpak"
+if [[ -d /var/log ]]; then
+  # Preserve package-owned /var/log directory skeleton (modes/owners) without old journals.
+  rsync -aAX --numeric-ids --include='*/' --exclude='*' /var/log/ "${target}/var/log/"
+fi
 
 mkdir -p "${target}"/{dev,proc,sys,run,tmp,mnt,media}
 chmod 1777 "${target}/tmp"
-install -d -m 0755 "${target}/var/lib/thorch"
+install -d -m 0755 "${target}/var/lib/thorch" "${target}/var/cache/pacman/pkg"
 : > "${target}/var/lib/thorch/root-expanded"
 ensure_cache_tmpfs_mountpoints "${cache_tmpfs_fstab_entries}"
 echo ":: thorch-install phase=copy-boot"
-rsync -rt --no-perms --no-owner --no-group --modify-window=1 "${rsync_progress_args[@]}" /boot/ "${target}/boot/"
+rsync -rt --no-perms --no-owner --no-group --modify-window=1 "${rsync_progress_args[@]}" \
+  --exclude='/Image.bak' \
+  --exclude='/*.new' \
+  --exclude='/*.tmp' \
+  --exclude='/dtbs/*.new' \
+  --exclude='/dtbs/*.tmp' \
+  --exclude='/loader/*.new' \
+  --exclude='/loader/*.tmp' \
+  --exclude='/loader/entries/thorch-previous.conf' \
+  --exclude='/loader/entries/*.new' \
+  --exclude='/loader/entries/*.tmp' \
+  /boot/ "${target}/boot/"
 
 root_partuuid="$(blkid -s PARTUUID -o value "${root_device}" 2>/dev/null || true)"
 [[ -n "${root_partuuid}" ]] || fail "could not determine PARTUUID for ${root_device}"
@@ -950,11 +1060,20 @@ root_spec="PARTUUID=${root_partuuid}"
 boot_spec="${boot_partuuid:+PARTUUID=${boot_partuuid}}"
 boot_spec="${boot_spec:-UUID=${boot_uuid}}"
 
-cat > "${target}/etc/fstab" <<EOF
-${root_spec} / ${root_fstype} ${root_mount_options} 0 ${root_fstab_pass}
-${boot_spec} /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2
-${cache_tmpfs_fstab_entries}
-EOF
+{
+  printf '%s / %s %s 0 %s\n' "${root_spec}" "${root_fstype}" "${root_mount_options}" "${root_fstab_pass}"
+  if [[ "${root_fstype}" == "btrfs" ]]; then
+    printf '%s /home btrfs %s,subvol=@home 0 0\n' "${root_spec}" "${root_mount_options}"
+    printf '%s /.snapshots btrfs %s,subvol=@snapshots 0 0\n' "${root_spec}" "${root_mount_options}"
+    printf '%s /var/cache/pacman btrfs %s,subvol=@pacman-cache 0 0\n' "${root_spec}" "${root_mount_options}"
+    printf '%s /var/log btrfs %s,subvol=@var-log 0 0\n' "${root_spec}" "${root_mount_options}"
+    printf '%s /var/lib/flatpak btrfs %s,subvol=@var-lib-flatpak 0 0\n' "${root_spec}" "${root_mount_options}"
+  fi
+  printf '%s /boot vfat rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro 0 2\n' "${boot_spec}"
+  if [[ -n "${cache_tmpfs_fstab_entries}" ]]; then
+    printf '%s\n' "${cache_tmpfs_fstab_entries}"
+  fi
+} > "${target}/etc/fstab"
 
 echo ":: thorch-install phase=deploy-boot"
 BOOT_DIR="${target}/boot" \

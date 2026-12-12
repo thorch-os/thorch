@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# thorch-rollback-repair — early-boot /boot repair for interrupted atomic rollbacks.
+#
+# Commit safety invariant:
+#   - thorch-rollback writes /var/lib/thorch/rollback-pending INSIDE ONLY the new
+#     @rb-* subvolume before flipping and syncing the Btrfs default subvolume, and
+#     removes it immediately after renaming staged *.new files on /boot.
+#   - Therefore:
+#       marker PRESENT  => power died AFTER set-default commit (finish applying *.new)
+#       marker ABSENT   => power died BEFORE set-default commit (delete orphan *.new)
+set -euo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
+else
+  _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+fi
+# shellcheck source=../lib/thorch/snapshot-lib.sh
+source "${_snap_lib}"
+
+pending_marker="${STATE_DIR}/rollback-pending"
+mapfile -t staged < <(snap_staged_boot_files "${BOOT_DIR}")
+
+if (( ${#staged[@]} == 0 )) && [[ ! -f "${pending_marker}" ]]; then
+  exit 0
+fi
+
+if [[ ! -d "${BOOT_DIR}" ]]; then
+  exit 0
+fi
+
+mount -o remount,rw "${BOOT_DIR}" 2>/dev/null || true
+rm -f "${BOOT_DIR}/Image.bak.tmp" 2>/dev/null || true
+
+if [[ -f "${pending_marker}" ]]; then
+  printf 'thorch-rollback-repair: completing interrupted rollback boot deployment\n'
+  if [[ -f "${BOOT_DIR}/Image.new" ]]; then
+    if [[ -f "${BOOT_DIR}/Image" ]] && ! cmp -s "${BOOT_DIR}/Image" "${BOOT_DIR}/Image.new"; then
+      # Best-effort Image.bak backup: never allow ENOSPC on backup copy to block
+      # promoting Image.new into place and breaking boot recovery permanently.
+      if cp -f "${BOOT_DIR}/Image" "${BOOT_DIR}/Image.bak.tmp" 2>/dev/null; then
+        sync "${BOOT_DIR}/Image.bak.tmp" 2>/dev/null || sync
+        mv -f "${BOOT_DIR}/Image.bak.tmp" "${BOOT_DIR}/Image.bak"
+      else
+        rm -f "${BOOT_DIR}/Image.bak.tmp" 2>/dev/null || true
+        printf 'thorch-rollback-repair: warning: skipping Image.bak backup due to tight /boot space\n' >&2
+      fi
+    fi
+    mv -f "${BOOT_DIR}/Image.new" "${BOOT_DIR}/Image"
+  fi
+  shopt -s nullglob
+  for f in "${BOOT_DIR}"/dtbs/*.dtb.new; do
+    mv -f "${f}" "${f%.new}"
+  done
+  if [[ -d "${ROOT_MOUNT%/}/usr/lib/thorch/kernel/dtbs" ]]; then
+    for existing in "${BOOT_DIR}"/dtbs/*.dtb; do
+      base="$(basename "${existing}")"
+      if [[ ! -f "${ROOT_MOUNT%/}/usr/lib/thorch/kernel/dtbs/${base}" ]]; then
+        rm -f "${existing}"
+      fi
+    done
+  fi
+  for f in "${BOOT_DIR}"/loader/entries/*.conf.new "${BOOT_DIR}/loader/loader.conf.new"; do
+    [[ -f "${f}" ]] || continue
+    if [[ "$(basename "${f}")" == "thorch-previous.conf.new" && ! -f "${BOOT_DIR}/Image.bak" ]]; then
+      rm -f "${f}" "${BOOT_DIR}/loader/entries/thorch-previous.conf"
+      continue
+    fi
+    mv -f "${f}" "${f%.new}"
+  done
+  shopt -u nullglob
+  sync
+  rm -f "${pending_marker}"
+  mkdir -p "${RUN_DIR}"
+  : > "${RUN_DIR}/reboot-required"
+  printf 'thorch-rollback-repair: /boot synchronized; reboot required to load restored kernel\n'
+else
+  printf 'thorch-rollback-repair: removing %d orphaned pre-commit staged boot file(s)\n' "${#staged[@]}"
+  for f in "${staged[@]}"; do
+    rm -f -- "${f}"
+  done
+  sync
+fi

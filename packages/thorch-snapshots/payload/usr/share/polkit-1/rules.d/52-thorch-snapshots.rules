@@ -1,0 +1,23 @@
+// Allow passwordless read-only snapshot inspection for active local wheel
+// sessions targeting root; require explicit admin authentication (AUTH_ADMIN_KEEP)
+// for system rollback so compromised unprivileged processes cannot silently
+// downgrade the OS.
+polkit.addRule(function(action, subject) {
+    if (!subject.active || !subject.local || !subject.isInGroup("wheel")) {
+        return;
+    }
+    if (action.id !== "org.freedesktop.policykit.exec" ||
+        action.lookup("user") !== "root") {
+        return;
+    }
+    var cmdline = action.lookup("command_line");
+    if (cmdline === "/usr/bin/thorch-snapshots list --json" ||
+        cmdline === "/usr/bin/thorch-snapshots status --json" ||
+        cmdline === "/usr/bin/thorch-rollback --list --json" ||
+        cmdline === "/usr/bin/thorch-rollback --status --json") {
+        return polkit.Result.YES;
+    }
+    if (/^\/usr\/bin\/thorch-rollback --to [0-9]{4,} --yes$/.test(cmdline)) {
+        return polkit.Result.AUTH_ADMIN_KEEP;
+    }
+});

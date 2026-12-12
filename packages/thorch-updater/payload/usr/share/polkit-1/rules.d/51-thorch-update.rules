@@ -1,0 +1,22 @@
+// Allow passwordless pkexec for active local wheel sessions targeting root on
+// strictly allowlisted update check/status/apply and channel-switch invocations.
+// Forced low-battery updates (--apply --force), base-mode switches (rolling/locked),
+// and interactive invocations remain gated by Polkit authentication.
+polkit.addRule(function(action, subject) {
+    if (!subject.active || !subject.local || !subject.isInGroup("wheel")) {
+        return;
+    }
+    if (action.id !== "org.freedesktop.policykit.exec" ||
+        action.lookup("user") !== "root") {
+        return;
+    }
+    var cmdline = action.lookup("command_line");
+    if (cmdline === "/usr/bin/thorch-update --check --json" ||
+        cmdline === "/usr/bin/thorch-update --status --json" ||
+        cmdline === "/usr/bin/thorch-update --apply" ||
+        cmdline === "/usr/bin/thorch-channel status --json" ||
+        cmdline === "/usr/bin/thorch-channel set-channel nightly" ||
+        cmdline === "/usr/bin/thorch-channel set-channel stable") {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,13 @@
+[Unit]
+Description=Thorch atomic rollback /boot repair
+DefaultDependencies=no
+After=local-fs.target boot.mount
+ConditionPathIsMountPoint=/boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/thorch-rollback-repair
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

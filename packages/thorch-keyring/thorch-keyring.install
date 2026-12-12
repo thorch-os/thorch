@@ -1,0 +1,13 @@
+post_upgrade() {
+  if usr/bin/pacman-key -l >/dev/null 2>&1; then
+    usr/bin/pacman-key --populate thorch
+  else
+    echo " >>> Run 'pacman-key --init' and 'pacman-key --populate thorch' to import Thorch keys."
+  fi
+}
+
+post_install() {
+  if [[ -x usr/bin/pacman-key ]]; then
+    post_upgrade
+  fi
+}

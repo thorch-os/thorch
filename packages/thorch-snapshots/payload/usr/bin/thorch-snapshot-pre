@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# thorch-snapshot-pre — ALPM PreTransaction hook: creates a read-only Btrfs
+# snapshot of / before every pacman transaction. Always exits 0 so snapshot
+# skips/errors never block system updates.
+set -uo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
+else
+  _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+fi
+# shellcheck source=../lib/thorch/snapshot-lib.sh
+source "${_snap_lib}"
+
+mkdir -p "${RUN_DIR}"
+rm -f "${RUN_DIR}/last-snapshot-id" "${RUN_DIR}/last-snapshot-low-space" "${RUN_DIR}/last-tx-reboot-trigger"
+
+targets="$(cat || true)"
+[[ -n "${targets}" ]] || exit 0
+
+kernel_in=false
+if grep -Eq '^(linux-thorch|thorch-firmware-)' <<<"${targets}"; then
+  kernel_in=true
+  : > "${RUN_DIR}/last-tx-reboot-trigger"
+fi
+
+thorch_snap_supported || exit 0
+
+if snap_rollback_pending; then
+  printf 'thorch-snapshots: WARNING: a rollback is already pending reboot; this transaction updates the OLD running root!\n' >&2
+fi
+
+free_mib="$(snap_free_mib "${ROOT_MOUNT}")"
+if [[ "${free_mib}" =~ ^[0-9]+$ ]]; then
+  if (( free_mib < THORCH_SNAPSHOT_MIN_FREE_MIB )); then
+    printf 'thorch-snapshots: skipping pre-update snapshot (%s MiB free < %s MiB minimum)\n' \
+      "${free_mib}" "${THORCH_SNAPSHOT_MIN_FREE_MIB}" >&2
+    : > "${RUN_DIR}/last-snapshot-low-space"
+    exit 0
+  fi
+  if (( free_mib < THORCH_SNAPSHOT_WARN_FREE_MIB )); then
+    printf 'thorch-snapshots: low free space (%s MiB free)\n' "${free_mib}" >&2
+  fi
+fi
+
+id="$(snap_next_id "${SNAP_DIR}")"
+dest="${SNAP_DIR}/${id}"
+mkdir "${dest}" 2>/dev/null || exit 0
+
+if ! btrfs subvolume snapshot -r "${ROOT_MOUNT}" "${dest}/snapshot" >/dev/null 2>&1; then
+  printf 'thorch-snapshots: warning: unable to create pre-update snapshot %s\n' "${id}" >&2
+  rm -rf "${dest}"
+  exit 0
+fi
+
+created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+kernel_pkg="$(pacman -Q linux-thorch 2>/dev/null || true)"
+targets_count="$(awk 'NF {c++} END {print c+0}' <<<"${targets}")"
+targets_head_json="$(awk 'NF {print}' <<<"${targets}" | head -n 8 | jq -R . | jq -s .)"
+
+if ! jq -n \
+  --arg id "${id}" \
+  --arg created "${created}" \
+  --arg kernel_pkg "${kernel_pkg}" \
+  --argjson kernel_in "${kernel_in}" \
+  --argjson targets_head "${targets_head_json}" \
+  --argjson targets_count "${targets_count}" \
+  '{
+    id: $id,
+    created: $created,
+    transaction_ok: false,
+    pre_rollback: false,
+    kernel_in_transaction: $kernel_in,
+    kernel_pkg: $kernel_pkg,
+    targets_head: $targets_head,
+    targets_count: $targets_count
+  }' > "${dest}/info.json.tmp" || ! mv -f "${dest}/info.json.tmp" "${dest}/info.json"; then
+  printf 'thorch-snapshots: warning: failed writing metadata for snapshot %s; cleaning up\n' "${id}" >&2
+  snap_delete_subvol_recursive "${dest}/snapshot" || true
+  rm -rf "${dest}"
+  exit 0
+fi
+
+printf '%s\n' "${id}" > "${RUN_DIR}/last-snapshot-id"
+exit 0

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# thorch-paccache-clean — trims /var/cache/pacman/pkg/*.pkg.tar.* only when a
+# pre-update snapshot was actually created for the current transaction.
+set -uo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
+  cache_dir="/var/cache/pacman/pkg"
+else
+  _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+  cache_dir="${THORCH_PACMAN_CACHE_DIR:-/var/cache/pacman/pkg}"
+fi
+# shellcheck source=../lib/thorch/snapshot-lib.sh
+source "${_snap_lib}"
+
+thorch_snap_supported || exit 0
+# Clear cache when thorch-snapshot-pre succeeded OR skipped due to low space
+# (so low-space exhaustion cannot become sticky across repeated updates).
+[[ -f "${RUN_DIR}/last-snapshot-id" || -f "${RUN_DIR}/last-snapshot-low-space" ]] || exit 0
+[[ -d "${cache_dir}" ]] || exit 0
+
+shopt -s nullglob
+for f in "${cache_dir}"/*.pkg.tar.*; do
+  rm -f -- "${f}"
+done
+shopt -u nullglob
+exit 0

@@ -18,6 +18,8 @@ ApplicationWindow {
     property bool showBootstrapLog: false
     property bool showInlineBootstrapLog: false
     property string pendingSessionSwitch: ""
+    property string pendingRollbackId: ""
+    property string pendingRollbackCreated: ""
 
     readonly property bool isBootstrapMode: bootstrapTarget.length > 0
     readonly property bool compactLayout: width < 720
@@ -32,7 +34,7 @@ ApplicationWindow {
 
     readonly property color dangerColor: win.backend.isLightTheme ? "#DC2626" : "#EF4444"
     readonly property color okColor: win.backend.isLightTheme ? "#059669" : "#10B981"
-    readonly property bool criticalOpRunning: win.backend.installRunning || win.backend.ablBusy
+    readonly property bool criticalOpRunning: win.backend.installRunning || win.backend.ablBusy || win.backend.otaRollbackBusy || win.backend.otaChannelBusy
 
     property int keepGib: 32
 
@@ -45,6 +47,14 @@ ApplicationWindow {
     Shortcut {
         sequence: StandardKey.Cancel
         onActivated: {
+            if (win.pendingRollbackId.length > 0) {
+                win.pendingRollbackId = "";
+                return;
+            }
+            if (win.pendingSessionSwitch.length > 0) {
+                win.pendingSessionSwitch = "";
+                return;
+            }
             if (win.criticalOpRunning) {
                 return;
             }
@@ -502,7 +512,7 @@ ApplicationWindow {
                 spacing: 6
 
                 Repeater {
-                    model: [qsTr("Overview"), qsTr("Storage"), qsTr("OpenABL"), qsTr("Gamepad"), qsTr("Apps")]
+                    model: [qsTr("Overview"), qsTr("Storage"), qsTr("OpenABL"), qsTr("Gamepad"), qsTr("Apps"), qsTr("Updates")]
                     delegate: Rectangle {
                         id: compactTab
                         required property int index
@@ -565,7 +575,7 @@ ApplicationWindow {
                     spacing: 6
 
                     Repeater {
-                        model: [qsTr("Overview"), qsTr("Internal Storage"), qsTr("Bootloader"), qsTr("Controller"), qsTr("Apps & Gaming")]
+                        model: [qsTr("Overview"), qsTr("Internal Storage"), qsTr("Bootloader"), qsTr("Controller"), qsTr("Apps & Gaming"), qsTr("Updates & Rollback")]
                         delegate: Rectangle {
                             id: navBtn
                             required property int index
@@ -1923,6 +1933,454 @@ ApplicationWindow {
                             color: win.backend.accentColor
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
+                        }
+                    }
+                }
+
+                // Tab 5: OTA Updates & System Rollback
+                ScrollView {
+                    id: updatesScroll
+                    clip: true
+                    padding: 12
+                    contentWidth: availableWidth
+
+                    ColumnLayout {
+                        width: updatesScroll.availableWidth
+                        spacing: 12
+
+                        // Reboot Required / Rollback Pending Banner
+                        Rectangle {
+                            visible: win.backend.otaRebootRequired || win.backend.otaRollbackPending
+                            Layout.fillWidth: true
+                            implicitHeight: rebootBannerCol.implicitHeight + 24
+                            radius: 14
+                            color: win.backend.accentSoftColor
+                            border.color: win.backend.accentColor
+                            border.width: 1
+
+                            RowLayout {
+                                id: rebootBannerCol
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 10
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: win.backend.otaRollbackPending ? qsTr("Rollback Ready — Reboot Required") : qsTr("Restart Required to Finish Update")
+                                        color: win.backend.textPrimary
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: win.backend.otaRollbackPending ? qsTr("The restored system snapshot will boot on next restart. Installing updates is paused until reboot.") : qsTr("A new kernel or firmware update is staged. Restart to activate it.")
+                                        color: win.backend.textMuted
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+
+                                ThorchButton {
+                                    primary: true
+                                    text: qsTr("Reboot Now")
+                                    enabled: !win.backend.otaUpdating && !win.backend.otaRollbackBusy
+                                    onClicked: win.backend.rebootSystem()
+                                }
+                            }
+                        }
+
+                        // System Updates Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: otaCardCol.implicitHeight + 24
+                            radius: 14
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: otaCardCol
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 10
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("System Updates (repo.thorch.org)")
+                                        color: win.backend.textPrimary
+                                        font.pixelSize: 14
+                                        font.bold: true
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredHeight: 22
+                                        Layout.preferredWidth: chBadgeTxt.implicitWidth + 14
+                                        radius: 11
+                                        color: win.backend.accentSoftColor
+                                        border.color: win.backend.accentColor
+                                        border.width: 1
+
+                                        Text {
+                                            id: chBadgeTxt
+                                            anchors.centerIn: parent
+                                            text: win.backend.otaChannel.toUpperCase() + " · " + win.backend.otaBaseMode
+                                            color: win.backend.isLightTheme ? win.backend.accentColor : win.backend.textPrimary
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: win.backend.otaBaseMode === "locked" ? qsTr("Signed Thorch repository + frozen base snapshot %1. Pre-update Btrfs snapshots protect every upgrade.").arg(win.backend.otaBaseSnapshot) : qsTr("Signed Thorch repository on rolling Arch Linux ARM base. Pre-update Btrfs snapshots protect every upgrade.")
+                                    color: win.backend.textMuted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ThorchButton {
+                                        primary: win.backend.otaPendingUpdates.length === 0
+                                        text: win.backend.otaChecking ? qsTr("Checking...") : qsTr("Check for Updates")
+                                        enabled: win.backend.otaAvailable && !win.backend.otaChecking && !win.backend.otaUpdating && !win.backend.otaRollbackBusy && !win.backend.otaChannelBusy
+                                        onClicked: win.backend.checkOtaUpdates()
+                                    }
+
+                                    ThorchButton {
+                                        visible: win.backend.otaPendingUpdates.length > 0 || win.backend.otaUpdating
+                                        primary: true
+                                        text: win.backend.otaUpdating ? qsTr("Installing...") : qsTr("Install %1 Update(s)").arg(win.backend.otaPendingUpdates.length)
+                                        enabled: win.backend.otaAvailable && !win.backend.otaUpdating && !win.backend.otaChecking && !win.backend.otaRollbackPending && !win.backend.otaRollbackBusy && !win.backend.otaChannelBusy
+                                        onClicked: win.backend.startOtaUpdate(false)
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Label {
+                                        text: qsTr("Release Channel:")
+                                        color: win.backend.textMuted
+                                        font.pixelSize: 11
+                                    }
+
+                                    ThorchButton {
+                                        implicitHeight: 32
+                                        leftPadding: 10
+                                        rightPadding: 10
+                                        primary: win.backend.otaChannel === "nightly"
+                                        text: qsTr("Nightly")
+                                        enabled: win.backend.otaAvailable && !win.backend.otaUpdating && !win.backend.otaChecking && !win.backend.otaRollbackPending && !win.backend.otaRollbackBusy && !win.backend.otaChannelBusy
+                                        onClicked: win.backend.switchOtaChannel("nightly")
+                                    }
+
+                                    ThorchButton {
+                                        implicitHeight: 32
+                                        leftPadding: 10
+                                        rightPadding: 10
+                                        primary: win.backend.otaChannel === "stable"
+                                        text: qsTr("Stable")
+                                        enabled: win.backend.otaAvailable && !win.backend.otaUpdating && !win.backend.otaChecking && !win.backend.otaRollbackPending && !win.backend.otaRollbackBusy && !win.backend.otaChannelBusy
+                                        onClicked: win.backend.switchOtaChannel("stable")
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                Label {
+                                    visible: win.backend.otaError.length > 0
+                                    Layout.fillWidth: true
+                                    text: win.backend.otaError
+                                    color: win.dangerColor
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    visible: win.backend.otaCheckedOnce && win.backend.otaPendingUpdates.length === 0 && win.backend.otaError.length === 0 && !win.backend.otaUpdating
+                                    Layout.fillWidth: true
+                                    text: qsTr("System is up to date.")
+                                    color: win.okColor
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+
+                                Label {
+                                    visible: win.backend.otaKernelUpdate && win.backend.otaPendingUpdates.length > 0
+                                    Layout.fillWidth: true
+                                    text: qsTr("Includes a Linux kernel update (previous kernel fallback is preserved automatically).")
+                                    color: win.backend.accentColor
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                ColumnLayout {
+                                    visible: win.backend.otaPendingUpdates.length > 0
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Repeater {
+                                        model: win.backend.otaPendingUpdates
+                                        delegate: RowLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.name
+                                                color: win.backend.textPrimary
+                                                font.pixelSize: 11
+                                                font.bold: modelData.name === "linux-thorch"
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: (modelData.current ? modelData.current : qsTr("new")) + " -> " + modelData.latest
+                                                color: win.backend.textMuted
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: win.backend.otaUpdating || win.backend.otaUpdateLog.length > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 140
+                                    radius: 10
+                                    color: win.backend.surfaceCanvas
+                                    border.color: win.backend.borderHairline
+                                    border.width: 1
+
+                                    ScrollView {
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        clip: true
+
+                                        TextArea {
+                                            readOnly: true
+                                            text: win.backend.otaUpdateLog
+                                            color: win.backend.textMuted
+                                            font.family: "monospace"
+                                            font.pixelSize: 10
+                                            wrapMode: TextEdit.Wrap
+                                            background: null
+                                            onTextChanged: cursorPosition = length
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // System Rollback / Btrfs Snapshots Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: snapCardCol.implicitHeight + 24
+                            radius: 14
+                            color: win.backend.surfaceCard
+                            border.color: win.backend.borderHairline
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: snapCardCol
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 10
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("System Rollback (Btrfs Snapshots)")
+                                    color: win.backend.textPrimary
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: win.backend.otaSnapshotsSupported ? qsTr("Rollbacks restore only the OS packages and kernel. Your /home files, games, saves, and Flatpaks are never touched.") : win.backend.otaSnapshotsReason
+                                    color: win.backend.textMuted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    visible: win.backend.otaRolledBackFrom.length > 0
+                                    Layout.fillWidth: true
+                                    text: qsTr("Currently running a restored snapshot (#%1). The next update clears this notice.").arg(win.backend.otaRolledBackFrom)
+                                    color: win.backend.accentColor
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    visible: win.backend.otaSnapshotsSupported && win.backend.otaSnapshots.length === 0
+                                    Layout.fillWidth: true
+                                    text: qsTr("No snapshots yet — one is created automatically before your first system update.")
+                                    color: win.backend.textMuted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                ColumnLayout {
+                                    visible: win.backend.otaSnapshotsSupported && win.backend.otaSnapshots.length > 0
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Repeater {
+                                        model: win.backend.otaSnapshots
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: snapRow.implicitHeight + 16
+                                            radius: 10
+                                            color: win.backend.surfaceElevated
+                                            border.color: win.backend.borderHairline
+                                            border.width: 1
+
+                                            RowLayout {
+                                                id: snapRow
+                                                anchors.fill: parent
+                                                anchors.margins: 8
+                                                spacing: 8
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 2
+
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: "#" + modelData.id + " · " + modelData.created + (modelData.kernel ? qsTr(" · Kernel") : "") + (modelData.pre_rollback ? qsTr(" · Pre-Rollback") : "") + (!modelData.ok ? qsTr(" · Incomplete Update") : "")
+                                                        color: win.backend.textPrimary
+                                                        font.pixelSize: 11
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.targets && modelData.targets.length > 0 ? modelData.targets.join(", ") + (modelData.more > 0 ? qsTr(" (+%1 more)").arg(modelData.more) : "") : qsTr("System snapshot")
+                                                        color: win.backend.textMuted
+                                                        font.pixelSize: 10
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+
+                                                ThorchButton {
+                                                    implicitHeight: 32
+                                                    leftPadding: 10
+                                                    rightPadding: 10
+                                                    text: qsTr("Roll Back")
+                                                    enabled: !win.backend.otaRollbackBusy && !win.backend.otaUpdating && !win.backend.otaChannelBusy
+                                                    onClicked: {
+                                                        win.pendingRollbackId = modelData.id;
+                                                        win.pendingRollbackCreated = modelData.created;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            visible: win.backend.actionStatus.length > 0
+                            Layout.fillWidth: true
+                            text: win.backend.actionStatus
+                            color: win.backend.accentColor
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation overlay before rolling back to a Btrfs snapshot
+    Item {
+        anchors.fill: parent
+        visible: win.pendingRollbackId.length > 0
+        z: 105
+
+        Rectangle {
+            anchors.fill: parent
+            color: win.backend.isLightTheme ? Qt.rgba(0.08, 0.10, 0.14, 0.44) : Qt.rgba(0, 0, 0, 0.72)
+            MouseArea {
+                anchors.fill: parent
+                onClicked: win.pendingRollbackId = ""
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 64, 360)
+            implicitHeight: rbCol.implicitHeight + 32
+            radius: 18
+            color: win.backend.surfaceCard
+            border.color: win.backend.borderHairline
+            border.width: 1
+
+            ColumnLayout {
+                id: rbCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 16
+                spacing: 12
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Roll Back to Snapshot #%1?").arg(win.pendingRollbackId)
+                    color: win.backend.textPrimary
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Captured at %1. Only OS packages and kernel files will be restored — your /home data, games, saves, and Flatpaks stay untouched. A pre-rollback snapshot of your current system will also be saved.").arg(win.pendingRollbackCreated)
+                    color: win.backend.textMuted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    ThorchButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Cancel")
+                        onClicked: win.pendingRollbackId = ""
+                    }
+
+                    ThorchButton {
+                        Layout.fillWidth: true
+                        primary: true
+                        text: qsTr("Roll Back Now")
+                        onClicked: {
+                            const id = win.pendingRollbackId;
+                            win.pendingRollbackId = "";
+                            win.backend.rollbackToSnapshot(id);
                         }
                     }
                 }

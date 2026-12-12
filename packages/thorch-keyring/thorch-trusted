@@ -1,0 +1,3 @@
+# Primary Thorch OS Packaging master certify key (full ownertrust = 5).
+# Signing subkeys certified by this master key are trusted automatically.
+231DCD2697364A09016A34C1D2D83339CE655E68:5:

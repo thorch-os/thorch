@@ -34,8 +34,14 @@ grep -q 'btrfs-progs' "${dockerfile}" ||
 grep -q 'mkfs.btrfs' "${image_builder}" ||
   fail "image builder does not create btrfs root filesystems"
 
-grep -q 'rsync -aHAX --numeric-ids "${rootfs_dir}/" "${populate_mount}/"' "${image_builder}" ||
-  fail "image builder does not populate btrfs through the kernel mount path"
+grep -q 'btrfs subvolume create "${populate_mount}/${subvol}"' "${image_builder}" ||
+  fail "image builder does not create btrfs subvolumes (@, @home, @snapshots, ...)"
+
+grep -q 'btrfs subvolume set-default "${root_subvol_id}" "${populate_mount}"' "${image_builder}" ||
+  fail "image builder does not set @ as the default btrfs subvolume"
+
+grep -q '"${rootfs_dir}/" "${populate_mount}/@/"' "${image_builder}" ||
+  fail "image builder does not populate btrfs @ subvolume through the kernel mount path"
 
 ! grep -q -- '--compress zstd:1' "${image_builder}" ||
   fail "image builder still uses corruptible offline btrfs rootdir compression"
@@ -54,6 +60,27 @@ grep -q 'resize_btrfs_image_to_max' "${image_builder}" ||
 
 grep -q 'verify_btrfs_image_readable' "${image_builder}" ||
   fail "image builder does not force-read populated btrfs data"
+
+grep -q 'mount -o loop,ro,subvolid=5' "${image_builder}" ||
+  fail "btrfs readability verification does not mount subvolid=5 to inspect all subvolumes"
+
+grep -q 'subvol=@home' "${image_builder}" ||
+  fail "image builder does not mount @home subvolume in fstab"
+
+grep -q 'subvol=@snapshots' "${image_builder}" ||
+  fail "image builder does not mount @snapshots subvolume in fstab"
+
+grep -q 'subvol=@var-lib-flatpak' "${image_builder}" ||
+  fail "image builder does not mount @var-lib-flatpak subvolume in fstab"
+
+grep -q 'btrfs subvolume set-default' "${installer}" ||
+  fail "internal installer does not set @ as the default btrfs subvolume"
+
+grep -q 'subvol=@home' "${installer}" ||
+  fail "internal installer does not configure @home subvolume in fstab"
+
+grep -q 'subvol=\*|subvolid=\*' "${bls_deploy}" ||
+  fail "thorch-bls-deploy does not strip pinned subvol=/subvolid= from kernel rootflags"
 
 grep -q 'ROOT_FSTYPE="${root_fstype}"' "${image_builder}" ||
   fail "image builder does not pass rootfstype through to thorch-bls-deploy"

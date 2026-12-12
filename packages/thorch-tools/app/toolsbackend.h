@@ -11,6 +11,7 @@
 #include <QQmlEngine>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantList>
 
 class ToolsBackend : public QObject
 {
@@ -123,6 +124,28 @@ class ToolsBackend : public QObject
     Q_PROPERTY(QString bootstrapLog READ bootstrapLog NOTIFY bootstrapChanged)
     Q_PROPERTY(QString bootstrapError READ bootstrapError NOTIFY bootstrapChanged)
 
+    // OTA updates, channels, and Btrfs snapshots/rollback
+    Q_PROPERTY(bool otaAvailable READ otaAvailable NOTIFY otaChanged)
+    Q_PROPERTY(QString otaChannel READ otaChannel NOTIFY otaChanged)
+    Q_PROPERTY(QString otaBaseMode READ otaBaseMode NOTIFY otaChanged)
+    Q_PROPERTY(QString otaBaseSnapshot READ otaBaseSnapshot NOTIFY otaChanged)
+    Q_PROPERTY(bool otaChecking READ otaChecking NOTIFY otaChanged)
+    Q_PROPERTY(bool otaUpdating READ otaUpdating NOTIFY otaChanged)
+    Q_PROPERTY(int otaUpdateExitCode READ otaUpdateExitCode NOTIFY otaChanged)
+    Q_PROPERTY(QString otaUpdateLog READ otaUpdateLog NOTIFY otaChanged)
+    Q_PROPERTY(QString otaError READ otaError NOTIFY otaChanged)
+    Q_PROPERTY(QVariantList otaPendingUpdates READ otaPendingUpdates NOTIFY otaChanged)
+    Q_PROPERTY(bool otaCheckedOnce READ otaCheckedOnce NOTIFY otaChanged)
+    Q_PROPERTY(bool otaKernelUpdate READ otaKernelUpdate NOTIFY otaChanged)
+    Q_PROPERTY(bool otaRebootRequired READ otaRebootRequired NOTIFY otaChanged)
+    Q_PROPERTY(bool otaRollbackPending READ otaRollbackPending NOTIFY otaChanged)
+    Q_PROPERTY(bool otaSnapshotsSupported READ otaSnapshotsSupported NOTIFY otaChanged)
+    Q_PROPERTY(QString otaSnapshotsReason READ otaSnapshotsReason NOTIFY otaChanged)
+    Q_PROPERTY(QVariantList otaSnapshots READ otaSnapshots NOTIFY otaChanged)
+    Q_PROPERTY(bool otaRollbackBusy READ otaRollbackBusy NOTIFY otaChanged)
+    Q_PROPERTY(bool otaChannelBusy READ otaChannelBusy NOTIFY otaChanged)
+    Q_PROPERTY(QString otaRolledBackFrom READ otaRolledBackFrom NOTIFY otaChanged)
+
 public:
     explicit ToolsBackend(bool bootstrapMode = false, QObject *parent = nullptr);
     ~ToolsBackend() override;
@@ -227,6 +250,27 @@ public:
     QString bootstrapLog() const { return m_bootstrapLog; }
     QString bootstrapError() const { return m_bootstrapError; }
 
+    bool otaAvailable() const { return m_otaAvailable; }
+    QString otaChannel() const { return m_otaChannel; }
+    QString otaBaseMode() const { return m_otaBaseMode; }
+    QString otaBaseSnapshot() const { return m_otaBaseSnapshot; }
+    bool otaChecking() const { return m_otaChecking; }
+    bool otaUpdating() const { return m_otaUpdating; }
+    int otaUpdateExitCode() const { return m_otaUpdateExitCode; }
+    QString otaUpdateLog() const { return m_otaUpdateLog; }
+    QString otaError() const { return m_otaError; }
+    QVariantList otaPendingUpdates() const { return m_otaPendingUpdates; }
+    bool otaCheckedOnce() const { return m_otaCheckedOnce; }
+    bool otaKernelUpdate() const { return m_otaKernelUpdate; }
+    bool otaRebootRequired() const { return m_otaRebootRequired; }
+    bool otaRollbackPending() const { return m_otaRollbackPending; }
+    bool otaSnapshotsSupported() const { return m_otaSnapshotsSupported; }
+    QString otaSnapshotsReason() const { return m_otaSnapshotsReason; }
+    QVariantList otaSnapshots() const { return m_otaSnapshots; }
+    bool otaRollbackBusy() const { return m_otaRollbackBusy; }
+    bool otaChannelBusy() const { return m_otaChannelBusy; }
+    QString otaRolledBackFrom() const { return m_otaRolledBackFrom; }
+
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void refreshOverview();
 
@@ -280,6 +324,12 @@ public:
     Q_INVOKABLE void startBootstrap(const QString &target, bool exitOnSuccess = true);
     Q_INVOKABLE void cancelBootstrap();
 
+    Q_INVOKABLE void refreshOta();
+    Q_INVOKABLE void checkOtaUpdates();
+    Q_INVOKABLE void startOtaUpdate(bool force = false);
+    Q_INVOKABLE void switchOtaChannel(const QString &channel);
+    Q_INVOKABLE void rollbackToSnapshot(const QString &snapshotId);
+
 Q_SIGNALS:
     void themeChanged();
     void overviewChanged();
@@ -289,6 +339,7 @@ Q_SIGNALS:
     void ablChanged();
     void padChanged();
     void bootstrapChanged();
+    void otaChanged();
     void bootstrapExitRequested(int exitCode);
 
 private:
@@ -312,6 +363,8 @@ private:
     void launchInTerminal(const QString &program);
     void parsePadOutput(const QString &chunk);
     void applyPadJson(const QJsonObject &obj);
+    void pollOtaUpdateStatus();
+    void refreshOtaSnapshots();
     void callMagneticMethod(const QString &method, const QVariantList &args, const QString &successLabel);
 
     QFileSystemWatcher m_themeWatcher;
@@ -425,4 +478,31 @@ private:
     QString m_bootstrapError;
     QList<BootstrapStep> m_bootstrapQueue;
     QPointer<QProcess> m_bootstrapProc;
+
+    bool m_otaAvailable = false;
+    QString m_otaChannel = QStringLiteral("nightly");
+    QString m_otaBaseMode = QStringLiteral("rolling");
+    QString m_otaBaseSnapshot = QStringLiteral("0");
+    bool m_otaChecking = false;
+    bool m_otaUpdating = false;
+    int m_otaUpdateExitCode = -999;
+    QString m_otaUpdateLog;
+    QString m_otaError;
+    QVariantList m_otaPendingUpdates;
+    bool m_otaCheckedOnce = false;
+    bool m_otaKernelUpdate = false;
+    bool m_otaRebootRequired = false;
+    bool m_otaRollbackPending = false;
+    bool m_otaSnapshotsSupported = false;
+    QString m_otaSnapshotsReason;
+    QVariantList m_otaSnapshots;
+    bool m_otaRollbackBusy = false;
+    QString m_otaRolledBackFrom;
+    bool m_otaApplying = false;
+    bool m_otaChannelBusy = false;
+    bool m_otaSnapshotsRefreshing = false;
+    int m_otaPollFailures = 0;
+    quint64 m_otaPollGeneration = 0;
+    QPointer<QProcess> m_otaPollProc;
+    QTimer m_otaPollTimer;
 };

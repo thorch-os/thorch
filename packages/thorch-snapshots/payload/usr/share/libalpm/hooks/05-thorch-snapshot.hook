@@ -1,0 +1,14 @@
+# Pre-transaction Btrfs snapshot hook for every pacman operation.
+# Intentionally omits AbortOnFail: snapshot skips/errors must never block updates.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = thorch: taking pre-update btrfs snapshot...
+When = PreTransaction
+Exec = /usr/bin/thorch-snapshot-pre
+NeedsTargets

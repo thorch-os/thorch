@@ -1,0 +1,35 @@
+# Maintainer: Thorch contributors
+
+pkgname=thorch-snapshots
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Automatic Btrfs pre-update snapshots and atomic OpenABL rollback for Thorch'
+arch=(any)
+url='https://github.com/thorch-os/thorch'
+license=('GPL-2.0-or-later')
+depends=(bash btrfs-progs coreutils jq util-linux thorch-bsp)
+backup=('etc/thorch/snapshots.conf')
+install=thorch-snapshots.install
+source=()
+sha256sums=()
+
+package() {
+  cd "${startdir}/payload"
+  cp -a . "${pkgdir}/"
+  chmod 755 \
+    "${pkgdir}/usr/bin/thorch-snapshot-pre" \
+    "${pkgdir}/usr/bin/thorch-snapshot-post" \
+    "${pkgdir}/usr/bin/thorch-paccache-clean" \
+    "${pkgdir}/usr/bin/thorch-snapshots" \
+    "${pkgdir}/usr/bin/thorch-rollback" \
+    "${pkgdir}/usr/bin/thorch-rollback-repair"
+  chmod 644 \
+    "${pkgdir}/etc/thorch/snapshots.conf" \
+    "${pkgdir}/usr/lib/thorch/snapshot-lib.sh" \
+    "${pkgdir}/usr/share/libalpm/hooks/05-thorch-snapshot.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/95-thorch-paccache.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/99-thorch-snapshot-post.hook" \
+    "${pkgdir}/usr/lib/systemd/system/thorch-rollback-repair.service" \
+    "${pkgdir}/usr/lib/systemd/system-preset/80-thorch-snapshots.preset" \
+    "${pkgdir}/usr/share/polkit-1/rules.d/52-thorch-snapshots.rules"
+}

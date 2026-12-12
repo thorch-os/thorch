@@ -20,11 +20,26 @@ on:
         required: true
         type: boolean
         default: true
+      publish_ota:
+        description: "Publish built packages to repo.thorch.org nightly channel"
+        required: true
+        type: boolean
+        default: true
+      bootstrap_ota:
+        description: "Allow initializing an empty R2 repo prefix (first publish only)"
+        required: true
+        type: boolean
+        default: false
+      force_build:
+        description: "Force rebuild and OTA publish even if this commit already has a nightly"
+        required: true
+        type: boolean
+        default: false
   schedule:
     - cron: "37 13 * * *"
 
 permissions:
-  contents: write
+  contents: read
   packages: read
 
 concurrency:
@@ -36,6 +51,13 @@ jobs:
     name: Build Thorch Nightly
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
+    permissions:
+      contents: write
+      packages: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+      tag: ${{ steps.meta.outputs.tag }}
+      manifest_asset: ${{ steps.changes.outputs.manifest_asset }}
     env:
       # ARM64 image published by Builder Image run 29935184834. Update this digest only
       # after the replacement builder workflow reports and verifies its digest.
@@ -73,9 +95,13 @@ jobs:
 
       - name: Check for an unpublished Thorch commit
         id: changes
+        env:
+          FORCE_BUILD: ${{ inputs.force_build }}
+          BOOTSTRAP_OTA: ${{ inputs.bootstrap_ota }}
         run: |
           set -euo pipefail
           command -v gh
+          command -v python3
           asset_dir="${THORCH_OUTPUT_DIR}/nightly"
           config="$(
             printf '%s\n' \
@@ -93,25 +119,55 @@ jobs:
               --jq "[.[] | select(.prerelease) | .assets[] | select(.name == \"${manifest_asset}\")][0].id // empty"
           )"
 
+          changed=true
+          reason="no-previous-nightly"
+          prev_commit=""
+          if [[ "${FORCE_BUILD}" == "true" || "${BOOTSTRAP_OTA}" == "true" ]]; then
             changed=true
-          if [[ -n "${previous_asset_id}" ]]; then
+            reason="forced"
+          elif [[ -n "${previous_asset_id}" ]]; then
             mkdir -p "${asset_dir}"
             previous="${asset_dir}/previous.build-manifest"
             gh api \
               -H 'Accept: application/octet-stream' \
               "repos/${GITHUB_REPOSITORY}/releases/assets/${previous_asset_id}" \
               > "${previous}"
-            if grep -Fxq "commit=${GITHUB_SHA}" "${previous}" 2>/dev/null; then
-              changed=false
+            prev_commit="$(awk -F= '$1 == "commit" { print $2; exit }' "${previous}" 2>/dev/null || true)"
+            compare_json="${asset_dir}/compare.json"
+            rm -f "${compare_json}"
+            if [[ "${prev_commit}" =~ ^[0-9a-f]{40}$ && "${prev_commit}" != "${GITHUB_SHA}" ]]; then
+              gh api "repos/${GITHUB_REPOSITORY}/compare/${prev_commit}...${GITHUB_SHA}" \
+                > "${compare_json}" 2>/dev/null || rm -f "${compare_json}"
             fi
+            decision_json="$(
+              python3 scripts/check-nightly-changes.py \
+                --prev-commit "${prev_commit}" \
+                --head-commit "${GITHUB_SHA}" \
+                --compare-json "${compare_json}"
+            )"
+            printf 'nightly change check: %s\n' "${decision_json}"
+            read -r changed reason < <(
+              python3 -c '
+          import json, sys
+          d = json.loads(sys.argv[1])
+          print("true" if d["changed"] else "false", d["reason"])
+          ' "${decision_json}"
+            )
           fi
+
           if [[ "${changed}" == "false" ]]; then
-            printf 'Commit `%s` already has a nightly for configuration `%s`; skipping the build and release.\n' \
-              "${GITHUB_SHA}" "${config}" >> "${GITHUB_STEP_SUMMARY}"
+            if [[ "${reason}" == "same-commit" ]]; then
+              printf 'Commit `%s` already has a nightly for configuration `%s`; skipping build, release, and OTA publish.\n' \
+                "${GITHUB_SHA}" "${config}" >> "${GITHUB_STEP_SUMMARY}"
+            else
+              printf 'No publishable changes between `%s` and `%s` (`%s`) for configuration `%s`; skipping build, release, and OTA publish.\n' \
+                "${prev_commit}" "${GITHUB_SHA}" "${reason}" "${config}" >> "${GITHUB_STEP_SUMMARY}"
+            fi
           fi
 
           {
             printf 'changed=%s\n' "${changed}"
+            printf 'reason=%s\n' "${reason}"
             printf 'config=%s\n' "${config}"
             printf 'manifest_asset=%s\n' "${manifest_asset}"
           } >> "${GITHUB_OUTPUT}"
@@ -154,7 +210,35 @@ jobs:
         run: |
           set -euo pipefail
           make docker-nightly
+          # Also build release-profile-only packages (e.g. thorch-waydroid-installer)
+          # so output/repo carries the complete release package set for OTA publishing.
+          make docker-packages-userspace
           sudo chown -R "$(id -u):$(id -g)" output vendor build 2>/dev/null || true
+
+      - name: Pack built package repository for artifact upload
+        if: ${{ steps.changes.outputs.changed == 'true' }}
+        run: |
+          set -euo pipefail
+          # Pack into a tar archive because actions/upload-artifact rejects ':'
+          # characters present in Arch epoch-versioned filenames (e.g. 1:6.8.4-6).
+          shopt -s nullglob
+          pkgs=(output/repo/*.pkg.tar.*)
+          (( ${#pkgs[@]} > 0 )) || {
+            echo "::error::No built packages found under output/repo"
+            exit 1
+          }
+          tar -cf output/thorch-repo-packages.tar -C output/repo \
+            -- "${pkgs[@]#output/repo/}"
+
+      - name: Upload built package repository artifact
+        if: ${{ steps.changes.outputs.changed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thorch-repo-packages
+          path: output/thorch-repo-packages.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Create build manifest
         if: ${{ steps.changes.outputs.changed == 'true' }}
@@ -241,17 +325,194 @@ jobs:
           notes="${{ steps.package.outputs.notes }}"
           asset="${{ steps.package.outputs.asset }}"
           checksum="${{ steps.package.outputs.checksum }}"
-          manifest="${{ steps.manifest.outputs.path }}"
 
+          # Upload image + checksum now; the .build-manifest cursor is uploaded by
+          # finalize-manifest AFTER publish-ota succeeds so a failed OTA run is
+          # automatically retried on the next scheduled nightly.
           if gh release view "${tag}" >/dev/null 2>&1; then
             git tag --force "${tag}" "${GITHUB_SHA}"
             git push --force origin "refs/tags/${tag}"
-            gh release upload "${tag}" "${asset}" "${checksum}" "${manifest}" --clobber
+            gh release upload "${tag}" "${asset}" "${checksum}" --clobber
             gh release edit "${tag}" --title "${title}" --notes-file "${notes}" --prerelease
           else
-            gh release create "${tag}" "${asset}" "${checksum}" "${manifest}" \
+            gh release create "${tag}" "${asset}" "${checksum}" \
               --title "${title}" \
               --notes-file "${notes}" \
               --target "${GITHUB_SHA}" \
               --prerelease
           fi
+
+      - name: Upload build manifest cursor artifact
+        if: ${{ steps.changes.outputs.changed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thorch-nightly-manifest
+          path: ${{ steps.manifest.outputs.path }}
+          retention-days: 3
+          if-no-files-found: error
+
+  publish-ota:
+    name: Publish Nightly OTA Repository
+    needs: build
+    if: >-
+      needs.build.outputs.changed == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish_ota)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    environment: repo-nightly
+    concurrency:
+      group: thorch-ota-publisher
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      THORCH_BUILDER_DIGEST: sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+      THORCH_DOCKER_IMAGE: ghcr.io/${{ github.repository_owner }}/thorch-build@sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+
+    steps:
+      - name: Check OTA publishing credentials
+        id: creds
+        env:
+          HAS_ENDPOINT: ${{ secrets.R2_ENDPOINT != '' }}
+          HAS_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
+          HAS_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY != '' }}
+          HAS_GPG: ${{ secrets.THORCH_REPO_GPG_PRIVATE_KEY != '' }}
+          HAS_GPG_ID: ${{ secrets.THORCH_REPO_GPG_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "${HAS_ENDPOINT}" == "true" && "${HAS_KEY}" == "true" && "${HAS_SECRET}" == "true" && "${HAS_GPG}" == "true" && "${HAS_GPG_ID}" == "true" ]]; then
+            echo "ready=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Skipping OTA repo publish (R2 or GPG secrets are not configured in environment repo-nightly)."
+          fi
+
+      - name: Checkout
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - name: Download built package repository artifact
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: thorch-repo-packages
+          path: output
+
+      - name: Extract built package repository archive
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        run: |
+          set -euo pipefail
+          mkdir -p output/repo
+          tar -xf output/thorch-repo-packages.tar -C output/repo
+          rm -f output/thorch-repo-packages.tar
+
+      - name: Install rclone on host runner
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rclone
+
+      - name: Login to GitHub Container Registry
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull immutable Thorch builder image
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        run: |
+          set -euo pipefail
+          make docker-image-pull
+          repo_digests="$(docker image inspect "${THORCH_DOCKER_IMAGE}" --format '{{json .RepoDigests}}')"
+          grep -Fq "@${THORCH_BUILDER_DIGEST}" <<< "${repo_digests}"
+
+      - name: Sign and publish nightly OTA repositories to R2
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        env:
+          BOOTSTRAP_OTA: ${{ inputs.bootstrap_ota }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          RCLONE_CONFIG_R2_ACL: private
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+          THORCH_REPO_GPG_PRIVATE_KEY: ${{ secrets.THORCH_REPO_GPG_PRIVATE_KEY }}
+          THORCH_REPO_GPG_PASSPHRASE: ${{ secrets.THORCH_REPO_GPG_PASSPHRASE }}
+          THORCH_REPO_GPG_KEY: ${{ secrets.THORCH_REPO_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          rclone_bin="$(command -v rclone)"
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/work" \
+            --volume "${rclone_bin}:/usr/local/bin/rclone:ro" \
+            --workdir /work \
+            --env BOOTSTRAP_OTA \
+            --env RCLONE_CONFIG_R2_TYPE \
+            --env RCLONE_CONFIG_R2_PROVIDER \
+            --env RCLONE_CONFIG_R2_ACCESS_KEY_ID \
+            --env RCLONE_CONFIG_R2_SECRET_ACCESS_KEY \
+            --env RCLONE_CONFIG_R2_ENDPOINT \
+            --env RCLONE_CONFIG_R2_ACL \
+            --env RCLONE_CONFIG_R2_NO_CHECK_BUCKET \
+            --env THORCH_REPO_GPG_PRIVATE_KEY \
+            --env THORCH_REPO_GPG_PASSPHRASE \
+            --env THORCH_REPO_GPG_KEY \
+            "${THORCH_DOCKER_IMAGE}" \
+            bash -lc '
+              set -euo pipefail
+              git config --global --add safe.directory /work 2>/dev/null || true
+              gnupg_dir="$(mktemp -d)"
+              pass_file="$(mktemp)"
+              trap "rm -rf \"${gnupg_dir}\" \"${pass_file}\"" EXIT
+              chmod 0700 "${gnupg_dir}"
+              chmod 0600 "${pass_file}"
+              export GNUPGHOME="${gnupg_dir}"
+              printf "%s\n" "${THORCH_REPO_GPG_PASSPHRASE}" > "${pass_file}"
+              gpg --batch --import config/thorch-repo.gpg
+              printf "%s\n" "${THORCH_REPO_GPG_PRIVATE_KEY}" | \
+                gpg --batch --pinentry-mode loopback --passphrase-file "${pass_file}" --import
+              unset THORCH_REPO_GPG_PRIVATE_KEY THORCH_REPO_GPG_PASSPHRASE
+
+              pub_args=(--scope all --channel nightly)
+              if [[ "${BOOTSTRAP_OTA}" == "true" ]]; then
+                pub_args+=(--bootstrap)
+              fi
+              THORCH_REPO_GPG_PASSPHRASE_FILE="${pass_file}" \
+                ./scripts/publish-repo.sh "${pub_args[@]}"
+            '
+
+  finalize-manifest:
+    name: Record Published Nightly Manifest
+    needs: [build, publish-ota]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      needs.build.outputs.changed == 'true' &&
+      (needs.publish-ota.result == 'success' || needs.publish-ota.result == 'skipped') &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish_release)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download build manifest cursor artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: thorch-nightly-manifest
+          path: output/nightly
+
+      - name: Upload nightly manifest cursor to prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          MANIFEST_ASSET: ${{ needs.build.outputs.manifest_asset }}
+        run: |
+          set -euo pipefail
+          gh release upload "${TAG}" "output/nightly/${MANIFEST_ASSET}" \
+            --repo "${GITHUB_REPOSITORY}" --clobber

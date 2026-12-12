@@ -24,6 +24,7 @@ VERSION_FUNCTION_RE = re.compile(
 )
 STATIC_VERSION_RE = re.compile(r"^[A-Za-z0-9._+~-]+$")
 PROFILE_NAMES = {"build", "image", "release"}
+SCOPE_NAMES = {"shared", "soc"}
 BUILD_INPUT_VARIABLES = {
     "THORCH_KERNEL_OUT_DIR",
     "THORCH_ROCKNIX_DIR",
@@ -221,6 +222,7 @@ def validate_manifest(data: Dict[str, Any], repo: Path, check_tree: bool = True)
             "name",
             "path",
             "profiles",
+            "scope",
             "build_inputs",
             "version_inputs",
         }
@@ -249,6 +251,12 @@ def validate_manifest(data: Dict[str, Any], repo: Path, check_tree: bool = True)
             raise ManifestError(f"{name}: unknown profiles: {', '.join(sorted(unknown_profiles))}")
         if "build" not in profiles:
             raise ManifestError(f"{name}: every package must be in the build profile")
+
+        scope = raw.get("scope", "shared")
+        if not isinstance(scope, str) or scope not in SCOPE_NAMES:
+            raise ManifestError(
+                f"{name}: scope must be one of {', '.join(sorted(SCOPE_NAMES))}"
+            )
 
         build_inputs = _expect_string_list(raw, "build_inputs", name)
         for build_input in build_inputs:
@@ -356,7 +364,13 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
 
     profile = subparsers.add_parser("profile", help="print a profile in build order")
     profile.add_argument("name", choices=sorted(PROFILE_NAMES))
+    profile.add_argument("--scope", choices=sorted(SCOPE_NAMES))
     profile.add_argument("--format", choices=("lines", "space", "csv"), default="lines")
+
+    scope_cmd = subparsers.add_parser("scope", help="print packages belonging to a repository scope")
+    scope_cmd.add_argument("scope", choices=sorted(SCOPE_NAMES))
+    scope_cmd.add_argument("--profile", choices=sorted(PROFILE_NAMES), default="release")
+    scope_cmd.add_argument("--format", choices=("lines", "space", "csv"), default="lines")
 
     select = subparsers.add_parser(
         "select", help="validate and order a comma-separated package selection"
@@ -404,7 +418,19 @@ def main(argv: List[str]) -> int:
             fields = parse_srcinfo(args.srcinfo.resolve())
             values = dependency_values_for_arch(fields, args.arch)
         elif args.command == "profile":
-            values = [record["name"] for record in records if args.name in record["profiles"]]
+            values = [
+                record["name"]
+                for record in records
+                if args.name in record["profiles"]
+                and (args.scope is None or record.get("scope", "shared") == args.scope)
+            ]
+        elif args.command == "scope":
+            values = [
+                record["name"]
+                for record in records
+                if args.profile in record["profiles"]
+                and record.get("scope", "shared") == args.scope
+            ]
         elif args.command == "select":
             requested = [item.strip() for item in args.packages.split(",")]
             if any(not item for item in requested):

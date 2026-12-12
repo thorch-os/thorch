@@ -16,5 +16,6 @@ Experimental Arch Linux ARM (`aarch64`) distribution for the AYN Thor (Qualcomm 
 
 - [Installation & OpenABL Setup](docs/install.md)
 - [Building Packages & Images](docs/build.md)
+- [OTA Updates, Snapshots & Rollback](docs/ota.md)
 - [Hardware & Controls](docs/hardware.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Notices](NOTICE.md)

@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# thorch-snapshots — inspect and prune Thorch Btrfs system snapshots.
+set -euo pipefail
+
+if [[ "${EUID}" -eq 0 ]]; then
+  _snap_lib="/usr/lib/thorch/snapshot-lib.sh"
+else
+  _snap_lib="${THORCH_SNAP_LIB:-/usr/lib/thorch/snapshot-lib.sh}"
+fi
+# shellcheck source=../lib/thorch/snapshot-lib.sh
+source "${_snap_lib}"
+
+die() { printf 'thorch-snapshots: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage: thorch-snapshots <list [--json] | status [--json] | prune>
+EOF
+}
+
+cmd="${1:-}"
+shift || true
+
+json=0
+for arg in "$@"; do
+  case "${arg}" in
+    --json) json=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: ${arg}" ;;
+  esac
+done
+
+case "${cmd}" in
+  list)
+    if [[ "${json}" -eq 1 ]]; then
+      if thorch_snap_supported; then
+        snap_list_json "${SNAP_DIR}"
+      else
+        printf '[]\n'
+      fi
+      exit 0
+    fi
+    thorch_snap_supported || die "Btrfs snapshots are not active on this root filesystem"
+    printf '%-6s %-20s %-4s %-8s %s\n' "ID" "CREATED" "OK" "KERNEL" "TARGETS"
+    snap_list_json "${SNAP_DIR}" | jq -r '.[] | [
+      .id,
+      .created,
+      (if .ok then "yes" else "no" end),
+      (if .kernel then "yes" else "-" end),
+      ((.targets | join(" ")) + (if .more > 0 then " (+\(.more) more)" else "" end))
+    ] | @tsv' | while IFS=$'\t' read -r id created ok kern targets; do
+      local_ts="$(date -d "${created}" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '%s' "${created}")"
+      printf '%-6s %-20s %-4s %-8s %s\n' "${id}" "${local_ts}" "${ok}" "${kern}" "${targets}"
+    done
+    ;;
+
+  status)
+    fstype="$(findmnt -no FSTYPE "${ROOT_MOUNT}" 2>/dev/null || echo unknown)"
+    supported=false
+    mounted_id=""
+    default_id=""
+    rollback_pending=false
+    free_mib=0
+    count=0
+    rolled_back_from=""
+    reboot_req=false
+
+    if thorch_snap_supported; then
+      supported=true
+      mounted_id="$(snap_mounted_subvol_id || true)"
+      default_id="$(snap_default_subvol_id || true)"
+      snap_rollback_pending && rollback_pending=true
+      free_mib="$(snap_free_mib "${ROOT_MOUNT}")"
+      [[ "${free_mib}" =~ ^[0-9]+$ ]] || free_mib=0
+      count="$(snap_list_json "${SNAP_DIR}" | jq 'length')"
+    fi
+    if [[ -r "${STATE_DIR}/rolled-back-from" ]]; then
+      rolled_back_from="$(tr -d '\r\n' < "${STATE_DIR}/rolled-back-from")"
+    fi
+    snap_reboot_required && reboot_req=true
+
+    if [[ "${json}" -eq 1 ]]; then
+      jq -n \
+        --arg fstype "${fstype}" \
+        --arg mounted_id "${mounted_id}" \
+        --arg default_id "${default_id}" \
+        --arg rolled_back_from "${rolled_back_from}" \
+        --argjson supported "${supported}" \
+        --argjson rollback_pending "${rollback_pending}" \
+        --argjson reboot_required "${reboot_req}" \
+        --argjson free_mib "${free_mib}" \
+        --argjson keep "${THORCH_SNAPSHOT_KEEP}" \
+        --argjson count "${count}" \
+        '{
+          supported: $supported,
+          fstype: $fstype,
+          mounted_subvol_id: $mounted_id,
+          default_subvol_id: $default_id,
+          rollback_pending: $rollback_pending,
+          rolled_back_from: $rolled_back_from,
+          reboot_required: $reboot_required,
+          free_mib: $free_mib,
+          keep: $keep,
+          count: $count
+        }'
+    else
+      mounted_disp="${mounted_id:--}"
+      default_disp="${default_id:--}"
+      if [[ "${EUID}" -ne 0 && -z "${mounted_id}" && "${supported}" == "true" ]]; then
+        mounted_disp="(requires root)"
+        default_disp="(requires root)"
+      fi
+      printf 'Supported:        %s (%s)\n' "${supported}" "${fstype}"
+      printf 'Snapshots:        %s (keep %s)\n' "${count}" "${THORCH_SNAPSHOT_KEEP}"
+      printf 'Mounted subvolID: %s\n' "${mounted_disp}"
+      printf 'Default subvolID: %s\n' "${default_disp}"
+      printf 'Rollback pending: %s\n' "${rollback_pending}"
+      printf 'Reboot required:  %s\n' "${reboot_req}"
+      printf 'Free space:       %s MiB\n' "${free_mib}"
+      if [[ -n "${rolled_back_from}" ]]; then
+        printf 'Rolled back from: %s\n' "${rolled_back_from}"
+      fi
+    fi
+    ;;
+
+  prune)
+    [[ "${EUID}" -eq 0 ]] || die "prune must run as root"
+    thorch_snap_supported || die "Btrfs snapshots are not active on this root filesystem"
+    mkdir -p "${RUN_DIR}"
+    exec 7>"${OTA_LOCK}"
+    flock -n 7 || die "another OTA or snapshot operation is already in progress"
+    if snap_update_service_running || [[ -e /var/lib/pacman/db.lck ]]; then
+      die "a package update is currently running; wait for it to finish before pruning snapshots"
+    fi
+    snap_prune "${SNAP_DIR}"
+    printf 'thorch-snapshots: prune complete\n'
+    ;;
+
+  -h|--help|"")
+    usage
+    exit 0
+    ;;
+
+  *)
+    usage
+    die "unknown command: ${cmd}"
+    ;;
+esac

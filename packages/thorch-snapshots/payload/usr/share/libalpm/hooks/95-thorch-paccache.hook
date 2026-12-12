@@ -1,0 +1,12 @@
+# Trims cached .pkg.tar.* files after a snapshot-protected transaction.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = thorch: trimming pacman package cache...
+When = PostTransaction
+Exec = /usr/bin/thorch-paccache-clean

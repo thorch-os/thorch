@@ -37,6 +37,9 @@ int initialPageIndex(const QStringList &args)
         if (normalized == QLatin1String("software") || normalized == QLatin1String("apps") || normalized == QLatin1String("gaming")) {
             return 4;
         }
+        if (normalized == QLatin1String("updates") || normalized == QLatin1String("ota") || normalized == QLatin1String("rollback")) {
+            return 5;
+        }
     }
     return 0;
 }

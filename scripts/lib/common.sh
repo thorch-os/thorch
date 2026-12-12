@@ -555,3 +555,243 @@ thorch_kernel_artifacts_current() {
   expected_digest="$("$(repo_root)/scripts/build-thorch-kernel.sh" --print-input-digest 2>/dev/null || true)"
   [[ -n "${expected_digest}" && "${provenance_digest}" == "${expected_digest}" ]]
 }
+
+sanitize_btrfs_mount_options() {
+  local raw="$1" opt
+  local -a opts=() kept=()
+
+  IFS=',' read -r -a opts <<<"${raw}"
+  for opt in "${opts[@]}"; do
+    [[ -n "${opt}" ]] || continue
+    case "${opt}" in
+      subvol=*|subvolid=*)
+        continue
+        ;;
+    esac
+    kept+=("${opt}")
+  done
+
+  local IFS=','
+  printf '%s' "${kept[*]}"
+}
+
+thorch_repo_pubkey_path() {
+  local root="${1:-$(repo_root)}"
+  local configured="${THORCH_REPO_PUBKEY:-config/thorch-repo.gpg}"
+
+  [[ -n "${configured}" ]] || return 1
+  if [[ "${configured}" = /* ]]; then
+    printf '%s\n' "${configured}"
+  else
+    printf '%s/%s\n' "${root}" "${configured}"
+  fi
+}
+
+thorch_pubkey_primary_fpr() {
+  local pubkey="$1"
+  local tmp_gnupg fpr
+
+  [[ -f "${pubkey}" ]] || return 1
+  tmp_gnupg="$(mktemp -d)"
+  chmod 0700 "${tmp_gnupg}"
+  fpr="$(
+    GNUPGHOME="${tmp_gnupg}" gpg --batch --quiet --import "${pubkey}" >/dev/null 2>&1 || true
+    GNUPGHOME="${tmp_gnupg}" gpg --batch --with-colons --list-keys 2>/dev/null |
+      awk -F: '$1 == "fpr" { print toupper($10); exit }'
+  )"
+  gpgconf --homedir "${tmp_gnupg}" --kill all >/dev/null 2>&1 || true
+  rm -rf "${tmp_gnupg}"
+  [[ "${fpr}" =~ ^[0-9A-F]{40}$ ]] || return 1
+  printf '%s\n' "${fpr}"
+}
+
+# Verify a detached GPG signature against an isolated GNUPGHOME, rejecting
+# revoked/expired signing keys (REVKEYSIG/EXPKEYSIG/EXPSIG/BADSIG/ERRSIG)
+# without rejecting unrelated expired sibling subkeys (KEYEXPIRED).
+thorch_gpg_verify_strict() {
+  local gnupg_home="$1" sig="$2" payload="$3"
+  local status_out=""
+
+  [[ -f "${sig}" && -f "${payload}" ]] || return 1
+  if ! status_out="$(GNUPGHOME="${gnupg_home}" gpg --batch --status-fd 1 --verify "${sig}" "${payload}" 2>/dev/null)"; then
+    return 1
+  fi
+  grep -q '^\[GNUPG:\] GOODSIG ' <<<"${status_out}" || return 1
+  grep -q '^\[GNUPG:\] VALIDSIG ' <<<"${status_out}" || return 1
+  if grep -Eq '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)' <<<"${status_out}"; then
+    return 1
+  fi
+  return 0
+}
+
+bootstrap_thorch_keyring_in_rootfs() {
+  local rootfs="$1" machine="$2" root="${3:-$(repo_root)}"
+  local pubkey fpr tmp_key="/tmp/thorch-bootstrap-key.gpg"
+
+  pubkey="$(thorch_repo_pubkey_path "${root}")" || return 0
+  [[ -f "${pubkey}" ]] || return 0
+  fpr="$(thorch_pubkey_primary_fpr "${pubkey}")" || \
+    die "unable to parse primary GPG fingerprint from ${pubkey}"
+
+  # Import directly via a temporary path so no unowned files are left in
+  # /usr/share/pacman/keyrings/ (which thorch-keyring owns and populates).
+  install -Dm0644 "${pubkey}" "${rootfs}${tmp_key}"
+  run_aarch64_rootfs_cmd "${rootfs}" "${machine}" /usr/bin/pacman-key --add "${tmp_key}"
+  run_aarch64_rootfs_cmd "${rootfs}" "${machine}" /usr/bin/pacman-key --lsign-key "${fpr}"
+  rm -f "${rootfs}${tmp_key}"
+  run_aarch64_rootfs_cmd "${rootfs}" "${machine}" /usr/bin/pacman-key --list-keys "${fpr}" >/dev/null || \
+    die "Thorch signing key ${fpr} was not imported into rootfs pacman keyring"
+}
+
+populate_thorch_keyring_in_rootfs() {
+  local rootfs="$1" machine="$2" root="${3:-$(repo_root)}"
+  local pubkey fpr
+
+  pubkey="$(thorch_repo_pubkey_path "${root}")" || return 0
+  [[ -f "${pubkey}" ]] || return 0
+  fpr="$(thorch_pubkey_primary_fpr "${pubkey}")" || \
+    die "unable to parse primary GPG fingerprint from ${pubkey}"
+
+  if [[ -f "${rootfs}/usr/share/pacman/keyrings/thorch.gpg" ]]; then
+    run_aarch64_rootfs_cmd "${rootfs}" "${machine}" /usr/bin/pacman-key --populate thorch
+  else
+    bootstrap_thorch_keyring_in_rootfs "${rootfs}" "${machine}" "${root}"
+  fi
+  run_aarch64_rootfs_cmd "${rootfs}" "${machine}" /usr/bin/pacman-key --list-keys "${fpr}" >/dev/null || \
+    die "Thorch signing key ${fpr} is missing from rootfs pacman keyring after populate"
+}
+
+rewrite_pacman_conf_with_thorch_includes() {
+  local conf="$1"
+
+  python3 - "${conf}" <<'PY'
+import pathlib
+import re
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+
+# Remove any previous Thorch include lines or standard ALARM repo blocks so
+# we manage repo ordering cleanly via /etc/pacman.d/thorch*.conf.
+lines = text.splitlines()
+out = []
+skip_repos = {"core", "extra", "alarm", "aur", "thorch-base", "thorch-shared"}
+skipping = False
+for line in lines:
+    stripped = line.strip()
+    if stripped in {
+        "# Thorch managed repositories",
+        "Include = /etc/pacman.d/thorch.conf",
+        "Include = /etc/pacman.d/thorch-base.conf",
+    }:
+        continue
+    m = re.match(r"^\[([^\]]+)\]$", stripped)
+    if m:
+        section = m.group(1)
+        if section in skip_repos or section.startswith("thorch-"):
+            skipping = True
+            continue
+        skipping = False
+    if skipping:
+        continue
+    out.append(line)
+
+while out and not out[-1].strip():
+    out.pop()
+
+out.extend([
+    "",
+    "# Thorch managed repositories",
+    "Include = /etc/pacman.d/thorch.conf",
+    "Include = /etc/pacman.d/thorch-base.conf",
+    "",
+])
+path.write_text("\n".join(out), encoding="utf-8")
+PY
+}
+
+render_thorch_base_pacman_include() {
+  local rootfs="$1"
+  local mode="${2:-rolling}"
+  local channel="${3:-${THORCH_REPO_CHANNEL:-nightly}}"
+  local base_url="${4:-${THORCH_BASE_URL:-https://repo.thorch.org/base}}"
+  local siglevel="${5:-${THORCH_REPO_SIGLEVEL:-Required DatabaseRequired}}"
+  local base_conf="${rootfs}/etc/pacman.d/thorch-base.conf"
+
+  install -d "${rootfs}/etc/pacman.d"
+  if [[ "${mode}" == "locked" ]]; then
+    cat > "${base_conf}" <<EOF
+# Managed by thorch-channel / Thorch image builder (base mode: locked)
+[thorch-base]
+SigLevel = ${siglevel}
+Server = ${base_url%/}/${channel}
+EOF
+  else
+    cat > "${base_conf}" <<'EOF'
+# Managed by thorch-channel / Thorch image builder (base mode: rolling)
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+
+[alarm]
+Include = /etc/pacman.d/mirrorlist
+
+[aur]
+Include = /etc/pacman.d/mirrorlist
+EOF
+  fi
+}
+
+render_thorch_ota_pacman_config() {
+  local rootfs="$1"
+  local soc="${THORCH_SOC:-sm8550}"
+  local repo_url="${THORCH_REPO_URL:-}"
+  local channel="${THORCH_REPO_CHANNEL:-nightly}"
+  local siglevel="${THORCH_REPO_SIGLEVEL:-Required DatabaseRequired}"
+  local base_url="${THORCH_BASE_URL:-https://repo.thorch.org/base}"
+  local base_snapshot="${THORCH_BASE_SNAPSHOT:-}"
+  local base_mode="rolling"
+
+  [[ -n "${base_snapshot}" ]] && base_mode="locked"
+
+  install -d "${rootfs}/etc/pacman.d" "${rootfs}/etc/thorch"
+  if [[ -n "${repo_url}" ]]; then
+    cat > "${rootfs}/etc/pacman.d/thorch.conf" <<EOF
+# Managed by thorch-channel / Thorch image builder
+# SoC: ${soc} | Channel: ${channel}
+[thorch-${soc}]
+SigLevel = ${siglevel}
+Server = ${repo_url%/}/${channel}/${soc}
+
+[thorch-shared]
+SigLevel = ${siglevel}
+Server = ${repo_url%/}/${channel}/shared
+EOF
+  else
+    cat > "${rootfs}/etc/pacman.d/thorch.conf" <<'EOF'
+# Managed by thorch-channel / Thorch image builder (offline/local build: no remote Thorch repo)
+EOF
+  fi
+
+  render_thorch_base_pacman_include "${rootfs}" "${base_mode}" "${channel}" "${base_url}" "${siglevel}"
+  rewrite_pacman_conf_with_thorch_includes "${rootfs}/etc/pacman.conf"
+
+  cat > "${rootfs}/etc/thorch/ota.conf" <<EOF
+# Thorch OTA channel & base configuration (managed by thorch-channel)
+THORCH_SOC="${soc}"
+THORCH_REPO_URL="${repo_url}"
+THORCH_REPO_CHANNEL="${channel}"
+THORCH_REPO_SIGLEVEL="${siglevel}"
+THORCH_BASE_URL="${base_url}"
+THORCH_BASE_MODE="${base_mode}"
+EOF
+}
+
+strip_thorch_remote_includes_from_pacman_conf() {
+  local conf="$1"
+
+  sed -i '/^Include[[:space:]]*=[[:space:]]*\/etc\/pacman\.d\/thorch\.conf$/d' "${conf}"
+}
