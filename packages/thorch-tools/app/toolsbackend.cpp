@@ -3,6 +3,11 @@
 
 #include "toolsbackend.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+#include <QDBusReply>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -536,6 +541,9 @@ void ToolsBackend::refreshOverview()
         m_controllerMouseEnabled = true;
     }
 
+    m_magneticInstalled = QFileInfo::exists(QStringLiteral("/usr/lib/qt6/plugins/kwin/plugins/thorch_magnetic_mouse.so"));
+    refreshMagneticStatus();
+
     Q_EMIT overviewChanged();
 }
 
@@ -568,6 +576,140 @@ void ToolsBackend::toggleControllerMouse()
         }
     });
     proc->start(QStringLiteral("/usr/bin/thorch-mousectl"), {QStringLiteral("toggle")});
+}
+
+void ToolsBackend::refreshMagneticStatus()
+{
+    m_magneticInstalled = QFileInfo::exists(QStringLiteral("/usr/lib/qt6/plugins/kwin/plugins/thorch_magnetic_mouse.so"));
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.thorch.MagneticMouse"),
+        QStringLiteral("/MagneticMouse"),
+        QStringLiteral("org.thorch.MagneticMouse"),
+        QStringLiteral("statusJson"));
+    QDBusPendingCall call = QDBusConnection::sessionBus().asyncCall(msg, 1500);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        const QDBusReply<QString> reply = *w;
+        if (reply.isValid()) {
+            const QJsonDocument magDoc = QJsonDocument::fromJson(reply.value().toUtf8());
+            if (magDoc.isObject()) {
+                const QJsonObject obj = magDoc.object();
+                m_magneticAvailable = true;
+                m_magneticPreset = obj.value(QStringLiteral("preset")).toString(
+                    obj.value(QStringLiteral("enabled")).toBool(true) ? QStringLiteral("balanced") : QStringLiteral("off"));
+                m_magneticClickHaptics = obj.value(QStringLiteral("clickHaptics")).toBool(true);
+                m_magneticClickStabilize = obj.value(QStringLiteral("clickStabilize")).toBool(true);
+                m_magneticDualScreenPortal = obj.value(QStringLiteral("dualScreenPortal")).toBool(true);
+                const QJsonObject scrollObj = obj.value(QStringLiteral("scroll")).toObject();
+                m_magneticScrollEnabled = scrollObj.value(QStringLiteral("enabled")).toBool(true);
+                m_magneticScrollInverted = scrollObj.value(QStringLiteral("inverted")).toBool(false);
+                Q_EMIT overviewChanged();
+                return;
+            }
+        }
+        m_magneticAvailable = false;
+        Q_EMIT overviewChanged();
+    });
+}
+
+void ToolsBackend::callMagneticMethod(const QString &method, const QVariantList &args, const QString &successLabel)
+{
+    if (m_magneticBusy) {
+        return;
+    }
+    m_magneticBusy = true;
+    Q_EMIT overviewChanged();
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.thorch.MagneticMouse"),
+        QStringLiteral("/MagneticMouse"),
+        QStringLiteral("org.thorch.MagneticMouse"),
+        method);
+    msg.setArguments(args);
+    QDBusPendingCall call = QDBusConnection::sessionBus().asyncCall(msg, 1500);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, successLabel](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        m_magneticBusy = false;
+        if (w->isError()) {
+            const QString errMsg = w->error().message().trimmed();
+            setActionStatus(errMsg.isEmpty() ? tr("Failed to update controller mouse setting") : errMsg);
+        } else {
+            setActionStatus(successLabel);
+        }
+        refreshMagneticStatus();
+    });
+}
+
+void ToolsBackend::setMagneticPreset(const QString &preset)
+{
+    callMagneticMethod(QStringLiteral("setPreset"), {preset}, tr("Target assist set to %1").arg(preset));
+}
+
+void ToolsBackend::setMagneticScrollEnabled(bool enabled)
+{
+    callMagneticMethod(QStringLiteral("setScrollEnabled"),
+                       {enabled},
+                       enabled ? tr("Smooth Left Stick scroll enabled")
+                               : tr("Smooth Left Stick scroll disabled (discrete step fallback)"));
+}
+
+void ToolsBackend::setMagneticScrollInverted(bool inverted)
+{
+    callMagneticMethod(QStringLiteral("setScrollInverted"),
+                       {inverted},
+                       inverted ? tr("Inverted scroll direction") : tr("Standard scroll direction"));
+}
+
+void ToolsBackend::setMagneticClickHaptics(bool enabled)
+{
+    callMagneticMethod(QStringLiteral("setClickHaptics"),
+                       {enabled},
+                       enabled ? tr("Click release haptics enabled") : tr("Click release haptics disabled"));
+}
+
+void ToolsBackend::setMagneticClickStabilize(bool enabled)
+{
+    callMagneticMethod(QStringLiteral("setClickStabilize"),
+                       {enabled},
+                       enabled ? tr("Click anti-drift enabled") : tr("Click anti-drift disabled"));
+}
+
+void ToolsBackend::setMagneticDualScreenPortal(bool enabled)
+{
+    callMagneticMethod(QStringLiteral("setDualScreenPortal"),
+                       {enabled},
+                       enabled ? tr("Dual-screen seam portal enabled") : tr("Dual-screen seam portal disabled"));
+}
+
+void ToolsBackend::loadMagneticPlugin()
+{
+    if (m_magneticBusy) {
+        return;
+    }
+    m_magneticBusy = true;
+    Q_EMIT overviewChanged();
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/Plugins"),
+        QStringLiteral("org.kde.KWin.Plugins"),
+        QStringLiteral("LoadPlugin"));
+    msg.setArguments({QStringLiteral("thorch_magnetic_mouse")});
+    QDBusPendingCall call = QDBusConnection::sessionBus().asyncCall(msg, 2000);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        m_magneticBusy = false;
+        const QDBusReply<bool> reply = *w;
+        if (reply.isValid() && reply.value()) {
+            setActionStatus(tr("Loaded Magnetic Controller Mouse plugin"));
+        } else {
+            setActionStatus(tr("Failed to load Magnetic Controller Mouse plugin"));
+        }
+        refreshMagneticStatus();
+    });
 }
 
 void ToolsBackend::openHardwareSettings()

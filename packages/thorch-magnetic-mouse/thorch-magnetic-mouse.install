@@ -1,0 +1,40 @@
+_reload_user_daemons() {
+  local action="$1"
+  [[ -d /run/systemd/system ]] || return 0
+  command -v runuser >/dev/null 2>&1 || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  local bus_sock uid user
+  for bus_sock in /run/user/*/bus; do
+    [[ -S "${bus_sock}" ]] || continue
+    uid="${bus_sock#/run/user/}"
+    uid="${uid%/bus}"
+    user="$(id -nu "${uid}" 2>/dev/null || true)"
+    [[ -n "${user}" ]] || continue
+    runuser -u "${user}" -- env \
+      XDG_RUNTIME_DIR="/run/user/${uid}" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=${bus_sock}" \
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+    runuser -u "${user}" -- env \
+      XDG_RUNTIME_DIR="/run/user/${uid}" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=${bus_sock}" \
+      systemctl --user "${action}" thorch-a11y-indexer.service >/dev/null 2>&1 || true
+  done
+}
+
+post_install() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global preset thorch-a11y-indexer.service >/dev/null 2>&1 || true
+  fi
+}
+
+post_upgrade() {
+  # Do not re-run preset on upgrade so an administrator's manual disable is respected.
+  _reload_user_daemons try-restart
+}
+
+pre_remove() {
+  _reload_user_daemons stop
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable thorch-a11y-indexer.service >/dev/null 2>&1 || true
+  fi
+}
