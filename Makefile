@@ -126,11 +126,31 @@ nightly: audit test build
 	$(MAKE) check IMAGE="$${THORCH_OUTPUT_DIR:-output}/thorch-arch-aarch64.img"
 
 test:
-	@set -e; \
-	for test in tests/*.bash; do \
-	  printf '== %s ==\n' "$$test"; \
-	  bash "$$test"; \
-	done
+	@set -euo pipefail; \
+	if [[ "$$(id -u)" -eq 0 ]] && command -v runuser >/dev/null 2>&1; then \
+	  test_user="$${SUDO_USER:-nobody}"; \
+	  [[ "$${test_user}" != "root" ]] || test_user="nobody"; \
+	  test_home="$$(mktemp -d)"; \
+	  trap 'rm -rf "$${test_home}"' EXIT; \
+	  chown "$${test_user}" "$${test_home}"; \
+	  chmod 0700 "$${test_home}"; \
+	  for test in tests/*.bash; do \
+	    printf '== %s ==\n' "$$test"; \
+	    runuser -u "$${test_user}" -- env \
+	      HOME="$${test_home}" \
+	      XDG_RUNTIME_DIR="$${test_home}" \
+	      QT_QPA_PLATFORM=offscreen \
+	      GIT_CONFIG_COUNT=1 \
+	      GIT_CONFIG_KEY_0=safe.directory \
+	      GIT_CONFIG_VALUE_0='*' \
+	      bash "$$test"; \
+	  done; \
+	else \
+	  for test in tests/*.bash; do \
+	    printf '== %s ==\n' "$$test"; \
+	    bash "$$test"; \
+	  done; \
+	fi
 
 test-rust:
 	./scripts/test-rust-components.sh
