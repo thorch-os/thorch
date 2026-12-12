@@ -139,6 +139,7 @@ test:
 	    runuser -u "$${test_user}" -- env \
 	      HOME="$${test_home}" \
 	      XDG_RUNTIME_DIR="$${test_home}" \
+	      THORCH_BUILD_DIR="$${test_home}/build" \
 	      QT_QPA_PLATFORM=offscreen \
 	      GIT_CONFIG_COUNT=1 \
 	      GIT_CONFIG_KEY_0=safe.directory \
