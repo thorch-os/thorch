@@ -133,14 +133,27 @@ public:
 
     void setCurrentTab(int tab)
     {
-        const int bounded = qBound(0, tab, 4);
+        const int bounded = qBound(0, tab, 6);
         if (m_currentTab == bounded) {
             return;
         }
+        const int previous = m_currentTab;
         m_currentTab = bounded;
-        if (m_currentTab == 1) {
-            m_backend.refreshApps();
-        } else if (m_currentTab == 2) {
+        const bool wasInput = (previous == 1 || previous == 2);
+        const bool isInput = (m_currentTab == 1 || m_currentTab == 2);
+        if (wasInput && !isInput) {
+            m_backend.laptopReleaseAll();
+        }
+        m_backend.setVitalsActive(m_currentTab == 5);
+        m_backend.setControlsActive(m_currentTab == 0 || m_currentTab == 6);
+        if (isInput) {
+            m_backend.laptopEnsureReady();
+            m_backend.dismissSystemKeyboard();
+        } else if (m_currentTab == 3) {
+            if (m_backend.installedApps().isEmpty()) {
+                m_backend.refreshApps();
+            }
+        } else if (m_currentTab == 4) {
             m_backend.refreshWindows();
         }
         Q_EMIT currentTabChanged();
@@ -151,6 +164,23 @@ public:
         m_barWindow = barWindow;
         m_homeWindow = homeWindow;
         m_overlayWindow = overlayWindow;
+        const auto syncExpose = [this]() {
+            const bool exposed = (m_barWindow && m_barWindow->isExposed())
+                || (m_homeWindow && m_homeWindow->isExposed())
+                || (m_overlayWindow && m_overlayWindow->isExposed());
+            if (findBottomScreen(m_targetConnector) != nullptr) {
+                m_backend.setIdleIntervalMs(exposed ? 5000 : 0);
+            }
+        };
+        if (m_barWindow) {
+            connect(m_barWindow, &QWindow::visibleChanged, this, syncExpose);
+        }
+        if (m_homeWindow) {
+            connect(m_homeWindow, &QWindow::visibleChanged, this, syncExpose);
+        }
+        if (m_overlayWindow) {
+            connect(m_overlayWindow, &QWindow::visibleChanged, this, syncExpose);
+        }
         syncScreens();
     }
 
@@ -158,6 +188,7 @@ public:
     {
         QScreen *screen = findBottomScreen(m_targetConnector);
         if (!screen) {
+            m_backend.laptopReleaseAll();
             m_backend.setIdleIntervalMs(0);
             if (m_overlayWindow && m_overlayWindow->isVisible()) {
                 m_overlayWindow->hide();
@@ -200,7 +231,9 @@ public:
         if (m_overlayWindow) {
             configureOverlayLayer(m_overlayWindow, screen);
         }
-        m_backend.setIdleIntervalMs(2000);
+        m_backend.setIdleIntervalMs(5000);
+        m_backend.setVitalsActive(m_currentTab == 5);
+        m_backend.setControlsActive(m_currentTab == 0 || m_currentTab == 6);
     }
 
     Q_INVOKABLE void openOverlay()
@@ -215,7 +248,14 @@ public:
         }
         m_overlayWindow->raise();
         m_backend.setActive(true);
-        m_backend.refreshWindows();
+        if (m_currentTab == 1 || m_currentTab == 2) {
+            m_backend.laptopEnsureReady();
+            m_backend.dismissSystemKeyboard();
+        } else if (m_currentTab == 3 && m_backend.installedApps().isEmpty()) {
+            m_backend.refreshApps();
+        } else if (m_currentTab == 4) {
+            m_backend.refreshWindows();
+        }
         if (!m_overlayOpen) {
             m_overlayOpen = true;
             Q_EMIT overlayOpenChanged();
@@ -224,6 +264,7 @@ public:
 
     Q_INVOKABLE void closeOverlay()
     {
+        m_backend.laptopReleaseAll();
         m_backend.setActive(false);
         if (!m_overlayOpen) {
             if (m_overlayWindow && m_overlayWindow->isVisible()) {
@@ -256,6 +297,7 @@ public Q_SLOTS:
     void open() { openOverlay(); }
     void close() { closeOverlay(); }
     void toggle() { toggleOverlay(); }
+    void setTab(int tab) { setCurrentTab(tab); }
     void updateWindowList(const QString &json) { m_backend.setWindowListJson(json); }
     void reloadTheme() { m_backend.reloadTheme(); }
 

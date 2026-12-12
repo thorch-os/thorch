@@ -491,6 +491,88 @@ Canvas {
             ctx.arc(12, 13, 3.2, 0, Math.PI * 2);
             ctx.stroke();
             break;
+        case "haptics":
+            // Center phone/device body with vibration waves on both sides
+            ctx.beginPath();
+            ctx.roundedRect(8.2, 4.5, 7.6, 15, 1.8, 1.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(5.4, 8.2);
+            ctx.lineTo(4.2, 10.1);
+            ctx.lineTo(5.4, 12);
+            ctx.lineTo(4.2, 13.9);
+            ctx.lineTo(5.4, 15.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(18.6, 8.2);
+            ctx.lineTo(19.8, 10.1);
+            ctx.lineTo(18.6, 12);
+            ctx.lineTo(19.8, 13.9);
+            ctx.lineTo(18.6, 15.8);
+            ctx.stroke();
+            break;
+        case "laptop":
+            // Clamshell laptop/trackpad+keyboard glyph
+            ctx.beginPath();
+            ctx.roundedRect(4, 4.2, 16, 10.5, 2, 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(2.5, 17.5);
+            ctx.lineTo(21.5, 17.5);
+            ctx.stroke();
+            ctx.fillRect(9.5, 15.2, 5, 1.6);
+            break;
+        case "swap-vertical":
+            ctx.beginPath();
+            ctx.moveTo(8, 19);
+            ctx.lineTo(8, 5);
+            ctx.lineTo(5, 8);
+            ctx.moveTo(8, 5);
+            ctx.lineTo(11, 8);
+            ctx.moveTo(16, 5);
+            ctx.lineTo(16, 19);
+            ctx.lineTo(13, 16);
+            ctx.moveTo(16, 19);
+            ctx.lineTo(19, 16);
+            ctx.stroke();
+            break;
+        case "trackpad":
+            // Precision glass trackpad with lower left/right click bar
+            ctx.beginPath();
+            ctx.roundedRect(3, 4.5, 18, 15, 2.8, 2.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(3, 15.2);
+            ctx.lineTo(21, 15.2);
+            ctx.moveTo(12, 15.2);
+            ctx.lineTo(12, 19.5);
+            ctx.stroke();
+            break;
+        case "battery":
+            ctx.beginPath();
+            ctx.roundedRect(2.5, 7, 17, 10, 2, 2);
+            ctx.stroke();
+            ctx.fillRect(20, 10, 1.8, 4);
+            ctx.fillRect(5, 9.4, 10, 5.2);
+            break;
+        case "memory":
+            ctx.beginPath();
+            ctx.roundedRect(5.5, 5.5, 13, 13, 2, 2);
+            ctx.stroke();
+            ctx.fillRect(9, 9, 6, 6);
+            for (let p = 8; p <= 16; p += 4) {
+                ctx.beginPath();
+                ctx.moveTo(p, 2.5);
+                ctx.lineTo(p, 5.5);
+                ctx.moveTo(p, 18.5);
+                ctx.lineTo(p, 21.5);
+                ctx.moveTo(2.5, p);
+                ctx.lineTo(5.5, p);
+                ctx.moveTo(18.5, p);
+                ctx.lineTo(21.5, p);
+                ctx.stroke();
+            }
+            break;
         }
     }
 }

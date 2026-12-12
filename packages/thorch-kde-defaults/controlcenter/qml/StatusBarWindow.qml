@@ -28,13 +28,13 @@ Window {
     width: 620
     height: 28
     visible: false
-    color: "transparent"
+    color: barWindow.backend.surfaceCanvas
     title: "Thorch Status Bar"
     flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
 
     Rectangle {
         anchors.fill: parent
-        color: Qt.rgba(barWindow.backend.surfaceCanvas.r, barWindow.backend.surfaceCanvas.g, barWindow.backend.surfaceCanvas.b, 0.95)
+        color: barWindow.backend.surfaceCanvas
 
         Rectangle {
             anchors.left: parent.left
@@ -59,12 +59,15 @@ Window {
             onPositionChanged: function (mouse) {
                 if (pressed && !triggered && (mouse.y - startY) >= 10) {
                     triggered = true;
+                    barWindow.backend.hapticClick();
                     thorchShell.openOverlay();
                 }
             }
             onClicked: function (mouse) {
-                if (!triggered)
+                if (!triggered) {
+                    barWindow.backend.hapticClick();
                     thorchShell.toggleOverlay();
+                }
             }
         }
 
@@ -185,18 +188,10 @@ Window {
                 }
             }
 
-            // Right: Net rate + Wi-Fi + BT + Battery %
+            // Right: Wi-Fi + BT + Battery %
             Row {
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 8
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: barWindow.backend.netRateText
-                    color: barWindow.backend.textMuted
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                }
 
                 GlyphIcon {
                     anchors.verticalCenter: parent.verticalCenter

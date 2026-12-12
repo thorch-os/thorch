@@ -1,18 +1,99 @@
 From: Thorch contributors <jaewun@users.noreply.github.com>
-Subject: [PATCH] inputpanel: route virtual keyboard to configured output on creation and reset
+Subject: [PATCH] inputpanel: route virtual keyboard to configured output with cached config and exempt DSI-1 from 3F global swipe theft
 
 --- a/src/inputpanelv1window.cpp
 +++ b/src/inputpanelv1window.cpp
-@@ -19,6 +19,8 @@
+@@ -19,15 +19,101 @@
  #include "wayland_server.h"
  #include "workspace.h"
  
++#include <QCoreApplication>
 +#include <QFile>
++#include <QFileInfo>
++#include <QFileSystemWatcher>
++#include <QPointer>
 +
  namespace KWin
  {
  
-@@ -26,8 +28,11 @@
++namespace
++{
++class RuntimeVkbdOutputCache
++{
++public:
++    QString configured()
++    {
++        ensureInit();
++        return m_cached;
++    }
++
++private:
++    void ensureInit()
++    {
++        if (m_initialized) {
++            return;
++        }
++        m_initialized = true;
++        const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
++        if (runtimeDir.isEmpty()) {
++            return;
++        }
++        m_filePath = runtimeDir + QStringLiteral("/thorch-vkbd-output");
++        if (qApp) {
++            auto *watcher = new QFileSystemWatcher(qApp);
++            m_watcher = watcher;
++            watcher->addPath(runtimeDir);
++            QObject::connect(watcher, &QFileSystemWatcher::fileChanged, watcher, [this]() {
++                reload();
++            });
++            QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, watcher, [this]() {
++                reload();
++            });
++        }
++        reload();
++    }
++
++    void reload()
++    {
++        if (m_filePath.isEmpty()) {
++            return;
++        }
++        const QFileInfo fi(m_filePath);
++        if (m_watcher && fi.exists() && !m_watcher->files().contains(m_filePath)) {
++            m_watcher->addPath(m_filePath);
++        }
++        const qint64 mtime = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : -1;
++        const qint64 size = fi.exists() ? fi.size() : -1;
++        if (m_loaded && mtime == m_mtime && size == m_size) {
++            return;
++        }
++        m_loaded = true;
++        m_mtime = mtime;
++        m_size = size;
++        m_cached.clear();
++        QFile file(m_filePath);
++        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
++            m_cached = QString::fromUtf8(file.readAll()).trimmed();
++        }
++    }
++
++    bool m_initialized = false;
++    bool m_loaded = false;
++    qint64 m_mtime = -1;
++    qint64 m_size = -1;
++    QString m_filePath;
++    QString m_cached;
++    QPointer<QFileSystemWatcher> m_watcher;
++};
++
++QString cachedConfiguredVkbdOutput()
++{
++    static RuntimeVkbdOutputCache cache;
++    return cache.configured();
++}
++} // namespace
++
+ InputPanelV1Window::InputPanelV1Window(InputPanelSurfaceV1Interface *panelSurface)
      : WaylandWindow(panelSurface->surface())
      , m_panelSurface(panelSurface)
  {
@@ -26,25 +107,72 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
      setSkipSwitcher(true);
      setSkipPager(true);
      setSkipTaskbar(true);
-@@ -93,6 +96,35 @@
+@@ -43,7 +129,16 @@
+     connect(panelSurface, &InputPanelSurfaceV1Interface::aboutToBeDestroyed, this, &InputPanelV1Window::destroyWindow);
+ 
+     connect(workspace(), &Workspace::outputsChanged, this, &InputPanelV1Window::reposition);
+-    connect(kwinApp()->inputMethod(), &InputMethod::cursorRectangleChanged, this, &InputPanelV1Window::reposition);
++    connect(kwinApp()->inputMethod(), &InputMethod::cursorRectangleChanged, this, [this]() {
++        if (!isHidden()) {
++            reposition();
++        }
++    });
++    connect(kwinApp()->inputMethod(), &InputMethod::activeWindowChanged, this, [this]() {
++        if (!isHidden()) {
++            reposition();
++        }
++    });
+ 
+     m_rescalingTimer.setSingleShot(true);
+     m_rescalingTimer.setInterval(0);
+@@ -93,6 +188,64 @@
      }
  }
  
 +LogicalOutput *InputPanelV1Window::inputPanelOutput() const
 +{
-+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
-+    if (!runtimeDir.isEmpty()) {
-+        QFile file(runtimeDir + QStringLiteral("/thorch-vkbd-output"));
-+        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-+            const QString configured = QString::fromUtf8(file.readAll()).trimmed();
-+            if (configured.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) {
-+                return workspace()->activeOutput();
-+            }
-+            if (!configured.isEmpty()) {
-+                if (auto output = workspace()->findOutput(configured)) {
-+                    return output;
++    const auto resolveActiveOutput = [this]() -> LogicalOutput * {
++        Window *targetWindow = kwinApp()->inputMethod()->activeWindow();
++        if (!targetWindow && waylandServer()->seat()) {
++            targetWindow = waylandServer()->findWindow(waylandServer()->seat()->focusedTextInputSurface());
++        }
++        if (!targetWindow) {
++            targetWindow = workspace()->activeWindow();
++        }
++        if (targetWindow && targetWindow != this && targetWindow->output()) {
++            return targetWindow->output();
++        }
++        return workspace()->activeOutput();
++    };
++
++    const QString configured = cachedConfiguredVkbdOutput();
++    if (configured.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) {
++        return resolveActiveOutput();
++    }
++    if (configured.compare(QStringLiteral("opposite"), Qt::CaseInsensitive) == 0) {
++        LogicalOutput *active = resolveActiveOutput();
++        if (active) {
++            if (active->name() == QLatin1String("DSI-2")) {
++                if (auto *bottom = workspace()->findOutput(QStringLiteral("DSI-1"))) {
++                    return bottom;
++                }
++            } else if (active->name() == QLatin1String("DSI-1")) {
++                if (auto *top = workspace()->findOutput(QStringLiteral("DSI-2"))) {
++                    return top;
 +                }
 +            }
++            const auto outputs = workspace()->outputs();
++            for (LogicalOutput *candidate : outputs) {
++                if (candidate && candidate != active) {
++                    return candidate;
++                }
++            }
++        }
++        return active;
++    }
++    if (!configured.isEmpty()) {
++        if (auto output = workspace()->findOutput(configured)) {
++            return output;
 +        }
 +    }
 +    QByteArray outputName = qgetenv("THORCH_VIRTUAL_KEYBOARD_CONNECTOR");
@@ -62,7 +190,7 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
  void InputPanelV1Window::resetPosition()
  {
      Q_ASSERT(!isDeleted());
-@@ -104,12 +138,17 @@
+@@ -104,12 +257,17 @@
          // maliit creates a fullscreen overlay so use the input shape as the window geometry.
          m_windowGeometry = surface()->input().boundingRect();
  
@@ -83,7 +211,7 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
          }
  
          RectF geo = m_windowGeometry;
-@@ -118,7 +157,7 @@
+@@ -118,7 +276,7 @@
          if (geo.width() < availableArea.width()) {
              geo.moveHorizontalCenter(availableArea.horizontalCenter());
          } else { // otherwise align to be centred within the screen
@@ -92,6 +220,15 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
              geo.moveHorizontalCenter(outputArea.horizontalCenter());
          }
  
+@@ -180,7 +338,7 @@
+     m_panelSurface->disconnect(this);
+     m_panelSurface->surface()->disconnect(this);
+     disconnect(workspace(), &Workspace::outputsChanged, this, &InputPanelV1Window::reposition);
+-    disconnect(kwinApp()->inputMethod(), &InputMethod::cursorRectangleChanged, this, &InputPanelV1Window::reposition);
++    kwinApp()->inputMethod()->disconnect(this);
+ 
+     markAsDeleted();
+     Q_EMIT closed();
 --- a/src/inputpanelv1window.h
 +++ b/src/inputpanelv1window.h
 @@ -93,6 +93,7 @@
@@ -102,3 +239,16 @@ Subject: [PATCH] inputpanel: route virtual keyboard to configured output on crea
      void reposition();
      void handleMapped();
      void handleUnmapped();
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -1165,6 +1165,10 @@
+     }
+     bool touchDown(TouchDownEvent *event) override
+     {
++        if (auto *touchOutput = workspace()->outputAt(event->pos); touchOutput && touchOutput->name() == QLatin1String("DSI-1")) {
++            m_gestureCancelled = true;
++            return false;
++        }
+         if (m_gestureTaken) {
+             input()->shortcuts()->processSwipeCancel(DeviceType::Touchscreen);
+             m_gestureCancelled = true;

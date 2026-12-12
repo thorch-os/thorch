@@ -31,7 +31,10 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   Skip L23 Wait after PME on SM8550, RPMh sleep state opt-in for s2idle,
   suspend OPP fallback, endpoint-only D3cold veto, iommu-map cell devlinks,
   and full SM8550 PCIe GDSC collapse in suspend (complementing ROCKNIX `0123`).
-- **1050** Bottom touchscreen (`edt-ft5x06`) retain power in suspend.
+- **1050, 1311** Bottom touchscreen (`edt-ft5x06`) retain power in suspend, drop
+  unused MT slots via `INPUT_MT_DROP_UNUSED` + `input_mt_sync_frame()`, and
+  short-read `no-regmap-bulk-read` frames from `TD_STATUS` to prevent stuck
+  touches on 100 kHz `i2c_hub_3`.
 - **1051** `sm8550.dtsi` add lowest GPU OPP.
 - **1056..1059, 1109** LEDs & AudioReach s2idle
   Release shared MCU rail from `htr3212` across sleep, suspend `sc8280xp`

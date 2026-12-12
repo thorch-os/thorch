@@ -34,10 +34,20 @@ grep -Eq 'replaces=.*plasma-keyboard' <<<"${kbd_metadata}" ||
 for p in \
   0001-forward-sticky-modifier-chords.patch \
   0002-thorch-settings-layout-and-oled-style.patch \
-  0003-headless-compositor-and-layout-smoke-test.patch; do
+  0003-headless-compositor-and-layout-smoke-test.patch \
+  0004-native-lra-haptics-and-strength.patch; do
   [[ -f "${kbd_dir}/${p}" ]] || fail "missing keyboard patch: ${p}"
   grep -Fq "${p}" "${kbd_dir}/PKGBUILD" || fail "PKGBUILD does not apply ${p}"
 done
+patch4_sha="$(sha256sum "${kbd_dir}/0004-native-lra-haptics-and-strength.patch" | awk '{print $1}')"
+grep -Fq "${patch4_sha}" "${kbd_dir}/PKGBUILD" ||
+  fail "PKGBUILD sha256sums does not match 0004-native-lra-haptics-and-strength.patch"
+grep -Fq 'vibrationStrength' "${kbd_dir}/0004-native-lra-haptics-and-strength.patch" ||
+  fail "0004 patch does not expose vibrationStrength setting"
+grep -Fq 'qcom-hv-haptics' "${kbd_dir}/0004-native-lra-haptics-and-strength.patch" ||
+  fail "0004 patch does not wire native qcom-hv-haptics LRA support"
+grep -Fq 'FF_CONSTANT' "${kbd_dir}/0004-native-lra-haptics-and-strength.patch" ||
+  fail "0004 patch must drive qcom-hv-haptics via FF_CONSTANT"
 [[ ! -e "${kbd_dir}/0001-target-thorch-bottom-display.patch" ]] ||
   fail "obsolete display-routing patch should not be carried in thorch-plasma-keyboard"
 
@@ -87,5 +97,13 @@ PY
 
 grep -Fq 'Math.min(Screen.height, Screen.desktopAvailableHeight)' "${kbd_dir}/0002-thorch-settings-layout-and-oled-style.patch" ||
   fail "keyboard style does not clamp desktopAvailableHeight to Screen.height for stacked dual displays"
+grep -Fq 'Opposite of active screen' "${kbd_dir}/0002-thorch-settings-layout-and-oled-style.patch" ||
+  fail "keyboard KCM missing Opposite of active screen option"
+kwin_patch="${root}/packages/thorch-kwin/0001-input-panel-allow-configuring-output-by-env.patch"
+grep -Fq '"opposite"' "${kwin_patch}" ||
+  fail "thorch-kwin input panel patch missing opposite-of-active output routing"
+kwin_sha="$(sha256sum "${kwin_patch}" | awk '{print $1}')"
+grep -Fq "${kwin_sha}" "${root}/packages/thorch-kwin/PKGBUILD" ||
+  fail "thorch-kwin PKGBUILD sha256sums does not match 0001-input-panel-allow-configuring-output-by-env.patch"
 
 printf 'ok\n'

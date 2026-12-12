@@ -43,6 +43,8 @@ KCM.SimpleKCM {
     property int rgbStaticR: 0
     property int rgbStaticG: 128
     property int rgbStaticB: 255
+    property string hapticsClicks: "1"
+    property string hapticsStrength: "medium"
     property string pendingPerfProfile: "balanced"
     property string pendingCpuUnderclock: "small"
     property int pendingCpuMaxPolicy0: 2.016e+06
@@ -61,6 +63,8 @@ KCM.SimpleKCM {
     property int pendingRgbStaticR: 0
     property int pendingRgbStaticG: 128
     property int pendingRgbStaticB: 255
+    property string pendingHapticsClicks: "1"
+    property string pendingHapticsStrength: "medium"
     readonly property string controlCommand: "thorch-hardwarectl"
     readonly property string statusCommand: controlCommand + " status-json"
     readonly property string normalizedFanProfile: fanProfile === "auto" ? "moderate" : fanProfile
@@ -72,6 +76,7 @@ KCM.SimpleKCM {
     readonly property bool governorsDirty: pendingCpuGovernor !== cpuGovernor || pendingGpuGovernor !== gpuGovernor
     readonly property bool coolingDirty: pendingFanProfile !== normalizedFanProfile || pendingFanSensorMode !== fanSensorMode
     readonly property bool lightingDirty: pendingRgbMode !== rgbMode || pendingRgbBrightness !== rgbBrightness || pendingRgbStaticR !== rgbStaticR || pendingRgbStaticG !== rgbStaticG || pendingRgbStaticB !== rgbStaticB
+    readonly property bool hapticsDirty: pendingHapticsClicks !== hapticsClicks || pendingHapticsStrength !== hapticsStrength
     readonly property color previewColor: Qt.rgba(pendingRgbStaticR * pendingRgbBrightness / 65025, pendingRgbStaticG * pendingRgbBrightness / 65025, pendingRgbStaticB * pendingRgbBrightness / 65025, 1)
     readonly property string pendingRgbHex: "#" + hexByte(pendingRgbStaticR) + hexByte(pendingRgbStaticG) + hexByte(pendingRgbStaticB)
 
@@ -157,6 +162,8 @@ KCM.SimpleKCM {
         rgbStaticR = payload.rgb_static_r;
         rgbStaticG = payload.rgb_static_g;
         rgbStaticB = payload.rgb_static_b;
+        hapticsClicks = payload.haptics_clicks_enabled === false ? "0" : "1";
+        hapticsStrength = payload.haptics_strength || "medium";
         if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "clocks" || appliedSectionOnRefresh === "gpuClocks" || appliedSectionOnRefresh === "cpu" || appliedSectionOnRefresh === "governors")
             pendingPerfProfile = perfProfile;
 
@@ -190,6 +197,10 @@ KCM.SimpleKCM {
             pendingRgbStaticR = rgbStaticR;
             pendingRgbStaticG = rgbStaticG;
             pendingRgbStaticB = rgbStaticB;
+        }
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "haptics") {
+            pendingHapticsClicks = hapticsClicks;
+            pendingHapticsStrength = hapticsStrength;
         }
         preservePendingOnRefresh = false;
         appliedSectionOnRefresh = "";
@@ -248,6 +259,10 @@ KCM.SimpleKCM {
         runAction(controlCommand + " set rgb-state " + pendingRgbMode + " " + pendingRgbBrightness + " " + pendingRgbStaticR + " " + pendingRgbStaticG + " " + pendingRgbStaticB, qsTr("lighting"), "lighting");
     }
 
+    function saveHaptics() {
+        runAction(controlCommand + " set haptics-state " + (pendingHapticsClicks === "1" ? "on" : "off") + " " + pendingHapticsStrength, qsTr("haptics"), "haptics");
+    }
+
     function revertProfile() {
         pendingPerfProfile = perfProfile;
     }
@@ -288,6 +303,11 @@ KCM.SimpleKCM {
         pendingRgbStaticR = rgbStaticR;
         pendingRgbStaticG = rgbStaticG;
         pendingRgbStaticB = rgbStaticB;
+    }
+
+    function revertHaptics() {
+        pendingHapticsClicks = hapticsClicks;
+        pendingHapticsStrength = hapticsStrength;
     }
 
     title: qsTr("Thorch Hardware")
@@ -1176,6 +1196,100 @@ KCM.SimpleKCM {
                     icon.name: "dialog-ok-apply"
                     text: qsTr("Save")
                     onClicked: page.saveLighting()
+                }
+            }
+        }
+
+        Components.SectionBlock {
+            title: qsTr("Haptics")
+            description: qsTr("Crisp LRA click feedback for Bottom Shell controls, Laptop Trackpad, and Controller Mouse clicks. Keyboard tap vibration is configured in Keyboard Settings.")
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                font.bold: true
+                text: qsTr("Click feedback")
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width >= Kirigami.Units.gridUnit * 20 ? 2 : 1
+                columnSpacing: Kirigami.Units.smallSpacing
+                rowSpacing: Kirigami.Units.smallSpacing
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingHapticsClicks
+                    description: qsTr("Tactile click on taps & mouse clicks")
+                    optionValue: "1"
+                    text: qsTr("On")
+                    onClicked: page.pendingHapticsClicks = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingHapticsClicks
+                    description: qsTr("Disable click vibration")
+                    optionValue: "0"
+                    text: qsTr("Off")
+                    onClicked: page.pendingHapticsClicks = optionValue
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+                visible: page.pendingHapticsClicks === "1"
+
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    font.bold: true
+                    text: qsTr("Click strength")
+                }
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width >= Kirigami.Units.gridUnit * 28 ? 3 : 1
+                    columnSpacing: Kirigami.Units.smallSpacing
+                    rowSpacing: Kirigami.Units.smallSpacing
+
+                    Components.ChoiceButton {
+                        currentValue: page.pendingHapticsStrength
+                        description: qsTr("Subtle tap")
+                        optionValue: "light"
+                        text: qsTr("Light")
+                        onClicked: page.pendingHapticsStrength = optionValue
+                    }
+
+                    Components.ChoiceButton {
+                        currentValue: page.pendingHapticsStrength
+                        description: qsTr("Crisp click")
+                        optionValue: "medium"
+                        text: qsTr("Medium")
+                        onClicked: page.pendingHapticsStrength = optionValue
+                    }
+
+                    Components.ChoiceButton {
+                        currentValue: page.pendingHapticsStrength
+                        description: qsTr("Firm detent")
+                        optionValue: "strong"
+                        text: qsTr("Strong")
+                        onClicked: page.pendingHapticsStrength = optionValue
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+
+                QQC2.Button {
+                    enabled: page.hapticsDirty && !page.actionRunning
+                    text: qsTr("Revert")
+                    onClicked: page.revertHaptics()
+                }
+
+                QQC2.Button {
+                    enabled: page.hapticsDirty && !page.actionRunning
+                    icon.name: "dialog-ok-apply"
+                    text: qsTr("Save")
+                    onClicked: page.saveHaptics()
                 }
             }
         }

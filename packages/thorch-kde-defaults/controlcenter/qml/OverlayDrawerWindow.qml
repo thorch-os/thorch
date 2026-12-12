@@ -111,6 +111,7 @@ Window {
 
                         anchors.fill: parent
                         onClicked: {
+                            overlayWindow.backend.hapticClick();
                             overlayWindow.backend.windowAction("minimize-bottom");
                             thorchShell.closeOverlay();
                         }
@@ -163,21 +164,30 @@ Window {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: thorchShell.closeOverlay()
+                        onClicked: {
+                            overlayWindow.backend.hapticClick();
+                            thorchShell.closeOverlay();
+                        }
                     }
                 }
             }
 
-            ControlDashboard {
+            Loader {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                isOverlay: true
-                backend: overlayWindow.backend
-                currentTab: thorchShell.currentTab
-                onTabSelected: function (idx) {
-                    thorchShell.currentTab = idx;
+                active: overlayWindow.visible
+                sourceComponent: Component {
+                    ControlDashboard {
+                        isOverlay: true
+                        shellVisible: overlayWindow.panelOpen
+                        backend: overlayWindow.backend
+                        currentTab: thorchShell.currentTab
+                        onTabSelected: function (idx) {
+                            thorchShell.currentTab = idx;
+                        }
+                        onCloseRequested: thorchShell.closeOverlay()
+                    }
                 }
-                onCloseRequested: thorchShell.closeOverlay()
             }
         }
 

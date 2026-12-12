@@ -100,11 +100,38 @@ XDG_RUNTIME_DIR="${tmp}/wctl-rt" THORCH_WINDOWCTL_GENERATE_ONLY=1 "${windowctl_s
   fail "thorch-windowctl minimize-bottom generation failed"
 
 if command -v qmlscene6 >/dev/null 2>&1; then
-  qml_out="$(QT_QPA_PLATFORM=offscreen timeout 5 qmlscene6 "${kde_dir}/controlcenter/qml/RingGauge.qml" --quit 2>&1 || true)"
-  if printf '%s\n' "${qml_out}" | grep -Eiq 'file:.*:.*is not installed|module .* is not installed|SyntaxError|ReferenceError'; then
-    fail "RingGauge.qml load failure: ${qml_out}"
-  fi
+  for qml_file in GlyphIcon.qml LaptopInputView.qml VitalsView.qml SystemSettingsView.qml; do
+    qml_out="$(QT_QPA_PLATFORM=offscreen timeout 5 qmlscene6 "${kde_dir}/controlcenter/qml/${qml_file}" --quit 2>&1 || true)"
+    if printf '%s\n' "${qml_out}" | grep -Eiq 'file:.*:.*is not installed|module .* is not installed|SyntaxError|ReferenceError'; then
+      fail "${qml_file} load failure: ${qml_out}"
+    fi
+  done
 fi
+
+# Verify HapticEngine, VirtualInput, Laptop Keyboard+Trackpad tab, and haptics udev rule
+haptics_rule="${root}/packages/thorch-bsp/payload/usr/lib/udev/rules.d/90-thorch-haptics.rules"
+[[ -f "${haptics_rule}" ]] || fail "missing 90-thorch-haptics.rules"
+grep -Fq 'ATTRS{name}=="qcom-hv-haptics"' "${haptics_rule}" ||
+  fail "90-thorch-haptics.rules does not match qcom-hv-haptics"
+grep -Fq 'TAG+="uaccess"' "${haptics_rule}" ||
+  fail "90-thorch-haptics.rules does not grant uaccess to desktop session"
+
+for src_file in hapticengine.h hapticengine.cpp virtualinput.h virtualinput.cpp qml/LaptopInputView.qml qml/VitalsView.qml qml/SystemSettingsView.qml; do
+  [[ -f "${kde_dir}/controlcenter/${src_file}" ]] ||
+    fail "missing Bottom Shell file: ${src_file}"
+done
+grep -Fq 'qBound(0, tab, 6)' "${main_cpp}" ||
+  fail "ShellController::setCurrentTab must allow all 7 tabs (including Trackpad & Keyboard)"
+grep -Fq 'LaptopInputView' "${kde_dir}/controlcenter/qml/ControlDashboard.qml" ||
+  fail "ControlDashboard.qml does not embed LaptopInputView"
+grep -Fq 'VitalsView' "${kde_dir}/controlcenter/qml/ControlDashboard.qml" ||
+  fail "ControlDashboard.qml does not embed VitalsView"
+grep -Fq 'SystemSettingsView' "${kde_dir}/controlcenter/qml/ControlDashboard.qml" ||
+  fail "ControlDashboard.qml does not embed SystemSettingsView"
+grep -Fq 'toggleLaptopLayoutOrder' "${kde_dir}/controlcenter/qml/LaptopInputView.qml" ||
+  fail "LaptopInputView.qml does not expose configurable keyboard/trackpad layout flip"
+grep -Fq 'FF_CONSTANT' "${kde_dir}/controlcenter/hapticengine.cpp" ||
+  fail "HapticEngine must drive qcom-hv-haptics using FF_CONSTANT"
 
 # Verify thorch-themectl live theme, accent & wallpaper sync in isolated XDG_CONFIG_HOME
 theme_cfg="${tmp}/theme-cfg"

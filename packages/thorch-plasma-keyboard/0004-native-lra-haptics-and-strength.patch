@@ -1,0 +1,477 @@
+diff --git a/kcm/plasmakeyboardkcm.cpp b/kcm/plasmakeyboardkcm.cpp
+index 0f55821..49d54c8 100644
+--- a/kcm/plasmakeyboardkcm.cpp
++++ b/kcm/plasmakeyboardkcm.cpp
+@@ -29,6 +29,17 @@ QString normalizedPanelOutput(const QString &output)
+     return QStringLiteral("DSI-1");
+ }
+ 
++QString normalizedVibrationStrength(const QString &strength)
++{
++    if (strength.compare(QLatin1StringView("light"), Qt::CaseInsensitive) == 0) {
++        return QStringLiteral("light");
++    }
++    if (strength.compare(QLatin1StringView("strong"), Qt::CaseInsensitive) == 0) {
++        return QStringLiteral("strong");
++    }
++    return QStringLiteral("medium");
++}
++
+ void writeRuntimePanelOutput(const QString &output)
+ {
+     const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+@@ -97,6 +108,24 @@ void PlasmaKeyboardKcm::setVibrationEnabled(bool vibrationEnabled)
+     setNeedsSave(true);
+ }
+ 
++QString PlasmaKeyboardKcm::vibrationStrength() const
++{
++    return m_vibrationStrength;
++}
++
++void PlasmaKeyboardKcm::setVibrationStrength(const QString &vibrationStrength)
++{
++    const QString normalized = normalizedVibrationStrength(vibrationStrength);
++    if (normalized == m_vibrationStrength) {
++        return;
++    }
++
++    m_vibrationStrength = normalized;
++    Q_EMIT vibrationStrengthChanged();
++
++    setNeedsSave(true);
++}
++
+ QStringList PlasmaKeyboardKcm::enabledLocales() const
+ {
+     return m_enabledLocales;
+@@ -290,6 +319,7 @@ void PlasmaKeyboardKcm::load()
+ {
+     setSoundEnabled(PlasmaKeyboardSettings::self()->soundEnabled());
+     setVibrationEnabled(PlasmaKeyboardSettings::self()->vibrationEnabled());
++    setVibrationStrength(PlasmaKeyboardSettings::self()->vibrationStrength());
+ 
+     m_enabledLocales = PlasmaKeyboardSettings::self()->enabledLocales();
+     Q_EMIT enabledLocalesChanged();
+@@ -310,6 +340,7 @@ void PlasmaKeyboardKcm::save()
+ {
+     PlasmaKeyboardSettings::self()->setSoundEnabled(m_soundEnabled);
+     PlasmaKeyboardSettings::self()->setVibrationEnabled(m_vibrationEnabled);
++    PlasmaKeyboardSettings::self()->setVibrationStrength(m_vibrationStrength);
+     PlasmaKeyboardSettings::self()->setEnabledLocales(m_enabledLocales);
+     PlasmaKeyboardSettings::self()->setKeyboardNavigationEnabled(m_keyboardNavigationEnabled);
+     PlasmaKeyboardSettings::self()->setAutoCapitalizationEnabled(m_autoCapitalizationEnabled);
+diff --git a/kcm/plasmakeyboardkcm.h b/kcm/plasmakeyboardkcm.h
+index 191291c..0e25dae 100644
+--- a/kcm/plasmakeyboardkcm.h
++++ b/kcm/plasmakeyboardkcm.h
+@@ -16,6 +16,7 @@ class PlasmaKeyboardKcm : public KQuickManagedConfigModule
+     Q_OBJECT
+     Q_PROPERTY(bool soundEnabled READ soundEnabled WRITE setSoundEnabled NOTIFY soundEnabledChanged)
+     Q_PROPERTY(bool vibrationEnabled READ vibrationEnabled WRITE setVibrationEnabled NOTIFY vibrationEnabledChanged)
++    Q_PROPERTY(QString vibrationStrength READ vibrationStrength WRITE setVibrationStrength NOTIFY vibrationStrengthChanged)
+     Q_PROPERTY(QStringList enabledLocales READ enabledLocales NOTIFY enabledLocalesChanged)
+     Q_PROPERTY(bool keyboardNavigationEnabled READ keyboardNavigationEnabled WRITE setKeyboardNavigationEnabled NOTIFY keyboardNavigationEnabledChanged)
+     Q_PROPERTY(bool autoCapitalizationEnabled READ autoCapitalizationEnabled WRITE setAutoCapitalizationEnabled NOTIFY autoCapitalizationEnabledChanged)
+@@ -36,6 +37,9 @@ public:
+     bool vibrationEnabled() const;
+     void setVibrationEnabled(bool vibrationEnabled);
+ 
++    QString vibrationStrength() const;
++    void setVibrationStrength(const QString &vibrationStrength);
++
+     QStringList enabledLocales() const;
+ 
+     Q_INVOKABLE void enableLocale(const QString &locale);
+@@ -77,6 +81,7 @@ public Q_SLOTS:
+ Q_SIGNALS:
+     void soundEnabledChanged();
+     void vibrationEnabledChanged();
++    void vibrationStrengthChanged();
+     void enabledLocalesChanged();
+     void keyboardNavigationEnabledChanged();
+     void autoCapitalizationEnabledChanged();
+@@ -91,6 +96,7 @@ Q_SIGNALS:
+ private:
+     bool m_soundEnabled = false;
+     bool m_vibrationEnabled = true;
++    QString m_vibrationStrength = QStringLiteral("medium");
+     bool m_keyboardNavigationEnabled = false;
+     bool m_autoCapitalizationEnabled = true;
+     QString m_panelOutput = QStringLiteral("DSI-1");
+diff --git a/kcm/ui/main.qml b/kcm/ui/main.qml
+index 29c1732..6e3fa72 100644
+--- a/kcm/ui/main.qml
++++ b/kcm/ui/main.qml
+@@ -51,6 +51,16 @@ KCM.ScrollViewKCM {
+             }
+         }
+ 
++        QQC2.ComboBox {
++            id: vibrationStrength
++            Kirigami.FormData.label: i18n("Vibration strength:")
++            model: [i18n("Light"), i18n("Medium"), i18n("Strong")]
++            enabled: vibrationEnabled.checked
++            currentIndex: kcm.vibrationStrength === "light" ? 0 : kcm.vibrationStrength === "strong" ? 2 : 1
++
++            onActivated: kcm.vibrationStrength = ["light", "medium", "strong"][currentIndex]
++        }
++
+         QQC2.CheckBox {
+             id: keyboardNavigationEnabled
+             Kirigami.FormData.label: i18n("General:")
+diff --git a/src/plasmakeyboardsettings.kcfg b/src/plasmakeyboardsettings.kcfg
+index bd94adb..43edc60 100644
+--- a/src/plasmakeyboardsettings.kcfg
++++ b/src/plasmakeyboardsettings.kcfg
+@@ -17,7 +17,11 @@
+             <default>true</default>
+         </entry>
+         <entry key="vibrationMs" type="Int">
+-            <default>10</default>
++            <default>12</default>
++        </entry>
++        <entry key="vibrationStrength" type="String">
++            <label>Key press haptic intensity ("light", "medium", or "strong").</label>
++            <default>medium</default>
+         </entry>
+         <entry key="enabledLocales" type="StringList">
+             <default></default>
+diff --git a/src/qmlplugin/BreezeKeyPanel.qml b/src/qmlplugin/BreezeKeyPanel.qml
+index 9021aa2..d9fbb21 100644
+--- a/src/qmlplugin/BreezeKeyPanel.qml
++++ b/src/qmlplugin/BreezeKeyPanel.qml
+@@ -103,7 +103,8 @@ KeyPanel {
+         target: root.control
+         function onPressedChanged() {
+             if (root.control.pressed && PlasmaKeyboardSettings.vibrationEnabled) {
+-                Vibration.vibrate(PlasmaKeyboardSettings.vibrationMs);
++                const emphasized = root.accent > 0 || (root.control && root.control.functionKey);
++                Vibration.vibrateKey(PlasmaKeyboardSettings.vibrationMs, emphasized);
+             }
+         }
+     }
+diff --git a/src/vibration.cpp b/src/vibration.cpp
+index 2b574bb..715fea8 100644
+--- a/src/vibration.cpp
++++ b/src/vibration.cpp
+@@ -1,28 +1,266 @@
+ // SPDX-FileCopyrightText: 2025 Devin Lin <devin@kde.org>
++// SPDX-FileCopyrightText: 2026 Thorch contributors
+ // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+ 
+ #include "vibration.h"
++#include "plasmakeyboardsettings.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <fstream>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++namespace
++{
++bool ffBitSupported(const unsigned char (&bits)[16], unsigned int code)
++{
++    const unsigned int idx = code / 8;
++    const unsigned int bit = code % 8;
++    return idx < sizeof(bits) && (bits[idx] & (1U << bit)) != 0;
++}
++
++double strengthFactor(const QString &strength)
++{
++    if (strength.compare(QLatin1StringView("light"), Qt::CaseInsensitive) == 0) {
++        return 0.56;
++    }
++    if (strength.compare(QLatin1StringView("strong"), Qt::CaseInsensitive) == 0) {
++        return 1.0;
++    }
++    return 0.78;
++}
++} // namespace
+ 
+ Vibration::Vibration(QObject *parent)
+     : QObject{parent}
+ {
+     qDBusRegisterMetaType<VibrationEvent>();
+     qDBusRegisterMetaType<VibrationEventList>();
++
++    if (const char *logEnv = std::getenv("THORCH_HAPTICS_TEST_LOG"); logEnv && logEnv[0] != '\0') {
++        m_testLogPath = logEnv;
++    }
++    m_lastDiscoverAttempt = std::chrono::steady_clock::now();
++    m_devicePath = discoverHapticsDevice();
++    if (!m_testLogPath.empty() || !m_devicePath.empty()) {
++        m_worker = std::thread(&Vibration::workerLoop, this);
++    }
++}
++
++Vibration::~Vibration()
++{
++    if (m_worker.joinable()) {
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_stop = true;
++        }
++        m_cv.notify_one();
++        m_worker.join();
++    }
++}
++
++std::string Vibration::discoverHapticsDevice()
++{
++    if (const char *overrideEnv = std::getenv("THORCH_HAPTICS_DEVICE"); overrideEnv && overrideEnv[0] != '\0') {
++        if (::access(overrideEnv, R_OK | W_OK) == 0) {
++            return overrideEnv;
++        }
++        return {};
++    }
++
++    static constexpr const char *kSymlink = "/dev/input/thorch-haptics";
++    if (::access(kSymlink, R_OK | W_OK) == 0) {
++        return kSymlink;
++    }
++
++    std::string fallback;
++    for (int i = 0; i < 64; ++i) {
++        const std::string namePath = "/sys/class/input/event" + std::to_string(i) + "/device/name";
++        std::ifstream f(namePath);
++        if (!f.is_open()) {
++            continue;
++        }
++        std::string name;
++        std::getline(f, name);
++        if (name.empty()) {
++            continue;
++        }
++        const std::string devPath = "/dev/input/event" + std::to_string(i);
++        if (::access(devPath.c_str(), R_OK | W_OK) != 0) {
++            continue;
++        }
++        if (name == "qcom-hv-haptics") {
++            return devPath;
++        }
++        if (fallback.empty() && name.find("haptics") != std::string::npos) {
++            fallback = devPath;
++        }
++    }
++    return fallback;
+ }
+ 
+ void Vibration::vibrate(int durationMs)
+ {
+-    // Only create interface when needed.
++    vibrateKey(durationMs, false);
++}
++
++void Vibration::vibrateKey(int durationMs, bool emphasized)
++{
++    const int baseMs = std::clamp(durationMs > 0 ? durationMs : 12, 6, 40);
++    const uint16_t pulseMs = static_cast<uint16_t>(std::clamp(emphasized ? baseMs + 3 : baseMs, 6, 45));
++
++    const double factor = strengthFactor(PlasmaKeyboardSettings::self()->vibrationStrength());
++    const double baseAmp = emphasized ? 0.90 : 0.72;
++    const double amplitude = std::clamp(baseAmp * factor, 0.25, 1.0);
++    const int16_t level = static_cast<int16_t>(std::clamp<int>(static_cast<int>(amplitude * 0x7fff), 0x1800, 0x7fff));
++
++    enqueuePulse(pulseMs, level, amplitude);
++}
++
++void Vibration::enqueuePulse(uint16_t durationMs, int16_t level, double amplitude)
++{
++    if (!m_worker.joinable()) {
++        const auto now = std::chrono::steady_clock::now();
++        if (m_testLogPath.empty() && (now - m_lastDiscoverAttempt) >= std::chrono::seconds(5)) {
++            m_lastDiscoverAttempt = now;
++            m_devicePath = discoverHapticsDevice();
++        }
++        if (!m_testLogPath.empty() || !m_devicePath.empty()) {
++            m_worker = std::thread(&Vibration::workerLoop, this);
++        }
++    }
++
++    if (m_worker.joinable()) {
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_pendingDurationMs = durationMs;
++            m_pendingLevel = level;
++            m_hasPending = true;
++        }
++        m_cv.notify_one();
++        return;
++    }
++
++    // Fallback to feedbackd D-Bus interface when no local evdev haptics node is accessible.
+     if (!m_interface) {
+         const auto objectPath = QStringLiteral("/org/sigxcpu/Feedback");
+         m_interface = new OrgSigxcpuFeedbackHapticInterface(QStringLiteral("org.sigxcpu.Feedback"), objectPath, QDBusConnection::sessionBus(), this);
+     }
+ 
+     const QString appId = QStringLiteral("org.kde.plasma.keyboard");
+-    const VibrationEvent event{1.0, static_cast<quint32>(durationMs)};
++    const VibrationEvent event{amplitude, static_cast<quint32>(durationMs)};
+     const VibrationEventList pattern = {event};
+-
+     m_interface->Vibrate(appId, pattern);
+ }
+ 
++void Vibration::workerLoop()
++{
++    bool capChecked = false;
++    bool useConstant = true;
++    bool hasProbeAttempt = false;
++    std::chrono::steady_clock::time_point lastProbe{};
++
++    for (;;) {
++        uint16_t durationMs = 12;
++        int16_t level = 0x4c00;
++        {
++            std::unique_lock<std::mutex> lock(m_mutex);
++            m_cv.wait(lock, [this] {
++                return m_stop || m_hasPending;
++            });
++            if (m_stop) {
++                return;
++            }
++            m_hasPending = false;
++            durationMs = m_pendingDurationMs;
++            level = m_pendingLevel;
++        }
++
++        if (!m_testLogPath.empty()) {
++            std::ofstream out(m_testLogPath, std::ios::app);
++            if (out.is_open()) {
++                out << "key " << durationMs << ' ' << level << '\n';
++            }
++            continue;
++        }
++
++        if (m_devicePath.empty()) {
++            const auto now = std::chrono::steady_clock::now();
++            if (hasProbeAttempt && (now - lastProbe) < std::chrono::seconds(5)) {
++                continue;
++            }
++            hasProbeAttempt = true;
++            lastProbe = now;
++            m_devicePath = discoverHapticsDevice();
++            capChecked = false;
++            if (m_devicePath.empty()) {
++                continue;
++            }
++        }
++
++        // Open, play, wait for pulse completion, erase, and close so we never
++        // occupy qcom-hv-haptics's single FF slot (max_effects == 1) while idle.
++        const int fd = ::open(m_devicePath.c_str(), O_RDWR | O_CLOEXEC);
++        if (fd < 0) {
++            m_devicePath.clear();
++            capChecked = false;
++            continue;
++        }
++
++        if (!capChecked) {
++            unsigned char ffBits[16] = {};
++            const bool gotBits = ::ioctl(fd, EVIOCGBIT(EV_FF, sizeof(ffBits)), ffBits) >= 0;
++            useConstant = !gotBits || ffBitSupported(ffBits, FF_CONSTANT);
++            const bool hasRumble = !gotBits || ffBitSupported(ffBits, FF_RUMBLE);
++            capChecked = true;
++            if (!useConstant && !hasRumble) {
++                ::close(fd);
++                m_devicePath.clear();
++                capChecked = false;
++                continue;
++            }
++        }
++
++        ff_effect eff{};
++        eff.id = -1;
++        eff.replay.length = durationMs;
++        eff.replay.delay = 0;
++
++        if (useConstant) {
++            eff.type = FF_CONSTANT;
++            eff.u.constant.level = level;
++        } else {
++            eff.type = FF_RUMBLE;
++            const uint16_t mag = static_cast<uint16_t>(std::min<int>(static_cast<int>(level) * 2, 0xffff));
++            eff.u.rumble.strong_magnitude = static_cast<uint16_t>(mag / 2);
++            eff.u.rumble.weak_magnitude = mag;
++        }
++
++        if (::ioctl(fd, EVIOCSFF, &eff) == 0) {
++            input_event play{};
++            play.type = EV_FF;
++            play.code = static_cast<uint16_t>(eff.id);
++            play.value = 1;
++            const ssize_t written = ::write(fd, &play, sizeof(play));
++            if (written == static_cast<ssize_t>(sizeof(play))) {
++                // Wait for the full pulse + closed-loop braking window before erasing
++                // so qcom-hv-haptics never hits HPWR_DISABLED mid-brake.
++                const auto totalWait = std::chrono::milliseconds(durationMs + 18);
++                std::unique_lock<std::mutex> lock(m_mutex);
++                m_cv.wait_for(lock, totalWait, [this] {
++                    return m_stop;
++                });
++            }
++
++            ::ioctl(fd, EVIOCRMFF, eff.id);
++        }
++        ::close(fd);
++    }
++}
++
+ #include "moc_vibration.cpp"
+diff --git a/src/vibration.h b/src/vibration.h
+index 71a3016..8b82487 100644
+--- a/src/vibration.h
++++ b/src/vibration.h
+@@ -1,4 +1,5 @@
+ // SPDX-FileCopyrightText: 2025 Devin Lin <devin@kde.org>
++// SPDX-FileCopyrightText: 2026 Thorch contributors
+ // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+ 
+ #pragma once
+@@ -7,6 +8,13 @@
+ #include <QObject>
+ #include <qqmlregistration.h>
+ 
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <mutex>
++#include <string>
++#include <thread>
++
+ #include "hapticinterface.h"
+ #include "vibrationevent.h"
+ 
+@@ -18,9 +26,25 @@ class Vibration : public QObject
+ 
+ public:
+     explicit Vibration(QObject *parent = nullptr);
++    ~Vibration() override;
+ 
+     Q_INVOKABLE void vibrate(int durationMs);
++    Q_INVOKABLE void vibrateKey(int durationMs, bool emphasized);
+ 
+ private:
++    void enqueuePulse(uint16_t durationMs, int16_t level, double amplitude);
++    void workerLoop();
++    static std::string discoverHapticsDevice();
++
+     OrgSigxcpuFeedbackHapticInterface *m_interface{nullptr};
++    std::string m_testLogPath;
++    std::string m_devicePath;
++    std::chrono::steady_clock::time_point m_lastDiscoverAttempt{};
++    std::mutex m_mutex;
++    std::condition_variable m_cv;
++    bool m_stop = false;
++    bool m_hasPending = false;
++    uint16_t m_pendingDurationMs = 12;
++    int16_t m_pendingLevel = 0x4c00;
++    std::thread m_worker;
+ };
