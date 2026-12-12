@@ -167,7 +167,11 @@ grep -Fq 'validate_selected_repo_versions' "${builder}" ||
 rm -rf "${srcinfo_fixture}"
 
 bad_manifest="$(mktemp)"
-path_fixture_parent="${root}/build"
+if [[ "${THORCH_BUILD_DIR:-}" = /* ]]; then
+  path_fixture_parent="${THORCH_BUILD_DIR}"
+else
+  path_fixture_parent="${root}/${THORCH_BUILD_DIR:-build}"
+fi
 install -d "${path_fixture_parent}"
 path_fixture="$(mktemp -d "${path_fixture_parent}/package-paths.XXXXXX")"
 trap 'rm -f "${bad_manifest}"; rm -rf "${path_fixture}"' EXIT
