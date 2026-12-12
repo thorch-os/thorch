@@ -13,7 +13,7 @@ fi
 source "${_snap_lib}"
 
 mkdir -p "${RUN_DIR}"
-rm -f "${RUN_DIR}/last-snapshot-id" "${RUN_DIR}/last-tx-reboot-trigger"
+rm -f "${RUN_DIR}/last-snapshot-id" "${RUN_DIR}/last-snapshot-low-space" "${RUN_DIR}/last-tx-reboot-trigger"
 
 targets="$(cat || true)"
 [[ -n "${targets}" ]] || exit 0
@@ -35,6 +35,7 @@ if [[ "${free_mib}" =~ ^[0-9]+$ ]]; then
   if (( free_mib < THORCH_SNAPSHOT_MIN_FREE_MIB )); then
     printf 'thorch-snapshots: skipping pre-update snapshot (%s MiB free < %s MiB minimum)\n' \
       "${free_mib}" "${THORCH_SNAPSHOT_MIN_FREE_MIB}" >&2
+    : > "${RUN_DIR}/last-snapshot-low-space"
     exit 0
   fi
   if (( free_mib < THORCH_SNAPSHOT_WARN_FREE_MIB )); then

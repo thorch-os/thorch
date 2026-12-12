@@ -51,16 +51,23 @@ jobs:
           }
           source config/thorch.conf
           work="$(mktemp -d)"
-          trap 'rm -rf "${work}"' EXIT
+          cleanup() {
+            if [[ -n "${GNUPGHOME:-}" && -d "${GNUPGHOME}" ]]; then
+              gpgconf --homedir "${GNUPGHOME}" --kill all >/dev/null 2>&1 || true
+            fi
+            rm -rf "${work}"
+          }
+          trap cleanup EXIT
 
           export GNUPGHOME="${work}/gnupg"
-          mkdir -p -m 0700 "${GNUPGHOME}"
+          install -d -m 0700 "${GNUPGHOME}"
           gpg --batch --quiet --import config/thorch-repo.gpg
 
           declare -a PROMOTE_REPOS=()
           declare -A PROMOTE_SRC=()
           declare -A PROMOTE_DST=()
           declare -A PROMOTE_STAGE=()
+          declare -A PROMOTE_GRACE_FILTER=()
 
           # Check if a frozen [thorch-base] exists on nightly so it promotes in lockstep.
           # Never swallow transport/auth errors from R2.
@@ -109,14 +116,23 @@ jobs:
                 echo "::error::${base}.sig and ${base}.tar.gz.sig bytes differ in ${src}"
                 exit 1
               }
-              gpg --batch --verify "${stage}/${base}.sig" "${stage}/${base}"
+              sig_status="$(gpg --batch --status-fd 1 --verify "${stage}/${base}.sig" "${stage}/${base}" 2>/dev/null)" || {
+                echo "::error::GPG verify failed for ${base} in ${src}"
+                exit 1
+              }
+              if ! grep -q '^\[GNUPG:\] GOODSIG ' <<<"${sig_status}" ||
+                 ! grep -q '^\[GNUPG:\] VALIDSIG ' <<<"${sig_status}" ||
+                 grep -Eq '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)' <<<"${sig_status}"; then
+                echo "::error::GPG signature invalid, revoked, or expired for ${base} in ${src}"
+                exit 1
+              }
             done
 
             # Verify staged public key matches committed config/thorch-repo.gpg
-            [[ -f "${stage}/thorch-repo.gpg" ]] && cmp -s "${stage}/thorch-repo.gpg" config/thorch-repo.gpg || {
+            if [[ ! -f "${stage}/thorch-repo.gpg" ]] || ! cmp -s "${stage}/thorch-repo.gpg" config/thorch-repo.gpg; then
               echo "::error::Missing or drifted thorch-repo.gpg in ${src}"
               exit 1
-            }
+            fi
 
             # Fetch current stable DB (if any) for anti-downgrade check; fail hard on R2 errors.
             if ! dst_listing="$(rclone lsf --max-depth 1 "${dst}" 2>&1)"; then
@@ -131,16 +147,39 @@ jobs:
               }
             fi
 
-            # Verify every %FILENAME% (basename only), %SHA256SUM%, GPG .sig,
-            # EVERY staged *.pkg.tar.* (including grace versions), and Arch vercmp anti-downgrade.
-            python3 - "${stage}" "${stage}/${repo_name}.db" "${cur_stable}/${repo_name}.db" <<'PY'
+            # Verify every %FILENAME% (basename only), %SHA256SUM%, strict GPG .sig
+            # (rejecting revoked/expired subkeys), EVERY staged *.pkg.tar.* (including
+            # grace versions), strict stage file allowlist, and Arch vercmp anti-downgrade.
+            grace_filter="${work}/grace-${repo_name}.filter"
+            : > "${grace_filter}"
+            PROMOTE_GRACE_FILTER["${repo_name}"]="${grace_filter}"
+            python3 - "${stage}" "${repo_name}" "${stage}/${repo_name}.db" "${cur_stable}/${repo_name}.db" "${grace_filter}" <<'PY'
           import hashlib, pathlib, re, subprocess, sys, tarfile
 
           stage = pathlib.Path(sys.argv[1])
-          new_db = pathlib.Path(sys.argv[2])
-          old_db = pathlib.Path(sys.argv[3])
+          repo_name = sys.argv[2]
+          new_db = pathlib.Path(sys.argv[3])
+          old_db = pathlib.Path(sys.argv[4])
+          grace_filter = pathlib.Path(sys.argv[5])
           fn_re = re.compile(r"^[A-Za-z0-9@._+:-]+\.pkg\.tar\.[A-Za-z0-9]+$")
           sha_re = re.compile(r"^[0-9a-f]{64}$")
+
+          def verify_gpg_strict(sig_path: pathlib.Path, payload_path: pathlib.Path) -> None:
+              res = subprocess.run(
+                  ["gpg", "--batch", "--status-fd", "1", "--verify", str(sig_path), str(payload_path)],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.DEVNULL,
+                  text=True,
+                  check=False,
+              )
+              out = res.stdout
+              if (
+                  res.returncode != 0
+                  or not re.search(r"(?m)^\[GNUPG:\] GOODSIG ", out)
+                  or not re.search(r"(?m)^\[GNUPG:\] VALIDSIG ", out)
+                  or re.search(r"(?m)^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)", out)
+              ):
+                  raise SystemExit(f"GPG signature verification failed (or key revoked/expired) for {payload_path.name}")
 
           def parse_evr(evr):
               if ":" in evr:
@@ -252,7 +291,7 @@ jobs:
                       digest.update(chunk)
               if digest.hexdigest() != sha:
                   raise SystemExit(f"SHA-256 mismatch for {fn}")
-              subprocess.run(["gpg", "--batch", "--verify", str(sig), str(pkg)], check=True)
+              verify_gpg_strict(sig, pkg)
               verified_fns.add(fn)
               if name in old_pkgs:
                   old_ver = old_pkgs[name][0]
@@ -270,8 +309,38 @@ jobs:
               sig = stage / f"{pkg.name}.sig"
               if not sig.is_file():
                   raise SystemExit(f"missing GPG signature for staged package: {pkg.name}")
-              subprocess.run(["gpg", "--batch", "--verify", str(sig), str(pkg)], check=True)
-          print(f"Verified {len(new_pkgs)} active packages (+ all staged grace packages) in {new_db.name}")
+              verify_gpg_strict(sig, pkg)
+              verified_fns.add(pkg.name)
+
+          # Strict stage allowlist: reject any stray files, subdirectories, or orphan .sig files
+          allowed = {
+              f"{repo_name}.db",
+              f"{repo_name}.db.sig",
+              f"{repo_name}.db.tar.gz",
+              f"{repo_name}.db.tar.gz.sig",
+              f"{repo_name}.files",
+              f"{repo_name}.files.sig",
+              f"{repo_name}.files.tar.gz",
+              f"{repo_name}.files.tar.gz.sig",
+              "thorch-repo.gpg",
+          }
+          for fn in verified_fns:
+              allowed.add(fn)
+              allowed.add(f"{fn}.sig")
+          for entry in sorted(stage.iterdir()):
+              if not entry.is_file() or entry.is_symlink() or entry.name not in allowed:
+                  raise SystemExit(f"refusing unverified/stray entry in stage {repo_name}: {entry.name!r}")
+
+          # For thorch-base, retain 1 previous generation of stable packages during Phase 3 sync
+          if repo_name == "thorch-base" and old_pkgs:
+              rules = []
+              for _, (_, old_fn, _) in sorted(old_pkgs.items()):
+                  if fn_re.fullmatch(old_fn) and old_fn not in verified_fns:
+                      rules.append(f"- /{old_fn}\n")
+                      rules.append(f"- /{old_fn}.sig\n")
+              grace_filter.write_text("".join(rules), encoding="utf-8")
+
+          print(f"Verified {len(new_pkgs)} active packages (+ {len(verified_fns) - len(new_pkgs)} grace packages) in {new_db.name}")
           PY
           done
 
@@ -295,9 +364,13 @@ jobs:
               "${PROMOTE_STAGE[${repo_name}]}" "${PROMOTE_DST[${repo_name}]}"
           done
 
-          # Phase 3: Prune superseded files across ALL repos last
+          # Phase 3: Prune superseded files across ALL repos last (preserving 1 grace gen for thorch-base)
           for repo_name in "${PROMOTE_REPOS[@]}"; do
-            rclone sync -L --checksum --exclude '*.old*' --exclude '*.lck' \
+            sync_args=(-L --checksum --exclude '*.old*' --exclude '*.lck')
+            if [[ -s "${PROMOTE_GRACE_FILTER[${repo_name}]}" ]]; then
+              sync_args+=(--filter-from "${PROMOTE_GRACE_FILTER[${repo_name}]}")
+            fi
+            rclone sync "${sync_args[@]}" \
               "${PROMOTE_STAGE[${repo_name}]}" "${PROMOTE_DST[${repo_name}]}"
           done
 

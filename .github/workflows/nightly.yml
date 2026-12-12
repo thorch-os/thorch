@@ -56,6 +56,8 @@ jobs:
       packages: read
     outputs:
       changed: ${{ steps.changes.outputs.changed }}
+      tag: ${{ steps.meta.outputs.tag }}
+      manifest_asset: ${{ steps.changes.outputs.manifest_asset }}
     env:
       # ARM64 image published by Builder Image run 29935184834. Update this digest only
       # after the replacement builder workflow reports and verifies its digest.
@@ -323,20 +325,31 @@ jobs:
           notes="${{ steps.package.outputs.notes }}"
           asset="${{ steps.package.outputs.asset }}"
           checksum="${{ steps.package.outputs.checksum }}"
-          manifest="${{ steps.manifest.outputs.path }}"
 
+          # Upload image + checksum now; the .build-manifest cursor is uploaded by
+          # finalize-manifest AFTER publish-ota succeeds so a failed OTA run is
+          # automatically retried on the next scheduled nightly.
           if gh release view "${tag}" >/dev/null 2>&1; then
             git tag --force "${tag}" "${GITHUB_SHA}"
             git push --force origin "refs/tags/${tag}"
-            gh release upload "${tag}" "${asset}" "${checksum}" "${manifest}" --clobber
+            gh release upload "${tag}" "${asset}" "${checksum}" --clobber
             gh release edit "${tag}" --title "${title}" --notes-file "${notes}" --prerelease
           else
-            gh release create "${tag}" "${asset}" "${checksum}" "${manifest}" \
+            gh release create "${tag}" "${asset}" "${checksum}" \
               --title "${title}" \
               --notes-file "${notes}" \
               --target "${GITHUB_SHA}" \
               --prerelease
           fi
+
+      - name: Upload build manifest cursor artifact
+        if: ${{ steps.changes.outputs.changed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thorch-nightly-manifest
+          path: ${{ steps.manifest.outputs.path }}
+          retention-days: 3
+          if-no-files-found: error
 
   publish-ota:
     name: Publish Nightly OTA Repository
@@ -473,3 +486,33 @@ jobs:
               THORCH_REPO_GPG_PASSPHRASE_FILE="${pass_file}" \
                 ./scripts/publish-repo.sh "${pub_args[@]}"
             '
+
+  finalize-manifest:
+    name: Record Published Nightly Manifest
+    needs: [build, publish-ota]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      needs.build.outputs.changed == 'true' &&
+      (needs.publish-ota.result == 'success' || needs.publish-ota.result == 'skipped') &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish_release)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download build manifest cursor artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: thorch-nightly-manifest
+          path: output/nightly
+
+      - name: Upload nightly manifest cursor to prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          MANIFEST_ASSET: ${{ needs.build.outputs.manifest_asset }}
+        run: |
+          set -euo pipefail
+          gh release upload "${TAG}" "output/nightly/${MANIFEST_ASSET}" \
+            --repo "${GITHUB_REPOSITORY}" --clobber

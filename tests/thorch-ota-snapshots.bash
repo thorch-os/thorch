@@ -186,5 +186,66 @@ grep -q 'thorch_test_cmdline=old' "${boot3}/loader/entries/thorch.conf" ||
   fail "rollback failed to restore kernel-cmdline-only change"
 [[ -f "${boot3}/loader/entries/thorch-previous.conf" ]] ||
   fail "rollback staging did not preserve thorch-previous.conf"
+[[ -f "${run3}/rollback-pending" ]] ||
+  fail "rollback did not write /run/thorch/rollback-pending sentinel for unprivileged callers"
+
+# Test 6: Unprivileged rollback_pending fallback via /run/thorch/rollback-pending
+unpriv_status="$(
+  THORCH_SNAP_LIB="${snap_lib}" \
+  THORCH_SNAP_DIR="${snaps3}" \
+  THORCH_RUN_DIR="${run3}" \
+  THORCH_SNAP_TEST_SUPPORTED=1 \
+  THORCH_ROOT_MOUNT="${tmp}/not-a-btrfs-mount" \
+    "${snap_cli}" status --json
+)"
+[[ "$(jq -r '.rollback_pending' <<<"${unpriv_status}")" == "true" ]] ||
+  fail "unprivileged status did not detect rollback_pending via runtime sentinel: ${unpriv_status}"
+
+# Test 7: snap_prune retention (keep=2 + newest_kernel + newest_good_update excluding pre_rollback)
+prune_snaps="${tmp}/prune-snaps"
+prune_run="${tmp}/prune-run"
+mkdir -p "${prune_snaps}" "${prune_run}"
+write_snap_meta() {
+  local id="$1" ok="$2" kern="$3" prerb="$4"
+  mkdir -p "${prune_snaps}/${id}"
+  jq -n --arg id "${id}" --argjson ok "${ok}" --argjson kern "${kern}" --argjson prerb "${prerb}" \
+    '{id:$id, created:"2026-12-12T00:00:00Z", transaction_ok:$ok, pre_rollback:$prerb, kernel_in_transaction:$kern, kernel_pkg:"", targets_head:[], targets_count:0}' \
+    > "${prune_snaps}/${id}/info.json"
+}
+# 0001: old disposable; 0002: newest kernel; 0003: newest good update; 0004: pre-rollback; 0005: failed tx
+write_snap_meta 0001 true false false
+write_snap_meta 0002 true true false
+write_snap_meta 0003 true false false
+write_snap_meta 0004 true false true
+write_snap_meta 0005 false false false
+
+(
+  export THORCH_SNAP_DIR="${prune_snaps}"
+  export THORCH_RUN_DIR="${prune_run}"
+  export THORCH_ROOT_MOUNT="${tmp}/not-btrfs"
+  # shellcheck source=../packages/thorch-snapshots/payload/usr/lib/thorch/snapshot-lib.sh
+  source "${snap_lib}"
+  THORCH_SNAPSHOT_KEEP=2
+  snap_prune "${prune_snaps}"
+)
+[[ ! -d "${prune_snaps}/0001" ]] || fail "snap_prune failed to delete disposable snapshot 0001"
+[[ -d "${prune_snaps}/0002" ]] || fail "snap_prune deleted newest kernel snapshot 0002"
+[[ -d "${prune_snaps}/0003" ]] || fail "snap_prune deleted newest good update snapshot 0003 (must exclude pre_rollback 0004)"
+[[ -d "${prune_snaps}/0004" && -d "${prune_snaps}/0005" ]] || fail "snap_prune deleted newest keep=2 snapshots 0004/0005"
+
+# Test 8: thorch-paccache-clean recovers from low-space skip (last-snapshot-low-space)
+paccache_bin="${root}/packages/thorch-snapshots/payload/usr/bin/thorch-paccache-clean"
+fake_cache="${tmp}/fake-cache"
+low_run="${tmp}/low-run"
+mkdir -p "${fake_cache}" "${low_run}"
+printf 'pkgdata\n' > "${fake_cache}/foo-1-1-aarch64.pkg.tar.zst"
+: > "${low_run}/last-snapshot-low-space"
+THORCH_SNAP_LIB="${snap_lib}" \
+THORCH_RUN_DIR="${low_run}" \
+THORCH_PACMAN_CACHE_DIR="${fake_cache}" \
+THORCH_SNAP_TEST_SUPPORTED=1 \
+  "${paccache_bin}"
+[[ ! -e "${fake_cache}/foo-1-1-aarch64.pkg.tar.zst" ]] ||
+  fail "thorch-paccache-clean did not clear cache on last-snapshot-low-space"
 
 printf 'thorch ota snapshots & rollback checks passed\n'

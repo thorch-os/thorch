@@ -11,10 +11,12 @@ if [[ "${EUID}" -eq 0 ]]; then
   STATE_DIR="/var/lib/thorch"
   ROOT_MOUNT="/"
   OTA_LOCK="/run/thorch/ota.lock"
+  ROLLBACK_LOCK="/run/thorch/rollback.lock"
   THORCH_SNAP_TEST_SUPPORTED=""
   THORCH_SNAP_TEST_MOUNTED_ID=""
   THORCH_SNAP_TEST_DEFAULT_ID=""
   THORCH_TEST_UNAME_R=""
+  THORCH_TEST_UNIT_RUNNING=""
 else
   SNAP_DIR="${THORCH_SNAP_DIR:-/.snapshots}"
   SNAP_CONF="${THORCH_SNAP_CONF:-/etc/thorch/snapshots.conf}"
@@ -23,6 +25,7 @@ else
   STATE_DIR="${THORCH_STATE_DIR:-/var/lib/thorch}"
   ROOT_MOUNT="${THORCH_ROOT_MOUNT:-/}"
   OTA_LOCK="${RUN_DIR}/ota.lock"
+  ROLLBACK_LOCK="${RUN_DIR}/rollback.lock"
 fi
 
 THORCH_SNAPSHOT_KEEP=5
@@ -111,7 +114,7 @@ snap_mounted_subvol_id() {
     printf '%s\n' "${THORCH_SNAP_TEST_MOUNTED_ID}"
     return 0
   fi
-  btrfs subvolume show "${ROOT_MOUNT}" 2>/dev/null |
+  { btrfs subvolume show "${ROOT_MOUNT}" 2>/dev/null || true; } |
     awk -F: '/Subvolume ID:/ { gsub(/[^0-9]/, "", $2); print $2; exit }'
 }
 
@@ -120,8 +123,18 @@ snap_default_subvol_id() {
     printf '%s\n' "${THORCH_SNAP_TEST_DEFAULT_ID}"
     return 0
   fi
-  btrfs subvolume get-default "${ROOT_MOUNT}" 2>/dev/null |
+  { btrfs subvolume get-default "${ROOT_MOUNT}" 2>/dev/null || true; } |
     awk '{ for (i = 1; i <= NF; i++) if ($i == "ID") { print $(i+1); exit } }'
+}
+
+snap_update_service_running() {
+  if [[ "${EUID}" -ne 0 && -n "${THORCH_TEST_UNIT_RUNNING:-}" ]]; then
+    [[ "${THORCH_TEST_UNIT_RUNNING}" == "1" ]]
+    return
+  fi
+  local st
+  st="$(systemctl is-active thorch-update.service 2>/dev/null || true)"
+  [[ "${st}" == "active" || "${st}" == "activating" || "${st}" == "deactivating" ]]
 }
 
 snap_rollback_pending() {
@@ -129,7 +142,13 @@ snap_rollback_pending() {
   thorch_snap_supported || return 1
   mounted_id="$(snap_mounted_subvol_id)"
   default_id="$(snap_default_subvol_id)"
-  [[ "${mounted_id}" =~ ^[0-9]+$ && "${default_id}" =~ ^[0-9]+$ && "${mounted_id}" != "${default_id}" ]]
+  if [[ "${mounted_id}" =~ ^[0-9]+$ && "${default_id}" =~ ^[0-9]+$ ]]; then
+    [[ "${mounted_id}" != "${default_id}" ]]
+    return
+  fi
+  # Unprivileged callers cannot read Btrfs subvol IDs (requires CAP_SYS_ADMIN);
+  # fall back to the root-owned tmpfs marker written by thorch-rollback on commit.
+  [[ -f "${RUN_DIR}/rollback-pending" ]]
 }
 
 snap_reboot_required() {
@@ -158,10 +177,10 @@ snap_delete_subvol_recursive() {
   if btrfs subvolume delete -R "${target}" >/dev/null 2>&1; then
     return 0
   fi
-  # Fallback for older btrfs-progs: compute nested paths relative to target's
-  # actual subvolume path and delete bottom-up.
-  local target_subpath nested rel candidate
-  target_subpath="$(btrfs subvolume show "${target}" 2>/dev/null | awk 'NR == 1 {print $1}')"
+  # Fallback for older btrfs-progs or read-only nested subvolumes: list all
+  # descendants (not -o, which only lists direct children) and delete bottom-up.
+  local target_subpath rel candidate
+  target_subpath="$(btrfs subvolume show "${target}" 2>/dev/null | sed -n '1p')"
   if [[ -n "${target_subpath}" ]]; then
     while IFS= read -r rel; do
       [[ -n "${rel}" ]] || continue
@@ -170,12 +189,15 @@ snap_delete_subvol_recursive() {
       btrfs property set -ts "${candidate}" ro false >/dev/null 2>&1 || true
       btrfs subvolume delete "${candidate}" >/dev/null 2>&1 || true
     done < <(
-      btrfs subvolume list -o "${target}" 2>/dev/null |
+      btrfs subvolume list "${target}" 2>/dev/null |
         awk -v pfx="${target_subpath}/" '{
-          path = $NF
-          if (index(path, pfx) == 1) {
-            rel = substr(path, length(pfx) + 1)
-            print length(rel), rel
+          idx = index($0, " path ")
+          if (idx > 0) {
+            path = substr($0, idx + 6)
+            if (index(path, pfx) == 1) {
+              rel = substr(path, length(pfx) + 1)
+              print length(rel), rel
+            }
           }
         }' |
         sort -rn |
@@ -234,74 +256,82 @@ snap_prune() {
   local -a ids=()
   local d base id newest_kernel="" newest_good_update="" keep_count=0
 
-  [[ "${keep}" =~ ^[0-9]+$ ]] || keep=5
-  (( keep >= 1 )) || keep=1
+  # Never prune snapshots or abandoned @rb-* roots while thorch-rollback is active.
+  # Uses a dedicated rollback.lock (NOT OTA_LOCK, which callers legitimately hold).
+  mkdir -p "${RUN_DIR}" 2>/dev/null || true
+  (
+    exec 8>"${ROLLBACK_LOCK}"
+    flock -n 8 || exit 0
 
-  shopt -s nullglob
-  for d in "${snaps_dir}"/*; do
-    [[ -d "${d}" && -f "${d}/info.json" ]] || continue
-    base="${d##*/}"
-    [[ "${base}" =~ ^[0-9]{4,}$ ]] || continue
-    ids+=("${base}")
-  done
-  shopt -u nullglob
+    [[ "${keep}" =~ ^[0-9]+$ ]] || keep=5
+    (( keep >= 1 )) || keep=1
 
-  if (( ${#ids[@]} > 0 )); then
-    mapfile -t ids < <(printf '%s\n' "${ids[@]}" | sort -rn)
-    for id in "${ids[@]}"; do
-      if [[ -z "${newest_kernel}" ]] &&
-         [[ "$(jq -r '.kernel_in_transaction // false' "${snaps_dir}/${id}/info.json" 2>/dev/null)" == "true" ]]; then
-        newest_kernel="${id}"
-      fi
-      if [[ -z "${newest_good_update}" ]] &&
-         [[ "$(jq -r '(.transaction_ok // false) and ((.pre_rollback // false) | not)' "${snaps_dir}/${id}/info.json" 2>/dev/null)" == "true" ]]; then
-        newest_good_update="${id}"
-      fi
+    shopt -s nullglob
+    for d in "${snaps_dir}"/*; do
+      [[ -d "${d}" && -f "${d}/info.json" ]] || continue
+      base="${d##*/}"
+      [[ "${base}" =~ ^[0-9]{4,}$ ]] || continue
+      ids+=("${base}")
     done
+    shopt -u nullglob
 
-    for id in "${ids[@]}"; do
-      if (( keep_count < keep )); then
-        keep_count=$((keep_count + 1))
-        continue
-      fi
-      if [[ -n "${newest_kernel}" && "${id}" == "${newest_kernel}" ]]; then
-        continue
-      fi
-      if [[ -n "${newest_good_update}" && "${id}" == "${newest_good_update}" ]]; then
-        continue
-      fi
-      if [[ -d "${snaps_dir}/${id}/snapshot" ]]; then
-        if ! snap_delete_subvol_recursive "${snaps_dir}/${id}/snapshot"; then
-          printf 'thorch-snapshots: warning: failed to delete snapshot %s; retaining metadata for retry\n' "${id}" >&2
+    if (( ${#ids[@]} > 0 )); then
+      mapfile -t ids < <(printf '%s\n' "${ids[@]}" | sort -rn)
+      for id in "${ids[@]}"; do
+        if [[ -z "${newest_kernel}" ]] &&
+           [[ "$(jq -r '.kernel_in_transaction // false' "${snaps_dir}/${id}/info.json" 2>/dev/null)" == "true" ]]; then
+          newest_kernel="${id}"
+        fi
+        if [[ -z "${newest_good_update}" ]] &&
+           [[ "$(jq -r '(.transaction_ok // false) and ((.pre_rollback // false) | not)' "${snaps_dir}/${id}/info.json" 2>/dev/null)" == "true" ]]; then
+          newest_good_update="${id}"
+        fi
+      done
+
+      for id in "${ids[@]}"; do
+        if (( keep_count < keep )); then
+          keep_count=$((keep_count + 1))
           continue
         fi
-      fi
-      rm -rf "${snaps_dir}/${id}"
-    done
-  fi
-
-  # Prune abandoned root subvolumes (@ or @rb-*) that are neither mounted nor default.
-  local mounted_id default_id top_mount root_dev sub_id sub_path
-  mounted_id="$(snap_mounted_subvol_id)"
-  default_id="$(snap_default_subvol_id)"
-  root_dev="$(snap_root_dev)"
-  if [[ -n "${root_dev}" && "${mounted_id}" =~ ^[0-9]+$ && "${default_id}" =~ ^[0-9]+$ ]]; then
-    top_mount="$(mktemp -d "${RUN_DIR}/prune-top.XXXXXX" 2>/dev/null || mktemp -d)"
-    if mount -o subvolid=5 "${root_dev}" "${top_mount}" 2>/dev/null; then
-      while read -r sub_id sub_path; do
-        # Only direct top-level root subvolumes (top level == 5, no '/'), never nested
-        # subvolumes (e.g. /var/lib/machines) inside a live rolled-back @rb-* root!
-        [[ "${sub_path}" != */* ]] || continue
-        case "${sub_path}" in
-          @|@rb-*)
-            if [[ "${sub_id}" != "${mounted_id}" && "${sub_id}" != "${default_id}" ]]; then
-              snap_delete_subvol_recursive "${top_mount}/${sub_path}" || true
-            fi
-            ;;
-        esac
-      done < <(btrfs subvolume list -t "${top_mount}" 2>/dev/null | awk 'NR > 2 && $3 == 5 && $4 !~ /\// {print $1, $4}')
-      umount "${top_mount}" >/dev/null 2>&1 || true
+        if [[ -n "${newest_kernel}" && "${id}" == "${newest_kernel}" ]]; then
+          continue
+        fi
+        if [[ -n "${newest_good_update}" && "${id}" == "${newest_good_update}" ]]; then
+          continue
+        fi
+        if [[ -d "${snaps_dir}/${id}/snapshot" ]]; then
+          if ! snap_delete_subvol_recursive "${snaps_dir}/${id}/snapshot"; then
+            printf 'thorch-snapshots: warning: failed to delete snapshot %s; retaining metadata for retry\n' "${id}" >&2
+            continue
+          fi
+        fi
+        rm -rf "${snaps_dir}/${id}"
+      done
     fi
-    rmdir "${top_mount}" 2>/dev/null || true
-  fi
+
+    # Prune abandoned root subvolumes (@ or @rb-*) that are neither mounted nor default.
+    local mounted_id default_id top_mount root_dev sub_id sub_path
+    mounted_id="$(snap_mounted_subvol_id)"
+    default_id="$(snap_default_subvol_id)"
+    root_dev="$(snap_root_dev)"
+    if [[ -n "${root_dev}" && "${mounted_id}" =~ ^[0-9]+$ && "${default_id}" =~ ^[0-9]+$ ]]; then
+      top_mount="$(mktemp -d "${RUN_DIR}/prune-top.XXXXXX" 2>/dev/null || mktemp -d)"
+      if mount -o subvolid=5 "${root_dev}" "${top_mount}" 2>/dev/null; then
+        while read -r sub_id sub_path; do
+          # Only direct top-level root subvolumes (top level == 5, no '/'), never nested
+          # subvolumes (e.g. /var/lib/machines) inside a live rolled-back @rb-* root!
+          [[ "${sub_path}" != */* ]] || continue
+          case "${sub_path}" in
+            @|@rb-*)
+              if [[ "${sub_id}" != "${mounted_id}" && "${sub_id}" != "${default_id}" ]]; then
+                snap_delete_subvol_recursive "${top_mount}/${sub_path}" || true
+              fi
+              ;;
+          esac
+        done < <(btrfs subvolume list -t "${top_mount}" 2>/dev/null | awk 'NR > 2 && $3 == 5 && $4 !~ /\// {print $1, $4}')
+        umount "${top_mount}" >/dev/null 2>&1 || true
+      fi
+      rmdir "${top_mount}" 2>/dev/null || true
+    fi
+  )
 }

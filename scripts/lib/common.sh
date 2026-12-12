@@ -605,6 +605,25 @@ thorch_pubkey_primary_fpr() {
   printf '%s\n' "${fpr}"
 }
 
+# Verify a detached GPG signature against an isolated GNUPGHOME, rejecting
+# revoked/expired signing keys (REVKEYSIG/EXPKEYSIG/EXPSIG/BADSIG/ERRSIG)
+# without rejecting unrelated expired sibling subkeys (KEYEXPIRED).
+thorch_gpg_verify_strict() {
+  local gnupg_home="$1" sig="$2" payload="$3"
+  local status_out=""
+
+  [[ -f "${sig}" && -f "${payload}" ]] || return 1
+  if ! status_out="$(GNUPGHOME="${gnupg_home}" gpg --batch --status-fd 1 --verify "${sig}" "${payload}" 2>/dev/null)"; then
+    return 1
+  fi
+  grep -q '^\[GNUPG:\] GOODSIG ' <<<"${status_out}" || return 1
+  grep -q '^\[GNUPG:\] VALIDSIG ' <<<"${status_out}" || return 1
+  if grep -Eq '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)' <<<"${status_out}"; then
+    return 1
+  fi
+  return 0
+}
+
 bootstrap_thorch_keyring_in_rootfs() {
   local rootfs="$1" machine="$2" root="${3:-$(repo_root)}"
   local pubkey fpr tmp_key="/tmp/thorch-bootstrap-key.gpg"

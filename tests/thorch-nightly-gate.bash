@@ -53,7 +53,6 @@ assert_case "non-publishable only" "${sha_a}" "${sha_b}" '{
     {"filename": ".github/workflows/ci.yml"},
     {"filename": ".github/workflows/promote-stable.yml"},
     {"filename": "scripts/ci.sh"},
-    {"filename": "scripts/publish-repo.sh"},
     {"filename": "scripts/audit-release.sh"},
     {"filename": "Dockerfile"},
     {"filename": ".gitignore"}
@@ -87,6 +86,12 @@ assert_case "build script change" "${sha_a}" "${sha_b}" '{
   "status": "ahead",
   "total_commits": 1,
   "files": [{"filename": "scripts/build-image.sh"}]
+}' "true" "publishable-changes"
+
+assert_case "publish-repo script change" "${sha_a}" "${sha_b}" '{
+  "status": "ahead",
+  "total_commits": 1,
+  "files": [{"filename": "scripts/publish-repo.sh"}]
 }' "true" "publishable-changes"
 
 # 5. Rename moving a file OUT of packages/ into docs/ -> build (previous_filename checked)

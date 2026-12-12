@@ -14,8 +14,9 @@ fi
 source "${_snap_lib}"
 
 thorch_snap_supported || exit 0
-# Only clear cache if thorch-snapshot-pre actually succeeded for this transaction.
-[[ -f "${RUN_DIR}/last-snapshot-id" ]] || exit 0
+# Clear cache when thorch-snapshot-pre succeeded OR skipped due to low space
+# (so low-space exhaustion cannot become sticky across repeated updates).
+[[ -f "${RUN_DIR}/last-snapshot-id" || -f "${RUN_DIR}/last-snapshot-low-space" ]] || exit 0
 [[ -d "${cache_dir}" ]] || exit 0
 
 shopt -s nullglob

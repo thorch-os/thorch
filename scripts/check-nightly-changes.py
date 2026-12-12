@@ -34,13 +34,12 @@ NON_PUBLISHABLE_EXACT = frozenset(
         # Nightly pulls the builder image by pinned digest in .github/workflows/nightly.yml,
         # so Dockerfile edits do not change nightly output until that digest is updated.
         "Dockerfile",
-        # Local/CI verification, audit, and publishing tooling that do not alter build outputs.
+        # Local/CI verification and audit tooling that do not alter nightly build/OTA outputs.
         "scripts/audit-release.sh",
         "scripts/check-nightly-changes.py",
         "scripts/check-thorch-image.sh",
         "scripts/ci.sh",
         "scripts/doctor.sh",
-        "scripts/publish-repo.sh",
         "scripts/snapshot-base.sh",
         "scripts/test-rust-components.sh",
         "scripts/write-image.sh",

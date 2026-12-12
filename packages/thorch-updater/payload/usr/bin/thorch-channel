@@ -78,8 +78,38 @@ usage() {
 usage:
   thorch-channel status [--json]
   thorch-channel set-channel <nightly|stable>
-  thorch-channel set-base <locked|rolling> [--yes]
+  thorch-channel set-base <locked|rolling> [--yes] [--force]
 EOF
+}
+
+MIN_VALID_EPOCH=1797040000
+MIN_BATTERY_PCT=15
+
+check_clock_and_battery() {
+  local force="$1" now_epoch ps type scope status cap
+  now_epoch="$(date -u +%s)"
+  if [[ "${now_epoch}" =~ ^[0-9]+$ ]] && (( now_epoch < MIN_VALID_EPOCH )); then
+    die "system clock appears unsynced ($(date -u -d "@${now_epoch}" +%Y-%m-%d 2>/dev/null || printf '%s' "${now_epoch}")); connect to Wi-Fi and wait for NTP time sync first"
+  fi
+  [[ "${force}" -eq 1 ]] && return 0
+  [[ -d /sys/class/power_supply ]] || return 0
+  shopt -s nullglob
+  for ps in /sys/class/power_supply/*; do
+    [[ -r "${ps}/type" && -r "${ps}/capacity" ]] || continue
+    type="$(tr -d '[:space:]' < "${ps}/type")"
+    [[ "${type}" == "Battery" ]] || continue
+    if [[ -r "${ps}/scope" ]]; then
+      scope="$(tr -d '[:space:]' < "${ps}/scope" 2>/dev/null || true)"
+      [[ "${scope}" == "Device" ]] && continue
+    fi
+    status="$(tr -d '[:space:]' < "${ps}/status" 2>/dev/null || true)"
+    cap="$(tr -d '[:space:]' < "${ps}/capacity" 2>/dev/null || true)"
+    if [[ "${status}" == "Discharging" && "${cap}" =~ ^[0-9]+$ ]] && (( cap < MIN_BATTERY_PCT )); then
+      shopt -u nullglob
+      die "battery is at ${cap}% and discharging (minimum ${MIN_BATTERY_PCT}%). Plug in a charger or pass --force."
+    fi
+  done
+  shopt -u nullglob
 }
 
 require_root() {
@@ -95,7 +125,15 @@ acquire_ota_lock() {
 
 guard_no_pending_rollback_or_update() {
   [[ -z "${OTA_ROOT}" ]] || return 0
-  if systemctl is-active --quiet thorch-update.service 2>/dev/null || [[ -e /var/lib/pacman/db.lck ]]; then
+  local unit_active=0
+  if declare -F snap_update_service_running >/dev/null 2>&1; then
+    snap_update_service_running && unit_active=1
+  else
+    local st
+    st="$(systemctl is-active thorch-update.service 2>/dev/null || true)"
+    [[ "${st}" == "active" || "${st}" == "activating" || "${st}" == "deactivating" ]] && unit_active=1
+  fi
+  if [[ "${unit_active}" -eq 1 || -e /var/lib/pacman/db.lck ]]; then
     die "an update is currently running; wait for it to finish first"
   fi
   if declare -F snap_rollback_pending >/dev/null 2>&1 && snap_rollback_pending; then
@@ -132,7 +170,10 @@ clear_stale_sync_dbs() {
     rm -f -- "${f}"
   done
   if [[ -z "${OTA_ROOT}" && -d /run/thorch/update-check-db/sync ]]; then
-    rm -rf /run/thorch/update-check-db/sync/*
+    (
+      exec 9>"${RUN_DIR:-/run/thorch}/update-check.lock"
+      flock -n 9 && rm -rf /run/thorch/update-check-db/sync/*
+    ) 2>/dev/null || true
   fi
   shopt -u nullglob
 }
@@ -264,14 +305,14 @@ case "${cmd}" in
 
   set-base)
     require_root
-    acquire_ota_lock
-    guard_no_pending_rollback_or_update
     new_mode="${1:-}"
     shift || true
     assume_yes=0
+    force=0
     for arg in "$@"; do
       case "${arg}" in
         --yes) assume_yes=1 ;;
+        --force) force=1 ;;
         *) die "unknown argument: ${arg}" ;;
       esac
     done
@@ -299,6 +340,13 @@ case "${cmd}" in
         y|Y) ;;
         *) printf 'Cancelled.\n'; exit 0 ;;
       esac
+    fi
+
+    acquire_ota_lock
+    guard_no_pending_rollback_or_update
+
+    if [[ "${new_mode}" == "locked" && -z "${OTA_ROOT}" ]]; then
+      check_clock_and_battery "${force}"
     fi
 
     if [[ "${new_mode}" == "locked" && -z "${SKIP_NET_CHECK}" ]]; then

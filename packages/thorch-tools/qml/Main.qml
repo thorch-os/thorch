@@ -47,6 +47,14 @@ ApplicationWindow {
     Shortcut {
         sequence: StandardKey.Cancel
         onActivated: {
+            if (win.pendingRollbackId.length > 0) {
+                win.pendingRollbackId = "";
+                return;
+            }
+            if (win.pendingSessionSwitch.length > 0) {
+                win.pendingSessionSwitch = "";
+                return;
+            }
             if (win.criticalOpRunning) {
                 return;
             }
@@ -2176,6 +2184,7 @@ ApplicationWindow {
                                             font.pixelSize: 10
                                             wrapMode: TextEdit.Wrap
                                             background: null
+                                            onTextChanged: cursorPosition = length
                                         }
                                     }
                                 }
@@ -2259,7 +2268,7 @@ ApplicationWindow {
 
                                                     Label {
                                                         Layout.fillWidth: true
-                                                        text: "#" + modelData.id + " · " + modelData.created + (modelData.kernel ? qsTr(" · Kernel") : "") + (modelData.pre_rollback ? qsTr(" · Pre-Rollback") : "")
+                                                        text: "#" + modelData.id + " · " + modelData.created + (modelData.kernel ? qsTr(" · Kernel") : "") + (modelData.pre_rollback ? qsTr(" · Pre-Rollback") : "") + (!modelData.ok ? qsTr(" · Incomplete Update") : "")
                                                         color: win.backend.textPrimary
                                                         font.pixelSize: 11
                                                         font.bold: true

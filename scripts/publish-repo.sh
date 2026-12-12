@@ -144,6 +144,7 @@ cleanup() {
     rm -f "${passphrase_tmp}"
   fi
   if [[ -n "${verify_gnupg}" ]]; then
+    gpgconf --homedir "${verify_gnupg}" --kill all >/dev/null 2>&1 || true
     rm -rf "${verify_gnupg}"
   fi
   if [[ -n "${live_meta_tmp}" ]]; then
@@ -196,8 +197,8 @@ sign_file() {
 verify_sig() {
   local payload="$1"
   [[ -f "${payload}.sig" ]] || die "missing signature: ${payload}.sig"
-  GNUPGHOME="${verify_gnupg}" gpg --batch --verify "${payload}.sig" "${payload}" >/dev/null 2>&1 || \
-    die "GPG signature verification failed for $(basename "${payload}")"
+  thorch_gpg_verify_strict "${verify_gnupg}" "${payload}.sig" "${payload}" || \
+    die "GPG signature verification failed (or signing subkey revoked/expired) for $(basename "${payload}")"
 }
 
 # Verify whether live remote metadata (.db, .files, .sig, pubkey) already matches
@@ -252,8 +253,8 @@ remote_metadata_is_current() {
       [[ -f "${meta_dir}/${base}.sig" && ! -L "${meta_dir}/${base}.sig" ]] || return 1
       [[ -f "${meta_dir}/${base}.tar.gz.sig" && ! -L "${meta_dir}/${base}.tar.gz.sig" ]] || return 1
       cmp -s "${meta_dir}/${base}.sig" "${meta_dir}/${base}.tar.gz.sig" || return 1
-      GNUPGHOME="${verify_gnupg}" gpg --batch --verify \
-        "${meta_dir}/${base}.sig" "${meta_dir}/${base}" >/dev/null 2>&1 || return 1
+      thorch_gpg_verify_strict "${verify_gnupg}" \
+        "${meta_dir}/${base}.sig" "${meta_dir}/${base}" || return 1
     fi
   done
 
@@ -396,12 +397,27 @@ stage_one_scope() {
     fi
   fi
 
-  # Security check (anti-signing-oracle): verify EVERY mirrored package against
-  # the committed public key AND verify its pkgname belongs to this manifest scope.
+  # Security check (anti-signing-oracle + strict allowlist): reject any stray
+  # files, subdirectories, or orphan .sig files mirrored from remote, and verify
+  # EVERY mirrored package against the committed public key + manifest scope.
   local -A live_by_id=()
   local -A live_versions=()
-  local f triple pname pver parch id
+  local f triple pname pver parch id entry_name
   shopt -s nullglob
+  for f in "${stage_dir}"/*; do
+    entry_name="$(basename "${f}")"
+    if [[ -d "${f}" || -L "${f}" ]]; then
+      die "[${repo_name}] refusing unexpected directory/symlink mirrored from live remote: ${entry_name}"
+    fi
+    if [[ "${entry_name}" == "thorch-repo.gpg" ]]; then
+      continue
+    elif [[ "${entry_name}" == *.pkg.tar.*.sig ]]; then
+      [[ -f "${f%.sig}" ]] || die "[${repo_name}] refusing orphan signature mirrored from live remote: ${entry_name}"
+      continue
+    elif [[ "${entry_name}" != *.pkg.tar.* ]]; then
+      die "[${repo_name}] refusing unexpected stray file mirrored from live remote: ${entry_name}"
+    fi
+  done
   for f in "${stage_dir}"/*.pkg.tar.*; do
     [[ "${f}" == *.sig ]] && continue
     triple="$(pkginfo_triple "${f}")"

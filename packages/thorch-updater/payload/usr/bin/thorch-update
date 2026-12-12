@@ -76,6 +76,10 @@ unit_running() {
     [[ "${TEST_UNIT_RUNNING}" == "1" ]]
     return
   fi
+  if declare -F snap_update_service_running >/dev/null 2>&1; then
+    snap_update_service_running
+    return
+  fi
   local st
   st="$(systemctl is-active "${UNIT}.service" 2>/dev/null || true)"
   [[ "${st}" == "active" || "${st}" == "activating" || "${st}" == "deactivating" ]]

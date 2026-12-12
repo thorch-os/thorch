@@ -104,10 +104,16 @@ case "${cmd}" in
           count: $count
         }'
     else
+      mounted_disp="${mounted_id:--}"
+      default_disp="${default_id:--}"
+      if [[ "${EUID}" -ne 0 && -z "${mounted_id}" && "${supported}" == "true" ]]; then
+        mounted_disp="(requires root)"
+        default_disp="(requires root)"
+      fi
       printf 'Supported:        %s (%s)\n' "${supported}" "${fstype}"
       printf 'Snapshots:        %s (keep %s)\n' "${count}" "${THORCH_SNAPSHOT_KEEP}"
-      printf 'Mounted subvolID: %s\n' "${mounted_id:--}"
-      printf 'Default subvolID: %s\n' "${default_id:--}"
+      printf 'Mounted subvolID: %s\n' "${mounted_disp}"
+      printf 'Default subvolID: %s\n' "${default_disp}"
       printf 'Rollback pending: %s\n' "${rollback_pending}"
       printf 'Reboot required:  %s\n' "${reboot_req}"
       printf 'Free space:       %s MiB\n' "${free_mib}"
@@ -123,7 +129,7 @@ case "${cmd}" in
     mkdir -p "${RUN_DIR}"
     exec 7>"${OTA_LOCK}"
     flock -n 7 || die "another OTA or snapshot operation is already in progress"
-    if systemctl is-active --quiet thorch-update.service 2>/dev/null || [[ -e /var/lib/pacman/db.lck ]]; then
+    if snap_update_service_running || [[ -e /var/lib/pacman/db.lck ]]; then
       die "a package update is currently running; wait for it to finish before pruning snapshots"
     fi
     snap_prune "${SNAP_DIR}"

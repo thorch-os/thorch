@@ -87,7 +87,13 @@ if [[ -n "${promote_channel}" ]]; then
   src="${THORCH_BASE_RCLONE_REMOTE%/}/snapshots/${snapshot_id}"
   dst="${THORCH_BASE_RCLONE_REMOTE%/}/${promote_channel}"
   tmp_verify="$(mktemp -d)"
-  trap 'rm -rf "${tmp_verify}"' EXIT
+  cleanup_promote() {
+    if [[ -d "${tmp_verify}/gnupg" ]]; then
+      gpgconf --homedir "${tmp_verify}/gnupg" --kill all >/dev/null 2>&1 || true
+    fi
+    rm -rf "${tmp_verify}"
+  }
+  trap cleanup_promote EXIT
 
   log "downloading & verifying immutable snapshot ${src} before promoting -> ${dst}"
   stage_promote="${tmp_verify}/stage"
@@ -97,7 +103,7 @@ if [[ -n "${promote_channel}" ]]; then
   pubkey="$(thorch_repo_pubkey_path "${root}")"
   [[ -f "${pubkey}" ]] || die "missing public key ${pubkey}"
   GNUPGHOME="${tmp_verify}/gnupg"
-  mkdir -p -m 0700 "${GNUPGHOME}"
+  install -d -m 0700 "${GNUPGHOME}"
   export GNUPGHOME
   gpg --batch --quiet --import "${pubkey}"
 
@@ -111,22 +117,71 @@ if [[ -n "${promote_channel}" ]]; then
       die "${base} and ${base}.tar.gz bytes differ in ${src}"
     cmp -s "${stage_promote}/${base}.sig" "${stage_promote}/${base}.tar.gz.sig" || \
       die "${base}.sig and ${base}.tar.gz.sig bytes differ in ${src}"
-    gpg --batch --verify "${stage_promote}/${base}.sig" "${stage_promote}/${base}" >/dev/null 2>&1 || \
-      die "snapshot ${snapshot_id} ${base} signature verification failed"
+    thorch_gpg_verify_strict "${GNUPGHOME}" "${stage_promote}/${base}.sig" "${stage_promote}/${base}" || \
+      die "snapshot ${snapshot_id} ${base} signature verification failed (or key revoked/expired)"
   done
 
-  [[ -f "${stage_promote}/thorch-repo.gpg" ]] && cmp -s "${stage_promote}/thorch-repo.gpg" "${pubkey}" || \
+  if [[ ! -f "${stage_promote}/thorch-repo.gpg" ]] || ! cmp -s "${stage_promote}/thorch-repo.gpg" "${pubkey}"; then
     die "snapshot ${snapshot_id} thorch-repo.gpg missing or drifted from ${pubkey}"
+  fi
 
-  # Verify every package referenced in thorch-base.db AND reject any extraneous
-  # unreferenced *.pkg.tar.* files in the snapshot directory.
-  python3 - "${stage_promote}" "${stage_promote}/thorch-base.db" <<'PY'
+  # Fetch existing live thorch-base.db (if present) so Phase 3 retains 1 grace generation
+  cur_dst_dir="${tmp_verify}/cur-dst"
+  mkdir -p "${cur_dst_dir}"
+  if ! dst_listing="$(rclone lsf --max-depth 1 "${dst}" 2>&1)"; then
+    die "failed querying ${dst}: ${dst_listing}"
+  fi
+  if grep -Fxq 'thorch-base.db' <<< "${dst_listing}"; then
+    rclone copy --include 'thorch-base.db' "${dst}" "${cur_dst_dir}"
+  fi
+  grace_filter="${tmp_verify}/grace.filter"
+  : > "${grace_filter}"
+
+  # Verify every package referenced in thorch-base.db (strict GPG status, SHA-256)
+  # AND reject any unreferenced/stray files, subdirectories, or orphan .sig files.
+  python3 - "${stage_promote}" "${stage_promote}/thorch-base.db" "${cur_dst_dir}/thorch-base.db" "${grace_filter}" <<'PY'
 import hashlib, pathlib, re, subprocess, sys, tarfile
 
 stage = pathlib.Path(sys.argv[1])
 db = pathlib.Path(sys.argv[2])
+old_db = pathlib.Path(sys.argv[3])
+grace_filter = pathlib.Path(sys.argv[4])
 fn_re = re.compile(r"^[A-Za-z0-9@._+:-]+\.pkg\.tar\.[A-Za-z0-9]+$")
 sha_re = re.compile(r"^[0-9a-f]{64}$")
+
+def verify_gpg_strict(sig_path: pathlib.Path, payload_path: pathlib.Path) -> None:
+    res = subprocess.run(
+        ["gpg", "--batch", "--status-fd", "1", "--verify", str(sig_path), str(payload_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    out = res.stdout
+    if (
+        res.returncode != 0
+        or not re.search(r"(?m)^\[GNUPG:\] GOODSIG ", out)
+        or not re.search(r"(?m)^\[GNUPG:\] VALIDSIG ", out)
+        or re.search(r"(?m)^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)", out)
+    ):
+        raise SystemExit(f"GPG signature verification failed (or key revoked/expired) for {payload_path.name}")
+
+def parse_db_fns(path: pathlib.Path) -> set[str]:
+    fns: set[str] = set()
+    if not path.is_file():
+        return fns
+    with tarfile.open(path, "r:*") as tf:
+        for m in tf.getmembers():
+            if not m.name.endswith("/desc"):
+                continue
+            text = tf.extractfile(m).read().decode("utf-8", errors="replace")
+            sec = None
+            for line in text.splitlines():
+                if line.startswith("%") and line.endswith("%"):
+                    sec = line.strip("%")
+                elif sec == "FILENAME" and line.strip():
+                    fns.add(line.strip())
+    return fns
 
 expected_fns = set()
 with tarfile.open(db, "r:*") as tf:
@@ -156,15 +211,36 @@ with tarfile.open(db, "r:*") as tf:
                 digest.update(chunk)
         if digest.hexdigest() != sha:
             raise SystemExit(f"SHA-256 mismatch for {fn}")
-        subprocess.run(["gpg", "--batch", "--verify", str(sig), str(pkg)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        verify_gpg_strict(sig, pkg)
         expected_fns.add(fn)
 if not expected_fns:
     raise SystemExit("thorch-base.db contains 0 packages")
-for pkg in sorted(stage.glob("*.pkg.tar.*")):
-    if pkg.name.endswith(".sig"):
-        continue
-    if pkg.name not in expected_fns:
-        raise SystemExit(f"unreferenced extraneous package in snapshot directory: {pkg.name}")
+
+allowed = {
+    "thorch-base.db",
+    "thorch-base.db.sig",
+    "thorch-base.db.tar.gz",
+    "thorch-base.db.tar.gz.sig",
+    "thorch-base.files",
+    "thorch-base.files.sig",
+    "thorch-base.files.tar.gz",
+    "thorch-base.files.tar.gz.sig",
+    "thorch-repo.gpg",
+}
+for fn in expected_fns:
+    allowed.add(fn)
+    allowed.add(f"{fn}.sig")
+for entry in sorted(stage.iterdir()):
+    if not entry.is_file() or entry.is_symlink() or entry.name not in allowed:
+        raise SystemExit(f"unreferenced/stray entry in snapshot directory: {entry.name!r}")
+
+old_fns = parse_db_fns(old_db)
+rules = []
+for old_fn in sorted(old_fns):
+    if fn_re.fullmatch(old_fn) and old_fn not in expected_fns:
+        rules.append(f"- /{old_fn}\n")
+        rules.append(f"- /{old_fn}.sig\n")
+grace_filter.write_text("".join(rules), encoding="utf-8")
 print(f"Verified {len(expected_fns)} packages in thorch-base snapshot")
 PY
 
@@ -180,7 +256,11 @@ PY
     --include 'thorch-repo.gpg' \
     --header-upload 'Cache-Control: no-cache, max-age=0, must-revalidate' \
     "${stage_promote}" "${dst}"
-  rclone sync -L --checksum --exclude '*.old*' --exclude '*.lck' "${stage_promote}" "${dst}"
+  sync_args=(-L --checksum --exclude '*.old*' --exclude '*.lck')
+  if [[ -s "${grace_filter}" ]]; then
+    sync_args+=(--filter-from "${grace_filter}")
+  fi
+  rclone sync "${sync_args[@]}" "${stage_promote}" "${dst}"
   log "promoted [thorch-base] snapshot ${snapshot_id} -> ${dst}"
   exit 0
 fi
@@ -221,6 +301,12 @@ tmp_work="$(mktemp -d)"
 chmod 0755 "${tmp_work}"
 passphrase_tmp=""
 cleanup() {
+  local gdir
+  for gdir in "${tmp_work}/alarm-gnupg" "${tmp_work}/verify-gnupg"; do
+    if [[ -d "${gdir}" ]]; then
+      gpgconf --homedir "${gdir}" --kill all >/dev/null 2>&1 || true
+    fi
+  done
   rm -rf "${tmp_work}"
   if [[ -n "${passphrase_tmp}" ]]; then
     rm -f "${passphrase_tmp}"
@@ -278,15 +364,29 @@ for raw in build_deps_path.read_text(encoding="utf-8").splitlines():
     if line and line not in thorch_pkgs and not line.startswith("thorch-") and line != "linux-thorch":
         extras.append(line)
 
-# 1. Union of installed packages across build roots (excluding Thorch packages)
+# 1. Collect all non-Thorch installed packages AND all installed %PROVIDES%
+#    (including Thorch packages' provides) so virtual deps already satisfied
+#    do not pull conflicting alternate providers.
 want = {}
 want_src = {}
 conflicts = []
+local_provides = set()
+
 for src in sources:
     local_dir = src / "var/lib/pacman/local"
+    if not local_dir.is_dir():
+        continue
     for entry in sorted(local_dir.iterdir()):
         if not entry.is_dir() or entry.name == "ALPM_DB_VERSION":
             continue
+        desc_path = entry / "desc"
+        if desc_path.is_file():
+            sec = None
+            for line in desc_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("%") and line.endswith("%"):
+                    sec = line.strip("%")
+                elif sec == "PROVIDES" and line.strip():
+                    local_provides.add(re.split(r"[<>=]", line.strip(), 1)[0])
         parts = entry.name.rsplit("-", 2)
         if len(parts) != 3:
             continue
@@ -307,6 +407,7 @@ if conflicts:
 by_name_ver = {}
 repo_latest = {}
 provides = {}
+pkg_provides = {}
 deps_map = {}
 
 for src in sources:
@@ -342,27 +443,38 @@ for src in sources:
                 by_name_ver.setdefault((name, ver), (repo, fn, sha))
                 repo_latest.setdefault(name, (ver, repo, fn, sha))
                 deps_map.setdefault(name, [re.split(r"[<>=]", d, 1)[0] for d in fields.get("DEPENDS", [])])
+                provs = [re.split(r"[<>=]", p, 1)[0] for p in fields.get("PROVIDES", [])]
+                pkg_provides.setdefault(name, provs)
                 provides.setdefault(name, name)
-                for prov in fields.get("PROVIDES", []):
-                    provides.setdefault(re.split(r"[<>=]", prov, 1)[0], name)
+                for p in provs:
+                    provides.setdefault(p, name)
 
 # 3. Expand transitive dependencies of extras + build dependencies
 explicit_extras = set(extras)
 queue = list(dict.fromkeys(extras))
 seen = set(want.keys()) | set(thorch_pkgs)
+satisfied = set(seen) | set(local_provides)
+for p in want:
+    satisfied.update(pkg_provides.get(p, ()))
 while queue:
     item = queue.pop(0)
+    if item in seen:
+        continue
+    if item in satisfied and item not in repo_latest:
+        continue
     pkg = item if item in repo_latest else provides.get(item)
     if not pkg or pkg not in repo_latest:
-        if item in explicit_extras and item not in thorch_pkgs:
+        if item in explicit_extras and item not in thorch_pkgs and item not in satisfied:
             sys.stderr.write(f"warning: extra/build package '{item}' not found in ALARM sync DBs; skipping\n")
         continue
     if pkg in seen or pkg in thorch_pkgs:
         continue
     seen.add(pkg)
+    satisfied.add(pkg)
+    satisfied.update(pkg_provides.get(pkg, ()))
     want[pkg] = repo_latest[pkg][0]
     for dep in deps_map.get(pkg, []):
-        if dep not in seen:
+        if dep not in satisfied:
             queue.append(dep)
 
 missing = []
@@ -396,7 +508,7 @@ for cand in \
   fi
 done
 [[ -n "${alarm_keyrings_dir}" ]] || die "unable to find archlinuxarm.gpg keyring directory for upstream signature verification"
-mkdir -p -m 0700 "${alarm_gnupg}"
+install -d -m 0700 "${alarm_gnupg}"
 pacman-key --gpgdir "${alarm_gnupg}" --init >/dev/null 2>&1
 pacman-key --gpgdir "${alarm_gnupg}" --populate-from "${alarm_keyrings_dir}" --populate archlinuxarm >/dev/null 2>&1 || \
   die "failed populating isolated archlinuxarm keyring from ${alarm_keyrings_dir}"
@@ -411,7 +523,8 @@ elif [[ -n "${THORCH_REPO_GPG_PASSPHRASE:-}" ]]; then
   gpg_sign_args+=(--passphrase-file "${passphrase_tmp}")
 fi
 
-mirror="${ALARM_MIRROR%/}/aarch64"
+read -r -a alarm_mirror_list <<< "${ALARM_MIRRORS:-${ALARM_MIRROR}}"
+(( ${#alarm_mirror_list[@]} > 0 )) || die "no ALARM mirrors configured"
 lock_lines="# thorch-base snapshot ${snapshot_id}"$'\n'
 pkg_files=()
 
@@ -422,21 +535,30 @@ while IFS=$'\t' read -r name ver repo fn sha; do
   dest="${stage_dir}/${fn}"
   tmp_dl="${tmp_work}/dl-${fn}"
   upstream_sig="${tmp_work}/sig-${fn}.sig"
-  url="${mirror}/${repo}/${fn}"
 
-  curl -fsSL --retry 3 -o "${tmp_dl}" "${url}" || die "failed downloading ${url}"
-  actual_sha="$(sha256sum "${tmp_dl}" | awk '{print $1}')"
-  [[ "${actual_sha}" == "${sha}" ]] || die "SHA-256 mismatch for ${fn}: got ${actual_sha}, expected ${sha}"
-
-  # Verify upstream ALARM signature with full trust & revocation checks BEFORE signing!
-  curl -fsSL --retry 3 -o "${upstream_sig}" "${url}.sig" || \
-    die "missing upstream ALARM signature for ${fn}"
-  gpg_status="$(GNUPGHOME="${alarm_gnupg}" gpg --batch --status-fd 1 --verify "${upstream_sig}" "${tmp_dl}" 2>/dev/null || true)"
-  if ! grep -q '^\[GNUPG:\] VALIDSIG ' <<<"${gpg_status}" ||
-     ! grep -Eq '^\[GNUPG:\] TRUST_(FULL|ULTIMATE)' <<<"${gpg_status}" ||
-     grep -Eq '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|BADSIG)' <<<"${gpg_status}"; then
-    die "upstream ALARM GPG signature/trust verification FAILED for ${fn}"
-  fi
+  fetched_ok=0
+  for mirror_base in "${alarm_mirror_list[@]}"; do
+    url="${mirror_base%/}/aarch64/${repo}/${fn}"
+    rm -f "${tmp_dl}" "${upstream_sig}"
+    curl -fsSL --retry 3 -o "${tmp_dl}" "${url}" || continue
+    actual_sha="$(sha256sum "${tmp_dl}" | awk '{print $1}')"
+    if [[ "${actual_sha}" != "${sha}" ]]; then
+      warn "SHA-256 mismatch from ${mirror_base} for ${fn} (trying next mirror)"
+      continue
+    fi
+    # Verify upstream ALARM signature with full trust & revocation checks BEFORE signing!
+    curl -fsSL --retry 3 -o "${upstream_sig}" "${url}.sig" || continue
+    gpg_status="$(GNUPGHOME="${alarm_gnupg}" gpg --batch --status-fd 1 --verify "${upstream_sig}" "${tmp_dl}" 2>/dev/null || true)"
+    if grep -q '^\[GNUPG:\] GOODSIG ' <<<"${gpg_status}" &&
+       grep -q '^\[GNUPG:\] VALIDSIG ' <<<"${gpg_status}" &&
+       grep -Eq '^\[GNUPG:\] TRUST_(FULL|ULTIMATE)' <<<"${gpg_status}" &&
+       ! grep -Eq '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG)' <<<"${gpg_status}"; then
+      fetched_ok=1
+      break
+    fi
+    warn "upstream ALARM GPG check failed from ${mirror_base} for ${fn} (trying next mirror)"
+  done
+  [[ "${fetched_ok}" -eq 1 ]] || die "failed downloading & verifying ${fn} from all ALARM mirrors (${alarm_mirror_list[*]})"
 
   mv -f "${tmp_dl}" "${dest}"
   rm -f "${upstream_sig}"
@@ -462,12 +584,12 @@ pubkey="$(thorch_repo_pubkey_path "${root}")"
 cp -f "${pubkey}" "${stage_dir}/thorch-repo.gpg"
 
 verify_gnupg="${tmp_work}/verify-gnupg"
-mkdir -p -m 0700 "${verify_gnupg}"
+install -d -m 0700 "${verify_gnupg}"
 GNUPGHOME="${verify_gnupg}" gpg --batch --quiet --import "${pubkey}"
-GNUPGHOME="${verify_gnupg}" gpg --batch --verify "${stage_dir}/thorch-base.db.tar.gz.sig" "${stage_dir}/thorch-base.db.tar.gz" >/dev/null 2>&1 || \
-  die "thorch-base.db.tar.gz signature self-check failed"
-GNUPGHOME="${verify_gnupg}" gpg --batch --verify "${stage_dir}/thorch-base.files.tar.gz.sig" "${stage_dir}/thorch-base.files.tar.gz" >/dev/null 2>&1 || \
-  die "thorch-base.files.tar.gz signature self-check failed"
+thorch_gpg_verify_strict "${verify_gnupg}" "${stage_dir}/thorch-base.db.tar.gz.sig" "${stage_dir}/thorch-base.db.tar.gz" || \
+  die "thorch-base.db.tar.gz signature self-check failed (or key revoked/expired)"
+thorch_gpg_verify_strict "${verify_gnupg}" "${stage_dir}/thorch-base.files.tar.gz.sig" "${stage_dir}/thorch-base.files.tar.gz" || \
+  die "thorch-base.files.tar.gz signature self-check failed (or key revoked/expired)"
 
 if [[ "${stamp}" -eq 1 ]]; then
   printf '%s' "${lock_lines}" > "${root}/packages/thorch-base-lock/thorch-base.lock"

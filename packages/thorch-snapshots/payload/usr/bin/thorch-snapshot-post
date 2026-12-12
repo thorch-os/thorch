@@ -16,7 +16,7 @@ mkdir -p "${RUN_DIR}"
 if [[ -f "${RUN_DIR}/last-tx-reboot-trigger" ]] || snap_reboot_required; then
   : > "${RUN_DIR}/reboot-required"
 fi
-rm -f "${RUN_DIR}/last-tx-reboot-trigger"
+rm -f "${RUN_DIR}/last-tx-reboot-trigger" "${RUN_DIR}/last-snapshot-low-space"
 
 thorch_snap_supported || exit 0
 

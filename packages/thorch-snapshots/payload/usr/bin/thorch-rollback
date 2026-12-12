@@ -93,16 +93,6 @@ fi
 
 [[ "${EUID}" -eq 0 || -n "${_test_root}" ]] || die "must run as root"
 
-mkdir -p "${RUN_DIR}"
-exec 7>"${OTA_LOCK}"
-flock -n 7 || die "another OTA, channel, or rollback operation is currently in progress"
-
-if [[ "${internal}" -eq 0 && -z "${_test_root}" ]]; then
-  if systemctl is-active --quiet thorch-update.service 2>/dev/null || [[ -e /var/lib/pacman/db.lck ]]; then
-    die "a package update is currently running; wait for it to finish before rolling back"
-  fi
-fi
-
 tmp_mounts=()
 tmp_dirs=()
 committed=0
@@ -253,6 +243,23 @@ if [[ "${assume_yes}" -ne 1 ]]; then
     *) printf 'Cancelled.\n'; exit 0 ;;
   esac
 fi
+
+# Acquire OTA_LOCK and ROLLBACK_LOCK ONLY after interactive confirmation so we
+# never block other OTA ops during TTY input and never race with snap_prune.
+mkdir -p "${RUN_DIR}"
+exec 7>"${OTA_LOCK}"
+flock -n 7 || die "another OTA, channel, or rollback operation is currently in progress"
+exec 8>"${ROLLBACK_LOCK}"
+flock -n 8 || die "another rollback or snapshot prune is currently in progress"
+
+if [[ "${internal}" -eq 0 && -z "${_test_root}" ]]; then
+  if snap_update_service_running || [[ -e /var/lib/pacman/db.lck ]]; then
+    die "a package update is currently running; wait for it to finish before rolling back"
+  fi
+fi
+
+# Re-validate target snapshot after acquiring locks
+[[ -d "${src}" && -f "${info}" ]] || die "snapshot ${target} is no longer available under ${SNAPS}"
 
 # 1. Take a pre-rollback snapshot of the current root so the user can roll
 #    forward again if desired (skipped gracefully if low space).
@@ -427,6 +434,8 @@ fi
 if [[ "${internal}" -eq 0 ]]; then
   mkdir -p "${RUN_DIR}"
   : > "${RUN_DIR}/reboot-required"
+  printf '%s\n' "${target}" > "${RUN_DIR}/rollback-pending"
+  chmod 0644 "${RUN_DIR}/rollback-pending" 2>/dev/null || true
 fi
 
 printf 'thorch-rollback: restored snapshot %s (%s). Reboot to boot into it.\n' "${target}" "${new_name}"

@@ -502,6 +502,7 @@ private:
     bool m_otaChannelBusy = false;
     bool m_otaSnapshotsRefreshing = false;
     int m_otaPollFailures = 0;
+    quint64 m_otaPollGeneration = 0;
     QPointer<QProcess> m_otaPollProc;
     QTimer m_otaPollTimer;
 };

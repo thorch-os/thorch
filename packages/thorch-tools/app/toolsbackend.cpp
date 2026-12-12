@@ -1686,21 +1686,34 @@ void ToolsBackend::pollOtaUpdateStatus()
     }
 
     auto *proc = new QProcess(this);
+    const quint64 gen = ++m_otaPollGeneration;
     m_otaPollProc = proc;
-    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, gen](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) {
             return;
         }
+        if (m_otaPollProc == proc) {
+            m_otaPollProc = nullptr;
+        }
         proc->deleteLater();
+        if (m_otaApplying || gen != m_otaPollGeneration) {
+            return;
+        }
         m_otaPollTimer.stop();
         m_otaUpdating = false;
         m_otaError = tr("Unable to poll update status (%1).").arg(proc->errorString());
         Q_EMIT otaChanged();
     });
-    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+    connect(proc, &QProcess::finished, this, [this, proc, gen](int exitCode, QProcess::ExitStatus exitStatus) {
         const QByteArray out = proc->readAllStandardOutput();
         const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        if (m_otaPollProc == proc) {
+            m_otaPollProc = nullptr;
+        }
         proc->deleteLater();
+        if (m_otaApplying || gen != m_otaPollGeneration) {
+            return;
+        }
         auto handlePollFailure = [this, exitCode, &err]() {
             ++m_otaPollFailures;
             if (exitCode == 126 || exitCode == 127 || m_otaPollFailures >= 3) {
@@ -1833,6 +1846,8 @@ void ToolsBackend::startOtaUpdate(bool force)
     m_otaError.clear();
     m_otaUpdateExitCode = -999;
     m_otaPollFailures = 0;
+    ++m_otaPollGeneration;
+    m_otaPollProc = nullptr;
     m_otaApplying = true;
     m_otaUpdating = true;
     m_otaPollTimer.stop();
