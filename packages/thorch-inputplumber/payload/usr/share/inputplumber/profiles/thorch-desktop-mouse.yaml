@@ -18,45 +18,48 @@ mapping:
           motion:
             speed_pps: 950
 
-  - name: Left Stick Up
+  # Left Stick: routed to InputPlumber's DBusDevice so thorch_magnetic_mouse drives
+  # smooth 120Hz inertial scrolling (immediate acceleration + progressive hold turbo + natural coast-down).
+  # D-Pad below remains mapped to keyboard arrows for discrete navigation.
+  - name: Left Stick Scroll Up
     source_event:
       gamepad:
         axis:
           name: LeftStick
           direction: up
-          deadzone: 0.30
+          deadzone: 0.18
     target_events:
-      - keyboard: KeyUp
+      - dbus: ui_up
 
-  - name: Left Stick Down
+  - name: Left Stick Scroll Down
     source_event:
       gamepad:
         axis:
           name: LeftStick
           direction: down
-          deadzone: 0.30
+          deadzone: 0.18
     target_events:
-      - keyboard: KeyDown
+      - dbus: ui_down
 
-  - name: Left Stick Left
+  - name: Left Stick Scroll Left
     source_event:
       gamepad:
         axis:
           name: LeftStick
           direction: left
-          deadzone: 0.30
+          deadzone: 0.32
     target_events:
-      - keyboard: KeyLeft
+      - dbus: ui_left
 
-  - name: Left Stick Right
+  - name: Left Stick Scroll Right
     source_event:
       gamepad:
         axis:
           name: LeftStick
           direction: right
-          deadzone: 0.30
+          deadzone: 0.32
     target_events:
-      - keyboard: KeyRight
+      - dbus: ui_right
 
   - name: L1 Scroll Up
     source_event:

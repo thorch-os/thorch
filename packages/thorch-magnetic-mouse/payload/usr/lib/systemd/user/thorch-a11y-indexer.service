@@ -1,0 +1,23 @@
+[Unit]
+Description=Thorch AT-SPI2 Spatial Indexer for Magnetic Controller Mouse
+PartOf=graphical-session.target
+Wants=at-spi-dbus-bus.service
+After=plasma-kwin_wayland.service at-spi-dbus-bus.service
+ConditionEnvironment=WAYLAND_DISPLAY
+StartLimitIntervalSec=60
+StartLimitBurst=12
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/thorch-a11y-indexer
+Restart=on-failure
+RestartSec=3s
+Slice=background-graphical.slice
+MemoryMax=128M
+OOMPolicy=continue
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+
+[Install]
+WantedBy=plasma-workspace.target

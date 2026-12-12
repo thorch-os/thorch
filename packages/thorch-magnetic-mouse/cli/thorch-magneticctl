@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+service="org.thorch.MagneticMouse"
+object="/MagneticMouse"
+iface="org.thorch.MagneticMouse"
+
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -z "${XDG_RUNTIME_DIR:-}" && -d "${runtime_dir}" ]]; then
+  export XDG_RUNTIME_DIR="${runtime_dir}"
+fi
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "${runtime_dir}/bus" ]]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=${runtime_dir}/bus"
+fi
+
+usage() {
+  cat >&2 <<'EOF'
+usage: thorch-magneticctl <command> [args...]
+
+Commands:
+  status                    Print live plugin status JSON
+  on | off | toggle         Enable/disable magnetic target assist
+  preset off|subtle|balanced|strong
+                            Apply and save a target-assist preset (default: balanced)
+  halo on|off               Toggle visual snap outline halo (default: off)
+  haptics on|off            Toggle LRA target-lock ticks (default: on)
+  clicks on|off             Toggle tactile LRA release click feedback (default: on)
+  stabilize on|off          Toggle anti-drift click stabilization (default: on)
+  portal on|off             Toggle dual-screen seam portal (default: on)
+  settle on|off             Toggle idle micro-settle onto nearby buttons (default: on)
+  scroll on|off             Toggle smooth inertial Left Stick scrolling (default: on)
+  scroll invert on|off      Toggle natural/inverted Left Stick scroll direction
+  scroll tune <speed> <accelTau> <decelTau>
+                            Tune scroll feel (defaults: 1.0 0.20 0.16)
+  tune <snapPx> <insideFriction> <approachPull> <centerPull> <cursorShapeFriction>
+                            Update magnetic physics live (defaults: 36 0.28 0.72 0.45 0.34)
+  jump up|down|left|right   Jump cursor to nearest clickable target in direction
+  reindex                   Force immediate AT-SPI2 re-index of hovered window
+  load | unload             Load/unload the KWin plugin via org.kde.KWin /Plugins
+EOF
+  exit 2
+}
+
+require_qdbus() {
+  if ! command -v qdbus6 >/dev/null 2>&1; then
+    printf 'thorch-magneticctl: qdbus6 not found in PATH\n' >&2
+    exit 1
+  fi
+}
+
+run_qdbus() {
+  require_qdbus
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 3s qdbus6 "$@"
+  else
+    qdbus6 "$@"
+  fi
+}
+
+call_dbus() {
+  local method="$1"
+  shift
+  local err_file
+  err_file="$(mktemp)"
+  local out=""
+  local rc=0
+  out="$(run_qdbus "${service}" "${object}" "${iface}.${method}" "$@" 2>"${err_file}")" || rc=$?
+  if (( rc != 0 )); then
+    local err_msg
+    err_msg="$(cat "${err_file}")"
+    rm -f "${err_file}"
+    if [[ "${err_msg}" == *"Service '${service}' does not exist"* || "${err_msg}" == *"UnknownObject"* ]]; then
+      printf 'thorch-magneticctl: plugin not loaded (run "thorch-magneticctl load")\n' >&2
+    else
+      printf '%s\n' "${err_msg}" >&2
+    fi
+    return "${rc}"
+  fi
+  rm -f "${err_file}"
+  if [[ -n "${out}" ]]; then
+    printf '%s\n' "${out}"
+  fi
+}
+
+bool_val=""
+parse_bool() {
+  case "${1:-}" in
+    on)  bool_val="true" ;;
+    off) bool_val="false" ;;
+    *)   usage ;;
+  esac
+}
+
+validate_nonneg_number() {
+  local val="$1"
+  [[ "${val}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage
+}
+
+cmd="${1:-status}"
+if (( $# > 0 )); then
+  shift
+fi
+
+case "${cmd}" in
+  status)
+    (( $# == 0 )) || usage
+    raw="$(call_dbus statusJson)"
+    [[ -n "${raw}" ]] || {
+      printf 'thorch-magneticctl: empty status response\n' >&2
+      exit 1
+    }
+    if [[ -t 1 ]] && command -v python3 >/dev/null 2>&1; then
+      python3 -m json.tool <<< "${raw}" 2>/dev/null || printf '%s\n' "${raw}"
+    else
+      printf '%s\n' "${raw}"
+    fi
+    ;;
+  on)
+    (( $# == 0 )) || usage
+    call_dbus setEnabled true
+    ;;
+  off)
+    (( $# == 0 )) || usage
+    call_dbus setEnabled false
+    ;;
+  toggle)
+    (( $# == 0 )) || usage
+    cur="$(call_dbus enabled)"
+    case "${cur}" in
+      true)
+        call_dbus setEnabled false
+        printf 'off\n'
+        ;;
+      false)
+        call_dbus setEnabled true
+        printf 'on\n'
+        ;;
+      *)
+        printf 'thorch-magneticctl: unexpected enabled state: %s\n' "${cur}" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  preset)
+    (( $# == 1 )) || usage
+    case "$1" in
+      off|subtle|balanced|strong) call_dbus setPreset "$1" ;;
+      *) usage ;;
+    esac
+    ;;
+  halo)
+    (( $# == 1 )) || usage
+    parse_bool "$1"
+    call_dbus setVisualHalo "${bool_val}"
+    ;;
+  haptics)
+    (( $# == 1 )) || usage
+    parse_bool "$1"
+    call_dbus setHaptics "${bool_val}"
+    ;;
+  clicks)
+    (( $# == 1 )) || usage
+    parse_bool "$1"
+    call_dbus setClickHaptics "${bool_val}"
+    ;;
+  stabilize)
+    (( $# == 1 )) || usage
+    parse_bool "$1"
+    call_dbus setClickStabilize "${bool_val}"
+    ;;
+  portal)
+    (( $# == 1 )) || usage
+    parse_bool "$1"
+    call_dbus setDualScreenPortal "${bool_val}"
+    ;;
+  settle)
+    (( $# == 1 )) || usage
+    parse_bool "$1"
+    call_dbus setSettleEnabled "${bool_val}"
+    ;;
+  scroll)
+    case "${1:-}" in
+      on|off)
+        (( $# == 1 )) || usage
+        parse_bool "$1"
+        call_dbus setScrollEnabled "${bool_val}"
+        ;;
+      invert)
+        (( $# == 2 )) || usage
+        parse_bool "$2"
+        call_dbus setScrollInverted "${bool_val}"
+        ;;
+      tune)
+        (( $# == 4 )) || usage
+        validate_nonneg_number "$2"
+        validate_nonneg_number "$3"
+        validate_nonneg_number "$4"
+        call_dbus setScrollTuning "$2" "$3" "$4"
+        ;;
+      *)
+        usage
+        ;;
+    esac
+    ;;
+  tune)
+    (( $# == 5 )) || usage
+    validate_nonneg_number "$1"
+    validate_nonneg_number "$2"
+    validate_nonneg_number "$3"
+    validate_nonneg_number "$4"
+    validate_nonneg_number "$5"
+    call_dbus setTuning "$1" "$2" "$3" "$4" "$5"
+    ;;
+  jump)
+    (( $# == 1 )) || usage
+    case "$1" in
+      up)    call_dbus jumpDirection 0 -1 ;;
+      down)  call_dbus jumpDirection 0 1 ;;
+      left)  call_dbus jumpDirection -1 0 ;;
+      right) call_dbus jumpDirection 1 0 ;;
+      *)     usage ;;
+    esac
+    ;;
+  reindex)
+    (( $# == 0 )) || usage
+    call_dbus reindexNow
+    ;;
+  load)
+    (( $# == 0 )) || usage
+    loaded="$(run_qdbus org.kde.KWin /Plugins org.kde.KWin.Plugins.LoadPlugin thorch_magnetic_mouse)"
+    printf '%s\n' "${loaded}"
+    [[ "${loaded}" == "true" ]]
+    ;;
+  unload)
+    (( $# == 0 )) || usage
+    run_qdbus org.kde.KWin /Plugins org.kde.KWin.Plugins.UnloadPlugin thorch_magnetic_mouse
+    ;;
+  *)
+    usage
+    ;;
+esac

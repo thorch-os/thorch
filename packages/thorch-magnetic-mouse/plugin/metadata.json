@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Category": "Accessibility",
+        "Description": "Magnetic target snapping, cursor-shape aim-assist, smooth inertial scroll, and haptic feedback for controller desktop mouse",
+        "EnabledByDefault": true,
+        "License": "GPL-2.0-or-later",
+        "Name": "Thorch Magnetic Controller Mouse",
+        "Version": "0.1.0"
+    }
+}

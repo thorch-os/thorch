@@ -49,6 +49,15 @@ class ToolsBackend : public QObject
     Q_PROPERTY(QString communityProtonSummary READ communityProtonSummary NOTIFY overviewChanged)
     Q_PROPERTY(QString perfProfile READ perfProfile NOTIFY overviewChanged)
     Q_PROPERTY(bool controllerMouseEnabled READ controllerMouseEnabled NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticAvailable READ magneticAvailable NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticInstalled READ magneticInstalled NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticBusy READ magneticBusy NOTIFY overviewChanged)
+    Q_PROPERTY(QString magneticPreset READ magneticPreset NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticScrollEnabled READ magneticScrollEnabled NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticScrollInverted READ magneticScrollInverted NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticClickHaptics READ magneticClickHaptics NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticClickStabilize READ magneticClickStabilize NOTIFY overviewChanged)
+    Q_PROPERTY(bool magneticDualScreenPortal READ magneticDualScreenPortal NOTIFY overviewChanged)
     Q_PROPERTY(QString actionStatus READ actionStatus NOTIFY actionStatusChanged)
 
     // Internal storage installer
@@ -148,6 +157,15 @@ public:
     QString communityProtonSummary() const { return m_communityProtonSummary; }
     QString perfProfile() const { return m_perfProfile; }
     bool controllerMouseEnabled() const { return m_controllerMouseEnabled; }
+    bool magneticAvailable() const { return m_magneticAvailable; }
+    bool magneticInstalled() const { return m_magneticInstalled; }
+    bool magneticBusy() const { return m_magneticBusy; }
+    QString magneticPreset() const { return m_magneticPreset; }
+    bool magneticScrollEnabled() const { return m_magneticScrollEnabled; }
+    bool magneticScrollInverted() const { return m_magneticScrollInverted; }
+    bool magneticClickHaptics() const { return m_magneticClickHaptics; }
+    bool magneticClickStabilize() const { return m_magneticClickStabilize; }
+    bool magneticDualScreenPortal() const { return m_magneticDualScreenPortal; }
     QString actionStatus() const { return m_actionStatus; }
 
     bool storageProbing() const { return m_storageProbing; }
@@ -219,6 +237,14 @@ public:
     Q_INVOKABLE void openHardwareSettings();
     Q_INVOKABLE void setPerfProfile(const QString &profile);
     Q_INVOKABLE void toggleControllerMouse();
+    Q_INVOKABLE void refreshMagneticStatus();
+    Q_INVOKABLE void setMagneticPreset(const QString &preset);
+    Q_INVOKABLE void setMagneticScrollEnabled(bool enabled);
+    Q_INVOKABLE void setMagneticScrollInverted(bool inverted);
+    Q_INVOKABLE void setMagneticClickHaptics(bool enabled);
+    Q_INVOKABLE void setMagneticClickStabilize(bool enabled);
+    Q_INVOKABLE void setMagneticDualScreenPortal(bool enabled);
+    Q_INVOKABLE void loadMagneticPlugin();
     Q_INVOKABLE void runDisplaySetup();
     Q_INVOKABLE void switchSession(const QString &mode);
     Q_INVOKABLE void launchFirstboot();
@@ -286,6 +312,7 @@ private:
     void launchInTerminal(const QString &program);
     void parsePadOutput(const QString &chunk);
     void applyPadJson(const QJsonObject &obj);
+    void callMagneticMethod(const QString &method, const QVariantList &args, const QString &successLabel);
 
     QFileSystemWatcher m_themeWatcher;
     QTimer m_themeReloadTimer;
@@ -320,6 +347,15 @@ private:
     QString m_communityProtonSummary;
     QString m_perfProfile = QStringLiteral("balanced");
     bool m_controllerMouseEnabled = true;
+    bool m_magneticAvailable = false;
+    bool m_magneticInstalled = false;
+    bool m_magneticBusy = false;
+    QString m_magneticPreset = QStringLiteral("balanced");
+    bool m_magneticScrollEnabled = true;
+    bool m_magneticScrollInverted = false;
+    bool m_magneticClickHaptics = true;
+    bool m_magneticClickStabilize = true;
+    bool m_magneticDualScreenPortal = true;
     QString m_actionStatus;
 
     bool m_storageProbing = false;

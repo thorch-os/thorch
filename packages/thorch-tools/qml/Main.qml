@@ -1534,12 +1534,158 @@ ApplicationWindow {
                                     }
                                 }
 
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    visible: win.backend.magneticInstalled && !win.backend.magneticAvailable
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Target Assist & Smooth Scroll plugin is not loaded in KWin.")
+                                        color: win.backend.textMuted
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+
+                                    ThorchButton {
+                                        implicitHeight: 30
+                                        leftPadding: 10
+                                        rightPadding: 10
+                                        enabled: !win.backend.magneticBusy
+                                        text: qsTr("Load Plugin")
+                                        onClicked: win.backend.loadMagneticPlugin()
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    visible: win.backend.magneticAvailable
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Target Assist (Magnetic Snapping)")
+                                            color: win.backend.textMuted
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                        }
+
+                                        Label {
+                                            visible: win.backend.magneticPreset === "custom"
+                                            text: qsTr("Custom tuning active")
+                                            color: win.backend.accentColor
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: [
+                                                {
+                                                    id: "off",
+                                                    label: qsTr("Off")
+                                                },
+                                                {
+                                                    id: "subtle",
+                                                    label: qsTr("Subtle")
+                                                },
+                                                {
+                                                    id: "balanced",
+                                                    label: qsTr("Balanced")
+                                                },
+                                                {
+                                                    id: "strong",
+                                                    label: qsTr("Strong")
+                                                }
+                                            ]
+
+                                            delegate: ThorchButton {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                implicitHeight: 30
+                                                enabled: !win.backend.magneticBusy
+                                                primary: win.backend.magneticPreset === modelData.id
+                                                text: modelData.label
+                                                onClicked: win.backend.setMagneticPreset(modelData.id)
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        ThorchButton {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            enabled: !win.backend.magneticBusy
+                                            primary: win.backend.magneticScrollEnabled
+                                            text: win.backend.magneticScrollEnabled ? qsTr("Smooth Scroll: ON") : qsTr("Smooth Scroll: OFF")
+                                            onClicked: win.backend.setMagneticScrollEnabled(!win.backend.magneticScrollEnabled)
+                                        }
+                                        ThorchButton {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            enabled: !win.backend.magneticBusy
+                                            text: win.backend.magneticScrollInverted ? qsTr("Direction: Inverted") : qsTr("Direction: Standard")
+                                            onClicked: win.backend.setMagneticScrollInverted(!win.backend.magneticScrollInverted)
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        ThorchButton {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            enabled: !win.backend.magneticBusy
+                                            primary: win.backend.magneticClickHaptics
+                                            text: win.backend.magneticClickHaptics ? qsTr("Click Haptics: ON") : qsTr("Click Haptics: OFF")
+                                            onClicked: win.backend.setMagneticClickHaptics(!win.backend.magneticClickHaptics)
+                                        }
+                                        ThorchButton {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            enabled: !win.backend.magneticBusy
+                                            primary: win.backend.magneticClickStabilize
+                                            text: win.backend.magneticClickStabilize ? qsTr("Anti-Drift: ON") : qsTr("Anti-Drift: OFF")
+                                            onClicked: win.backend.setMagneticClickStabilize(!win.backend.magneticClickStabilize)
+                                        }
+                                        ThorchButton {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            enabled: !win.backend.magneticBusy
+                                            primary: win.backend.magneticDualScreenPortal
+                                            text: win.backend.magneticDualScreenPortal ? qsTr("Seam Portal: ON") : qsTr("Seam Portal: OFF")
+                                            onClicked: win.backend.setMagneticDualScreenPortal(!win.backend.magneticDualScreenPortal)
+                                        }
+                                    }
+                                }
+
                                 Label {
                                     Layout.fillWidth: true
                                     color: win.backend.textMuted
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
-                                    text: qsTr("Desktop Mouse Mode: Right Stick cursor, Left Stick & D-Pad arrows, L1/R1 scroll up/down, A/R2 left click, B/L2 right click, X middle click, Start Enter. Hotkeys: Y Swap Top/Bottom \u00B7 L3 Maximize \u00B7 R3 Toggle Mouse/Gamepad \u00B7 Select Keyboard \u00B7 AYN Control Center.")
+                                    text: win.backend.magneticAvailable ? qsTr("Desktop Mouse Mode: Right Stick cursor with target assist, Left Stick smooth inertial scroll, D-Pad arrows, L1/R1 wheel, A/R2 left click, B/L2 right click, X middle click, Start Enter. Hotkeys: Y Swap Top/Bottom \u00B7 L3 Maximize \u00B7 R3 Toggle Mouse/Gamepad \u00B7 Select Keyboard \u00B7 AYN Control Center.") : qsTr("Desktop Mouse Mode: Right Stick cursor, D-Pad arrows, L1/R1 wheel, A/R2 left click, B/L2 right click, X middle click, Start Enter. Hotkeys: Y Swap Top/Bottom \u00B7 L3 Maximize \u00B7 R3 Toggle Mouse/Gamepad \u00B7 Select Keyboard \u00B7 AYN Control Center.")
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: win.backend.actionStatus.length > 0
+                                    text: win.backend.actionStatus
+                                    color: win.backend.accentColor
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
                                 }
                             }
                         }

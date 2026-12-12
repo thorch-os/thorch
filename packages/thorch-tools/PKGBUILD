@@ -2,12 +2,13 @@
 
 pkgname=thorch-tools
 pkgver=1.0.0
-pkgrel=9
+pkgrel=10
 pkgdesc='Unified system hub, internal installer, OpenABL updater, and gamepad calibrator for Thorch'
 arch=(aarch64)
 url='https://github.com/thorch-os/thorch'
 license=(GPL-2.0-or-later)
 depends=(polkit qt6-base qt6-declarative thorch-bsp thorch-gamepadcalibration thorch-gaming-installers thorch-installer thorch-kde-defaults thorch-openabl)
+optdepends=('thorch-magnetic-mouse: Magnetic target snapping and smooth Left Stick scrolling')
 makedepends=(cmake extra-cmake-modules ninja)
 source=()
 sha256sums=()

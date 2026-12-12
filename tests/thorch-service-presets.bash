@@ -15,6 +15,7 @@ user_preset="${root}/packages/thorch-kde-defaults/payload/usr/lib/systemd/user-p
 input_preset="${root}/packages/thorch-inputplumber/payload/usr/lib/systemd/system-preset/80-thorch-input.preset"
 installer_preset="${root}/packages/thorch-installer/payload/usr/lib/systemd/system-preset/80-thorch-installer.preset"
 gpcal_preset="${root}/packages/thorch-gamepadcalibration/payload/usr/lib/systemd/system-preset/80-thorch-gamepadcalibration.preset"
+magnetic_user_preset="${root}/packages/thorch-magnetic-mouse/payload/usr/lib/systemd/user-preset/80-thorch-magnetic-mouse.preset"
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -37,7 +38,8 @@ for specification in \
   "${user_preset}:thorch-audio-init.service" \
   "${input_preset}:inputplumber.service" \
   "${installer_preset}:thorch-expand-root.service" \
-  "${gpcal_preset}:thorch-gamepad-calibration.service"; do
+  "${gpcal_preset}:thorch-gamepad-calibration.service" \
+  "${magnetic_user_preset}:thorch-a11y-indexer.service"; do
   preset="${specification%%:*}"
   service="${specification#*:}"
   grep -qx "enable ${service}" "${preset}" ||
