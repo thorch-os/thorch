@@ -8,8 +8,12 @@ usage:
   thorch-rgb off
   thorch-rgb set R G B
   thorch-rgb apply R G B
+  thorch-rgb gradient R1 G1 B1 R2 G2 B2
+  thorch-rgb effect [NAME] [SPEED]
+  thorch-rgb effect --loop [--frames N]
   thorch-rgb battery
   thorch-rgb apply-config
+  thorch-rgb is-mode MODE
   thorch-rgb poweroff
 EOF
 }
@@ -34,6 +38,12 @@ static_r=0
 static_g=128
 static_b=255
 poll_seconds=15
+gradient_r2=255
+gradient_g2=0
+gradient_b2=128
+effect_name="breathing"
+effect_speed=5
+effect_fps=15
 
 is_uint() {
   [[ "${1:-}" =~ ^[0-9]+$ ]]
@@ -55,8 +65,32 @@ require_poll_seconds() {
   fi
 }
 
+require_effect_name() {
+  case "${1:-}" in
+    breathing|rainbow|wave|spiral) ;;
+    *) die "THORCH_RGB_EFFECT must be breathing, rainbow, wave, or spiral" ;;
+  esac
+}
+
+require_effect_speed() {
+  local value="$1"
+
+  if ! is_uint "${value}" || ((value < 1 || value > 10)); then
+    die "THORCH_RGB_EFFECT_SPEED must be an integer from 1 to 10"
+  fi
+}
+
+require_effect_fps() {
+  local value="$1"
+
+  if ! is_uint "${value}" || ((value < 1 || value > 30)); then
+    die "THORCH_RGB_EFFECT_FPS must be an integer from 1 to 30"
+  fi
+}
+
 load_config() {
   local configured_mode configured_brightness configured_static_r configured_static_g configured_static_b configured_poll_seconds
+  local configured_gradient_r2 configured_gradient_g2 configured_gradient_b2 configured_effect configured_effect_speed configured_effect_fps
 
   configured_mode="${THORCH_RGB_MODE:-battery}"
   configured_brightness="${THORCH_RGB_BRIGHTNESS:-255}"
@@ -64,6 +98,12 @@ load_config() {
   configured_static_g="${THORCH_RGB_STATIC_G:-128}"
   configured_static_b="${THORCH_RGB_STATIC_B:-255}"
   configured_poll_seconds="${THORCH_RGB_POLL_SECONDS:-15}"
+  configured_gradient_r2="${THORCH_RGB_GRADIENT_R2:-255}"
+  configured_gradient_g2="${THORCH_RGB_GRADIENT_G2:-0}"
+  configured_gradient_b2="${THORCH_RGB_GRADIENT_B2:-128}"
+  configured_effect="${THORCH_RGB_EFFECT:-breathing}"
+  configured_effect_speed="${THORCH_RGB_EFFECT_SPEED:-5}"
+  configured_effect_fps="${THORCH_RGB_EFFECT_FPS:-15}"
 
   if [[ -r "${config}" ]]; then
     # shellcheck source=/dev/null
@@ -74,11 +114,17 @@ load_config() {
     configured_static_g="${THORCH_RGB_STATIC_G:-${configured_static_g}}"
     configured_static_b="${THORCH_RGB_STATIC_B:-${configured_static_b}}"
     configured_poll_seconds="${THORCH_RGB_POLL_SECONDS:-${configured_poll_seconds}}"
+    configured_gradient_r2="${THORCH_RGB_GRADIENT_R2:-${configured_gradient_r2}}"
+    configured_gradient_g2="${THORCH_RGB_GRADIENT_G2:-${configured_gradient_g2}}"
+    configured_gradient_b2="${THORCH_RGB_GRADIENT_B2:-${configured_gradient_b2}}"
+    configured_effect="${THORCH_RGB_EFFECT:-${configured_effect}}"
+    configured_effect_speed="${THORCH_RGB_EFFECT_SPEED:-${configured_effect_speed}}"
+    configured_effect_fps="${THORCH_RGB_EFFECT_FPS:-${configured_effect_fps}}"
   fi
 
   case "${configured_mode}" in
-    battery|static|off) ;;
-    *) die "THORCH_RGB_MODE must be battery, static, or off" ;;
+    battery|static|gradient|effect|off) ;;
+    *) die "THORCH_RGB_MODE must be battery, static, gradient, effect, or off" ;;
   esac
 
   require_byte "THORCH_RGB_BRIGHTNESS" "${configured_brightness}"
@@ -86,6 +132,12 @@ load_config() {
   require_byte "THORCH_RGB_STATIC_G" "${configured_static_g}"
   require_byte "THORCH_RGB_STATIC_B" "${configured_static_b}"
   require_poll_seconds "${configured_poll_seconds}"
+  require_byte "THORCH_RGB_GRADIENT_R2" "${configured_gradient_r2}"
+  require_byte "THORCH_RGB_GRADIENT_G2" "${configured_gradient_g2}"
+  require_byte "THORCH_RGB_GRADIENT_B2" "${configured_gradient_b2}"
+  require_effect_name "${configured_effect}"
+  require_effect_speed "${configured_effect_speed}"
+  require_effect_fps "${configured_effect_fps}"
 
   mode="${configured_mode}"
   brightness="${configured_brightness}"
@@ -93,6 +145,12 @@ load_config() {
   static_g="${configured_static_g}"
   static_b="${configured_static_b}"
   poll_seconds="${configured_poll_seconds}"
+  gradient_r2="${configured_gradient_r2}"
+  gradient_g2="${configured_gradient_g2}"
+  gradient_b2="${configured_gradient_b2}"
+  effect_name="${configured_effect}"
+  effect_speed="${configured_effect_speed}"
+  effect_fps="${configured_effect_fps}"
 }
 
 try_systemctl() {
@@ -272,6 +330,242 @@ apply_rgb() {
   last_applied_rgb="${cache_key}"
 }
 
+write_zone_rgb() {
+  local zone="$1" red="$2" green="$3" blue="$4"
+  local dir side num entry ch val led_path max scaled
+
+  if has_multicolor_leds; then
+    dir="${led_root}/rgb:${zone}"
+    if [[ -w "${dir}/multi_intensity" && -w "${dir}/brightness" ]]; then
+      printf 'none\n' > "${dir}/trigger" 2>/dev/null || true
+      write_multicolor_led "${dir}" "${red}" "${green}" "${blue}"
+    fi
+    return 0
+  fi
+
+  side="${zone:0:1}"
+  num="${zone:1}"
+  for entry in "r:${red}" "g:${green}" "b:${blue}"; do
+    ch="${entry%%:*}"
+    val="${entry#*:}"
+    led_path="${led_root}/${side}:${ch}${num}/brightness"
+    [[ -w "${led_path}" ]] || continue
+    max="$(max_brightness_for_path "${led_path}")"
+    scaled=$((val * brightness * max / 65025))
+    printf '%s\n' "${scaled}" > "${led_path}" || die "failed to write ${led_path}"
+  done
+}
+
+apply_gradient() {
+  local r1="$1" g1="$2" b1="$3" r2="$4" g2="$5" b2="$6"
+  local i r g b
+
+  require_byte "red1" "${r1}"
+  require_byte "green1" "${g1}"
+  require_byte "blue1" "${b1}"
+  require_byte "red2" "${r2}"
+  require_byte "green2" "${g2}"
+  require_byte "blue2" "${b2}"
+  require_leds
+
+  for i in 0 1 2 3; do
+    r=$(((r1 * (3 - i) + r2 * i + 1) / 3))
+    g=$(((g1 * (3 - i) + g2 * i + 1) / 3))
+    b=$(((b1 * (3 - i) + b2 * i + 1) / 3))
+    write_zone_rgb "l$((i + 1))" "${r}" "${g}" "${b}"
+    write_zone_rgb "r$((i + 1))" "${r}" "${g}" "${b}"
+  done
+
+  last_applied_rgb=""
+}
+
+run_effect_python() {
+  local eff="$1" speed="$2" fps="$3" max_frames="${4:-0}"
+
+  python3 - \
+    "${led_root}" "${eff}" "${speed}" "${fps}" "${brightness}" \
+    "${static_r}" "${static_g}" "${static_b}" \
+    "${gradient_r2}" "${gradient_g2}" "${gradient_b2}" "${max_frames}" <<'PY'
+import math
+from pathlib import Path
+import signal
+import sys
+import time
+
+led_root = Path(sys.argv[1])
+effect = sys.argv[2]
+speed = int(sys.argv[3])
+fps = int(sys.argv[4])
+brightness = int(sys.argv[5])
+c1 = (int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8]))
+c2 = (int(sys.argv[9]), int(sys.argv[10]), int(sys.argv[11]))
+max_frames = int(sys.argv[12])
+
+zones = ("l1", "l2", "l3", "l4", "r1", "r2", "r3", "r4")
+spiral_ring = (0, 1, 2, 3, 0, 3, 2, 1)
+
+running = True
+
+
+def _stop(_signum, _frame):
+    global running
+    running = False
+
+
+signal.signal(signal.SIGTERM, _stop)
+signal.signal(signal.SIGINT, _stop)
+
+
+def read_int(path: Path, default: int) -> int:
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        return int(text) if text.isdigit() and int(text) > 0 else default
+    except OSError:
+        return default
+
+
+def hsv_to_rgb(h: float, s: float, v: float):
+    i = int(h * 6.0)
+    f = h * 6.0 - i
+    p = v * (1.0 - s)
+    q = v * (1.0 - f * s)
+    t = v * (1.0 - (1.0 - f) * s)
+    mod = i % 6
+    if mod == 0:
+        r, g, b = v, t, p
+    elif mod == 1:
+        r, g, b = q, v, p
+    elif mod == 2:
+        r, g, b = p, v, t
+    elif mod == 3:
+        r, g, b = p, q, v
+    elif mod == 4:
+        r, g, b = t, p, v
+    else:
+        r, g, b = v, p, q
+    return (int(round(r * 255.0)), int(round(g * 255.0)), int(round(b * 255.0)))
+
+
+def lerp_rgb(a, b, t: float):
+    return (
+        int(round(a[0] + (b[0] - a[0]) * t)),
+        int(round(a[1] + (b[1] - a[1]) * t)),
+        int(round(a[2] + (b[2] - a[2]) * t)),
+    )
+
+
+mc_zones = []
+for zone in zones:
+    zdir = Path(f"{led_root}/rgb:{zone}")
+    if (zdir / "multi_intensity").is_file() and (zdir / "brightness").is_file():
+        try:
+            trig = zdir / "trigger"
+            if trig.is_file():
+                trig.write_text("none\n", encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            indexes = (zdir / "multi_index").read_text(encoding="utf-8").split()
+        except OSError:
+            indexes = ["red", "green", "blue"]
+        max_b = read_int(zdir / "max_brightness", 255)
+        scaled_b = brightness * max_b // 255
+        (zdir / "brightness").write_text(f"{scaled_b}\n", encoding="utf-8")
+        mc_zones.append((zdir / "multi_intensity", indexes))
+
+raw_zones = []
+if not mc_zones:
+    for zone in zones:
+        side, num = zone[0], zone[1:]
+        channels = {}
+        for ch in ("r", "g", "b"):
+            p = Path(f"{led_root}/{side}:{ch}{num}")
+            if (p / "brightness").is_file():
+                max_b = read_int(p / "max_brightness", 255)
+                channels[ch] = (p / "brightness", max_b)
+        if len(channels) == 3:
+            raw_zones.append(channels)
+
+if not mc_zones and not raw_zones:
+    sys.stderr.write(f"thorch-rgb: no complete Thor RGB LED channels found under {led_root}\n")
+    sys.exit(1)
+
+omega = 0.4 * speed
+interval = 1.0 / fps
+prev_mc = [None] * len(mc_zones)
+prev_raw = [None] * len(raw_zones)
+frame_idx = 0
+start_ts = time.monotonic()
+
+while running:
+    phase = (time.monotonic() - start_ts) * omega
+    colors = []
+    for idx in range(8):
+        if effect == "breathing":
+            scale = 0.12 + 0.88 * 0.5 * (1.0 - math.cos(phase))
+            colors.append((
+                int(round(c1[0] * scale)),
+                int(round(c1[1] * scale)),
+                int(round(c1[2] * scale)),
+            ))
+        elif effect == "rainbow":
+            hue = (phase / (2.0 * math.pi) + idx / 8.0) % 1.0
+            colors.append(hsv_to_rgb(hue, 1.0, 1.0))
+        elif effect == "wave":
+            blend = 0.5 * (1.0 - math.cos(phase + idx * math.pi / 4.0))
+            colors.append(lerp_rgb(c1, c2, blend))
+        else:
+            ring_idx = spiral_ring[idx]
+            blend = 0.5 * (1.0 - math.cos(phase + ring_idx * math.pi / 2.0))
+            if c1 == c2:
+                scale = 0.2 + 0.8 * blend
+                colors.append((
+                    int(round(c1[0] * scale)),
+                    int(round(c1[1] * scale)),
+                    int(round(c1[2] * scale)),
+                ))
+            else:
+                colors.append(lerp_rgb(c1, c2, blend))
+
+    if mc_zones:
+        for idx, (mi_path, indexes) in enumerate(mc_zones):
+            rgb = colors[idx]
+            if prev_mc[idx] == rgb:
+                continue
+            cmap = {"red": rgb[0], "green": rgb[1], "blue": rgb[2]}
+            vals = [str(cmap.get(name, 0)) for name in indexes]
+            mi_path.write_text(" ".join(vals) + "\n", encoding="utf-8")
+            prev_mc[idx] = rgb
+    else:
+        for idx, channels in enumerate(raw_zones):
+            rgb = colors[idx]
+            if prev_raw[idx] == rgb:
+                continue
+            for ch, val in zip(("r", "g", "b"), rgb):
+                b_path, max_b = channels[ch]
+                scaled = val * brightness * max_b // 65025
+                b_path.write_text(f"{scaled}\n", encoding="utf-8")
+            prev_raw[idx] = rgb
+
+    frame_idx += 1
+    if max_frames > 0 and frame_idx >= max_frames:
+        break
+    next_ts = start_ts + frame_idx * interval
+    delay = next_ts - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+PY
+}
+
+apply_effect_once() {
+  local eff="${1:-${effect_name}}" speed="${2:-${effect_speed}}"
+  require_effect_name "${eff}"
+  require_effect_speed "${speed}"
+  require_leds
+  run_effect_python "${eff}" "${speed}" "${effect_fps}" 1
+  last_applied_rgb=""
+}
+
 detect_power_supply() {
   local name dir
   local names=(battery qcom-battery BAT0 BAT1)
@@ -353,6 +647,10 @@ status() {
   printf 'brightness: %s\n' "${brightness}"
   printf 'static: %s %s %s\n' "${static_r}" "${static_g}" "${static_b}"
   printf 'poll_seconds: %s\n' "${poll_seconds}"
+  printf 'gradient_to: %s %s %s\n' "${gradient_r2}" "${gradient_g2}" "${gradient_b2}"
+  printf 'effect: %s\n' "${effect_name}"
+  printf 'effect_speed: %s\n' "${effect_speed}"
+  printf 'effect_fps: %s\n' "${effect_fps}"
 
   if has_multicolor_leds; then
     printf 'backend: multicolor\n'
@@ -405,10 +703,30 @@ apply_config() {
     static)
       apply_rgb "${static_r}" "${static_g}" "${static_b}"
       ;;
+    gradient)
+      apply_gradient "${static_r}" "${static_g}" "${static_b}" "${gradient_r2}" "${gradient_g2}" "${gradient_b2}"
+      ;;
+    effect)
+      apply_effect_once "${effect_name}" "${effect_speed}"
+      ;;
     battery)
       apply_battery_once || warn "could not read battery status from ${power_root}"
       ;;
   esac
+}
+
+effect_loop() {
+  local max_frames="${1:-0}"
+
+  load_config
+  if [[ "${mode}" != "effect" ]]; then
+    return 0
+  fi
+  if ! has_complete_leds; then
+    warn "no complete Thor RGB LED channels found under ${led_root}"
+    return 1
+  fi
+  run_effect_python "${effect_name}" "${effect_speed}" "${effect_fps}" "${max_frames}"
 }
 
 battery_loop() {
@@ -441,7 +759,7 @@ case "${cmd}" in
     ;;
   off)
     load_config
-    try_systemctl stop thorch-rgb-battery.service
+    try_systemctl stop thorch-rgb-battery.service thorch-rgb-effect.service
     if has_complete_leds; then
       apply_rgb 0 0 0
     else
@@ -458,7 +776,7 @@ case "${cmd}" in
     require_byte "green" "$3"
     require_byte "blue" "$4"
     require_leds
-    try_systemctl stop thorch-rgb-battery.service
+    try_systemctl stop thorch-rgb-battery.service thorch-rgb-effect.service
     apply_rgb "$2" "$3" "$4"
     ;;
   apply)
@@ -472,6 +790,40 @@ case "${cmd}" in
     require_byte "blue" "$4"
     require_leds
     apply_rgb "$2" "$3" "$4"
+    ;;
+  gradient)
+    [[ "$#" -eq 7 ]] || {
+      usage
+      exit 2
+    }
+    load_config
+    require_leds
+    try_systemctl stop thorch-rgb-battery.service thorch-rgb-effect.service
+    apply_gradient "$2" "$3" "$4" "$5" "$6" "$7"
+    ;;
+  effect)
+    if [[ "${2:-}" == "--loop" ]]; then
+      max_frames=0
+      if [[ "$#" -eq 4 && "${3:-}" == "--frames" ]]; then
+        is_uint "${4}" || die "frames must be a non-negative integer"
+        max_frames="$4"
+      elif [[ "$#" -ne 2 ]]; then
+        usage
+        exit 2
+      fi
+      effect_loop "${max_frames}"
+      exit 0
+    fi
+    [[ "$#" -ge 1 && "$#" -le 3 ]] || {
+      usage
+      exit 2
+    }
+    load_config
+    eff_arg="${2:-${effect_name}}"
+    speed_arg="${3:-${effect_speed}}"
+    try_systemctl stop thorch-rgb-battery.service
+    apply_effect_once "${eff_arg}" "${speed_arg}"
+    try_systemctl restart thorch-rgb-effect.service
     ;;
   battery)
     if [[ "${2:-}" == "--loop" ]]; then
@@ -489,6 +841,7 @@ case "${cmd}" in
     load_config
     require_leds
     detect_power_supply >/dev/null || die "no battery power supply found under ${power_root}"
+    try_systemctl stop thorch-rgb-effect.service
     apply_battery_once || die "could not read battery status from ${power_root}"
     try_systemctl restart thorch-rgb-battery.service
     ;;

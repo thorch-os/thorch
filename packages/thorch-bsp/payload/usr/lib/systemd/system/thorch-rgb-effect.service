@@ -1,0 +1,16 @@
+[Unit]
+Description=Animate Thorch Thor RGB LED effects
+After=systemd-udevd.service thorch-rgb.service
+Conflicts=sleep.target
+Before=sleep.target
+ConditionPathExists=/sys/class/leds
+
+[Service]
+Type=simple
+ExecCondition=/usr/bin/thorch-rgb is-mode effect
+ExecStart=/usr/bin/thorch-rgb effect --loop
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

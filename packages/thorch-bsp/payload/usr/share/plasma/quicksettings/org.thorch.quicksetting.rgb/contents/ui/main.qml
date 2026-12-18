@@ -26,6 +26,12 @@ QS.QuickSetting {
         if (rgbMode === "static") {
             return i18n("Static %1").arg(rgbStaticHex);
         }
+        if (rgbMode === "gradient") {
+            return i18n("Gradient");
+        }
+        if (rgbMode === "effect") {
+            return i18n("Effect");
+        }
         return i18n("Off");
     }
 

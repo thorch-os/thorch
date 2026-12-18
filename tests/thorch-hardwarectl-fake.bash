@@ -230,4 +230,68 @@ assert d["haptics_clicks_enabled"] is True
 assert d["haptics_strength"] == "light"
 PY
 
+: > "${log}"
+run_ctl set rgb-gradient 10 20 30 200 100 50
+grep -qx 'THORCH_RGB_MODE=gradient' "${tmp}/hardware.conf" || fail "rgb-gradient did not switch mode"
+grep -qx 'THORCH_RGB_STATIC_R=10' "${tmp}/hardware.conf" || fail "rgb-gradient did not persist R1"
+grep -qx 'THORCH_RGB_GRADIENT_R2=200' "${tmp}/hardware.conf" || fail "rgb-gradient did not persist R2"
+grep -qx 'rgb gradient 10 20 30 200 100 50' "${log}" || fail "rgb-gradient did not call thorch-rgb gradient"
+
+: > "${log}"
+run_ctl set rgb-effect rainbow 8
+grep -qx 'THORCH_RGB_MODE=effect' "${tmp}/hardware.conf" || fail "rgb-effect did not switch mode"
+grep -qx 'THORCH_RGB_EFFECT=rainbow' "${tmp}/hardware.conf" || fail "rgb-effect did not persist effect name"
+grep -qx 'THORCH_RGB_EFFECT_SPEED=8' "${tmp}/hardware.conf" || fail "rgb-effect did not persist effect speed"
+grep -qx 'rgb effect rainbow 8' "${log}" || fail "rgb-effect did not call thorch-rgb effect"
+
+: > "${log}"
+run_ctl set rgb-mode gradient
+grep -qx 'rgb gradient 10 20 30 200 100 50' "${log}" || fail "rgb-mode gradient did not apply gradient"
+
+: > "${log}"
+run_ctl set rgb-mode effect
+grep -qx 'rgb effect rainbow 8' "${log}" || fail "rgb-mode effect did not apply effect"
+
+if run_ctl set rgb-effect invalid >/dev/null 2>&1; then
+  fail "invalid rgb-effect unexpectedly succeeded"
+fi
+
+rgb_status="$(run_ctl status)"
+grep -q '^rgb_mode: effect$' <<< "${rgb_status}" || fail "status did not report effect rgb_mode"
+grep -q '^rgb_gradient_to: 200 100 50$' <<< "${rgb_status}" || fail "status did not report rgb_gradient_to"
+grep -q '^rgb_effect: rainbow$' <<< "${rgb_status}" || fail "status did not report rgb_effect"
+grep -q '^rgb_effect_speed: 8$' <<< "${rgb_status}" || fail "status did not report rgb_effect_speed"
+
+rgb_json="$(run_ctl status-json)"
+python - "${rgb_json}" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["rgb_mode"] == "effect"
+assert d["rgb_enabled"] is True
+assert d["rgb_gradient_to"] == [200, 100, 50]
+assert d["rgb_gradient_to_hex"] == "#C86432"
+assert d["rgb_effect"] == "rainbow"
+assert d["rgb_effect_speed"] == 8
+assert d["rgb_effect_fps"] == 15
+PY
+
+bad_rgb_cfg="${tmp}/bad-rgb.conf"
+cat > "${bad_rgb_cfg}" <<'EOF'
+THORCH_RGB_MODE=bogus
+THORCH_RGB_GRADIENT_R2=notanint
+THORCH_RGB_EFFECT=bogus
+THORCH_RGB_EFFECT_SPEED=99
+THORCH_RGB_EFFECT_FPS=0
+EOF
+bad_rgb_json="$(THORCH_HARDWARE_CONFIG="${bad_rgb_cfg}" THORCH_HARDWARE_SCHEDULER=regular "${script}" status-json)"
+python - "${bad_rgb_json}" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["rgb_mode"] == "battery"
+assert d["rgb_gradient_to"] == [255, 0, 128]
+assert d["rgb_effect"] == "breathing"
+assert d["rgb_effect_speed"] == 5
+assert d["rgb_effect_fps"] == 15
+PY
+
 printf 'ok\n'
