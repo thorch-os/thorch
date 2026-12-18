@@ -1,0 +1,12 @@
+[Unit]
+Description=Resume Thorch Thor RGB LED effects after sleep
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+ConditionPathExists=/sys/class/leds
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/thorch-rgb is-mode effect
+ExecStart=/usr/bin/systemctl start --no-block thorch-rgb-effect.service
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

@@ -33,6 +33,22 @@ make_leds() {
   done
 }
 
+make_multicolor_leds() {
+  local side zone dir
+
+  for side in l r; do
+    for zone in 1 2 3 4; do
+      dir="${tmp}/sys/class/leds/rgb:${side}${zone}"
+      mkdir -p "${dir}"
+      printf '0\n' > "${dir}/brightness"
+      printf '255\n' > "${dir}/max_brightness"
+      printf 'red green blue\n' > "${dir}/multi_index"
+      printf '0 0 0\n' > "${dir}/multi_intensity"
+      printf 'none\n' > "${dir}/trigger"
+    done
+  done
+}
+
 make_battery() {
   local capacity="$1" status="$2" dir
 
@@ -105,6 +121,72 @@ assert_channel b 0
 if run_rgb set 300 0 0 >/dev/null 2>&1; then
   fail "invalid RGB value unexpectedly succeeded"
 fi
+
+run_rgb gradient 0 90 255 255 0 0
+assert_file_value "${tmp}/sys/class/leds/l:r1/brightness" 0
+assert_file_value "${tmp}/sys/class/leds/l:g1/brightness" 90
+assert_file_value "${tmp}/sys/class/leds/l:b1/brightness" 255
+assert_file_value "${tmp}/sys/class/leds/l:r2/brightness" 85
+assert_file_value "${tmp}/sys/class/leds/l:g2/brightness" 60
+assert_file_value "${tmp}/sys/class/leds/l:b2/brightness" 170
+assert_file_value "${tmp}/sys/class/leds/r:r3/brightness" 170
+assert_file_value "${tmp}/sys/class/leds/r:g3/brightness" 30
+assert_file_value "${tmp}/sys/class/leds/r:b3/brightness" 85
+assert_file_value "${tmp}/sys/class/leds/r:r4/brightness" 255
+assert_file_value "${tmp}/sys/class/leds/r:g4/brightness" 0
+assert_file_value "${tmp}/sys/class/leds/r:b4/brightness" 0
+
+cat > "${tmp}/hardware.conf" <<'EOF'
+THORCH_RGB_MODE=gradient
+THORCH_RGB_BRIGHTNESS=255
+THORCH_RGB_STATIC_R=0
+THORCH_RGB_STATIC_G=90
+THORCH_RGB_STATIC_B=255
+THORCH_RGB_GRADIENT_R2=255
+THORCH_RGB_GRADIENT_G2=0
+THORCH_RGB_GRADIENT_B2=0
+THORCH_RGB_POLL_SECONDS=15
+EOF
+run_rgb apply-config
+assert_file_value "${tmp}/sys/class/leds/l:r4/brightness" 255
+assert_file_value "${tmp}/sys/class/leds/l:b1/brightness" 255
+run_rgb is-mode gradient
+
+for eff in breathing rainbow wave spiral; do
+  cat > "${tmp}/hardware.conf" <<EOF
+THORCH_RGB_MODE=effect
+THORCH_RGB_BRIGHTNESS=255
+THORCH_RGB_STATIC_R=0
+THORCH_RGB_STATIC_G=128
+THORCH_RGB_STATIC_B=255
+THORCH_RGB_GRADIENT_R2=255
+THORCH_RGB_GRADIENT_G2=0
+THORCH_RGB_GRADIENT_B2=128
+THORCH_RGB_EFFECT=${eff}
+THORCH_RGB_EFFECT_SPEED=8
+THORCH_RGB_EFFECT_FPS=15
+EOF
+  run_rgb is-mode effect
+  run_rgb effect --loop --frames 2
+done
+
+if run_rgb effect invalid >/dev/null 2>&1; then
+  fail "invalid RGB effect unexpectedly succeeded"
+fi
+
+rm -rf "${tmp}/sys/class/leds"
+make_multicolor_leds
+mc_status="$(run_rgb status)"
+grep -q '^backend: multicolor$' <<< "${mc_status}" || fail "status did not detect multicolor LEDs"
+run_rgb gradient 0 90 255 255 0 0
+assert_file_value "${tmp}/sys/class/leds/rgb:l1/multi_intensity" "0 90 255"
+assert_file_value "${tmp}/sys/class/leds/rgb:l2/multi_intensity" "85 60 170"
+assert_file_value "${tmp}/sys/class/leds/rgb:r4/multi_intensity" "255 0 0"
+assert_file_value "${tmp}/sys/class/leds/rgb:r4/brightness" 255
+run_rgb effect rainbow 6
+[[ "$(< "${tmp}/sys/class/leds/rgb:l1/multi_intensity")" != "$(< "${tmp}/sys/class/leds/rgb:l4/multi_intensity")" ]] ||
+  fail "rainbow effect did not differentiate multicolor zones"
+run_rgb effect --loop --frames 2
 
 rm -rf "${tmp}/sys/class/leds"
 if run_rgb set 1 2 3 >/dev/null 2>&1; then
