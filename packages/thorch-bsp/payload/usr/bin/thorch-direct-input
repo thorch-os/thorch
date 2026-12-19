@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Direct controller mode: InputPlumber is stopped and masked, so games and Steam read the rsinput
+# gamepad node itself. rsinput sends Xbox face codes and Steam's Quick Access chord, thorch-inputd
+# keeps the hotkeys and gives the Desktop Mouse.
+set -euo pipefail
+
+state_file="${THORCH_DIRECT_INPUT_STATE:-/var/lib/thorch/direct-input}"
+params_dir="${THORCH_DIRECT_INPUT_PARAMS:-/sys/module/rsinput/parameters}"
+inputd_dropin="${THORCH_DIRECT_INPUT_DROPIN:-/etc/systemd/system/thorch-inputd.service.d/50-direct-input.conf}"
+hide_rules_dir="${THORCH_DIRECT_INPUT_UDEV_RULES:-/run/udev/rules.d}"
+systemctl_cmd="${THORCH_DIRECT_INPUT_SYSTEMCTL:-systemctl}"
+udevadm_cmd="${THORCH_DIRECT_INPUT_UDEVADM:-udevadm}"
+
+usage() {
+  echo "usage: thorch-direct-input status|on|off|apply" >&2
+  exit 2
+}
+
+read_state() {
+  if [[ -e "${state_file}" ]]; then
+    printf 'on\n'
+  else
+    printf 'off\n'
+  fi
+}
+
+set_rsinput_options() {
+  local value="$1" option
+  for option in xbox_face_codes qam_chord; do
+    [[ -w "${params_dir}/${option}" ]] || {
+      echo "thorch-direct-input: ${params_dir}/${option} is missing; the kernel lacks rsinput patch 1066" >&2
+      return 1
+    }
+    printf '%s\n' "${value}" > "${params_dir}/${option}"
+  done
+}
+
+# InputPlumber hides the devices it owns with runtime udev rules, which outlive its stop.
+show_hidden_devices() {
+  rm -f "${hide_rules_dir}"/*-inputplumber-hide-*.rules
+  "${udevadm_cmd}" control --reload
+  "${udevadm_cmd}" trigger --subsystem-match=input --action=add
+  "${udevadm_cmd}" settle
+}
+
+apply_on() {
+  set_rsinput_options 1
+  "${systemctl_cmd}" disable --now inputplumber.service
+  "${systemctl_cmd}" mask inputplumber.service
+  show_hidden_devices
+  mkdir -p "$(dirname "${inputd_dropin}")"
+  printf '[Service]\nEnvironment=THORCH_INPUTD_MOUSE_ENABLE=1\n' > "${inputd_dropin}"
+  "${systemctl_cmd}" daemon-reload
+  "${systemctl_cmd}" restart thorch-inputd.service
+}
+
+apply_off() {
+  set_rsinput_options 0
+  rm -f "${inputd_dropin}"
+  "${systemctl_cmd}" unmask inputplumber.service
+  "${systemctl_cmd}" daemon-reload
+  "${systemctl_cmd}" enable --now inputplumber.service
+  "${systemctl_cmd}" restart thorch-inputd.service
+}
+
+case "${1:-status}" in
+  status)
+    read_state
+    ;;
+  on)
+    # Saved only once the switch went through, so a kernel without 1066 leaves it off.
+    apply_on
+    mkdir -p "$(dirname "${state_file}")"
+    : > "${state_file}"
+    read_state
+    ;;
+  off)
+    apply_off
+    rm -f "${state_file}"
+    read_state
+    ;;
+  apply)
+    # Boot: the rsinput options do not survive a reboot, the mask and the drop-in do.
+    if [[ "$(read_state)" == "on" ]]; then
+      set_rsinput_options 1
+    fi
+    ;;
+  *)
+    usage
+    ;;
+esac

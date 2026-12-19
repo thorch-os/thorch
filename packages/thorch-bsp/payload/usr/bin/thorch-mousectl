@@ -38,6 +38,8 @@ find_thor_composite_device() {
 apply_inputplumber_profile() {
   local value="$1"
   [[ "${THORCH_MOUSECTL_NO_INPUTPLUMBER:-0}" != "1" ]] || return 0
+  # Direct controller mode: thorch-inputd reads the state file and moves the pointer itself.
+  [[ ! -e "${THORCH_DIRECT_INPUT_STATE:-/var/lib/thorch/direct-input}" ]] || return 0
   command -v busctl >/dev/null 2>&1 || return 0
 
   local profile="${gamepad_profile}"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Thorch direct controller mode rsinput options
+ConditionPathExists=/var/lib/thorch/direct-input
+Before=thorch-inputd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/thorch-direct-input apply
+
+[Install]
+WantedBy=multi-user.target
