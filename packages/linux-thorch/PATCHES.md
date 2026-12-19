@@ -19,6 +19,9 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   System sleep quiesce + 3.3 V supply gating, MCU version handshake with
   retries, 250 Hz report interval, decoupled trigger reference, and UART
   frame reassembly.
+- **1312** RSInput direct controller mode options (off by default, runtime
+  writable): Xbox face codes and Steam's Quick Access chord for `BTN_BACK`,
+  set by `thorch-direct-input` when InputPlumber is masked.
 - **1019, 1023** Thermal (`qcom-tsens`)
   Skip spurious `uplow` wake IRQ on SM8550 and mask lower-threshold IRQs
   across suspend.

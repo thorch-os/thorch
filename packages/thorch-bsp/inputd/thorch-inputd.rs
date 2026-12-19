@@ -1231,6 +1231,7 @@ impl Config {
                 &[
                     "pmic_resin",
                     "gpio-keys",
+                    "gpio-keys-ayn",
                     "AYN Odin2 Gamepad",
                     "RSInput Gamepad",
                     "InputPlumber Keyboard",
@@ -1339,7 +1340,9 @@ fn input_devices(config: &Config) -> Vec<PathBuf> {
             let primary = config.event_root.join(event_name.as_ref());
             let hidden = config.hidden_event_root.join(event_name.as_ref());
             if !primary.exists() && hidden.exists() {
-                devices.push(hidden);
+                if !read_only_unhidden(&name) {
+                    devices.push(hidden);
+                }
             } else {
                 devices.push(primary);
             }
@@ -1373,6 +1376,12 @@ fn is_controller_device(name: &str) -> bool {
             | "Valve Software Steam Deck Controller"
             | "Microsoft Xbox Series S|X Controller"
     )
+}
+
+// While InputPlumber hides the AYN key it forwards KEY_F24 through its own keyboard, so the
+// source is read only when it is visible (direct controller mode, thorch-direct-input).
+fn read_only_unhidden(name: &str) -> bool {
+    name == "gpio-keys-ayn"
 }
 
 fn is_pointer_device(name: &str) -> bool {
@@ -2455,7 +2464,8 @@ mod tests {
             .contains("Valve Software Steam Deck Controller"));
         assert!(config.device_names.contains("pmic_resin"));
         assert!(config.device_names.contains("gpio-keys"));
-        assert!(!config.device_names.contains("gpio-keys-ayn"));
+        assert!(config.device_names.contains("gpio-keys-ayn"));
+        assert!(read_only_unhidden("gpio-keys-ayn"));
         assert!(!config.device_names.contains("gpio-keys-lid"));
         assert!(!config.device_names.contains("pmic_pwrkey"));
         assert!(!can_grab_device("pmic_pwrkey"));
@@ -2517,6 +2527,33 @@ mod tests {
             input_devices(&config),
             vec![dev_input.join("event1"), hidden_event.join("event2")]
         );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn input_devices_read_the_ayn_key_only_while_unhidden() {
+        let _guard = env_lock().lock().unwrap();
+        let root = test_root("ayn-key");
+        let sys_input = root.join("sys/class/input");
+        let dev_input = root.join("dev/input");
+        let hidden_event = root.join("dev/inputplumber/sources");
+        write(&sys_input.join("event3/device/name"), "gpio-keys-ayn\n");
+        fs::create_dir_all(&dev_input).unwrap();
+        write(&hidden_event.join("event3"), "");
+
+        let mut config = Config::load();
+        config.input_root = sys_input;
+        config.event_root = dev_input.clone();
+        config.hidden_event_root = hidden_event.clone();
+        config.device_names = HashSet::from(["gpio-keys-ayn".to_string()]);
+
+        // InputPlumber hides it and forwards KEY_F24 through InputPlumber Keyboard.
+        assert!(input_devices(&config).is_empty());
+
+        fs::remove_file(hidden_event.join("event3")).unwrap();
+        write(&dev_input.join("event3"), "");
+        assert_eq!(input_devices(&config), vec![dev_input.join("event3")]);
 
         let _ = fs::remove_dir_all(root);
     }
