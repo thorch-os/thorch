@@ -2396,7 +2396,11 @@ void ControlBackend::setFanSensorMode(const QString &mode)
 
 void ControlBackend::setRgbState(const QString &mode, int brightness, const QString &hexColor)
 {
-    const QString normMode = (mode == QLatin1String("battery") || mode == QLatin1String("static") || mode == QLatin1String("off"))
+    const QString normMode = (mode == QLatin1String("battery")
+                              || mode == QLatin1String("static")
+                              || mode == QLatin1String("gradient")
+                              || mode == QLatin1String("effect")
+                              || mode == QLatin1String("off"))
         ? mode
         : m_rgbMode;
     const int normBright = qBound(0, brightness, 255);
