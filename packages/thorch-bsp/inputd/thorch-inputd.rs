@@ -4,7 +4,7 @@ use std::ffi::c_char;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
@@ -1339,10 +1339,12 @@ fn input_devices(config: &Config) -> Vec<PathBuf> {
         if config.device_names.contains(&name) {
             let primary = config.event_root.join(event_name.as_ref());
             let hidden = config.hidden_event_root.join(event_name.as_ref());
-            if !primary.exists() && hidden.exists() {
-                if !read_only_unhidden(&name) {
-                    devices.push(hidden);
+            if read_only_unhidden(&name) {
+                if primary.exists() && !hidden_in_place(config, &primary) {
+                    devices.push(primary);
                 }
+            } else if !primary.exists() && hidden.exists() {
+                devices.push(hidden);
             } else {
                 devices.push(primary);
             }
@@ -1382,6 +1384,17 @@ fn is_controller_device(name: &str) -> bool {
 // source is read only when it is visible (direct controller mode, thorch-direct-input).
 fn read_only_unhidden(name: &str) -> bool {
     name == "gpio-keys-ayn"
+}
+
+// InputPlumber 0.86 hides a source in place: mode 0000 and an entry in /dev/inputplumber/by-hidden.
+fn hidden_in_place(config: &Config, primary: &Path) -> bool {
+    let mode_cleared =
+        fs::metadata(primary).is_ok_and(|meta| meta.permissions().mode() & 0o777 == 0);
+    let by_hidden = config.hidden_event_root.with_file_name("by-hidden");
+    mode_cleared
+        || primary
+            .file_name()
+            .is_some_and(|event| by_hidden.join(event).exists())
 }
 
 fn is_pointer_device(name: &str) -> bool {
@@ -1805,6 +1818,7 @@ fn remove_device(
 }
 
 fn prune_missing_devices(
+    config: &Config,
     devices: &mut HashMap<i32, OpenedDevice>,
     opened_paths: &mut HashSet<PathBuf>,
     pressed: &mut HashSet<u16>,
@@ -1813,7 +1827,11 @@ fn prune_missing_devices(
 ) {
     let missing_fds: Vec<i32> = devices
         .iter()
-        .filter_map(|(fd, opened)| (!opened.path.exists()).then_some(*fd))
+        .filter_map(|(fd, opened)| {
+            let gone = !opened.path.exists()
+                || (read_only_unhidden(&opened.name) && hidden_in_place(config, &opened.path));
+            gone.then_some(*fd)
+        })
         .collect();
     for fd in missing_fds {
         remove_device(
@@ -1823,7 +1841,7 @@ fn prune_missing_devices(
             pressed,
             modifier_fds,
             grabbed_fds,
-            "path disappeared",
+            "path disappeared or was hidden",
         );
     }
 }
@@ -2342,6 +2360,7 @@ fn main() {
 
         if rescan {
             prune_missing_devices(
+                &config,
                 &mut devices,
                 &mut opened_paths,
                 &mut pressed,
@@ -2554,6 +2573,14 @@ mod tests {
         fs::remove_file(hidden_event.join("event3")).unwrap();
         write(&dev_input.join("event3"), "");
         assert_eq!(input_devices(&config), vec![dev_input.join("event3")]);
+
+        // InputPlumber 0.86 hides it in place instead.
+        let by_hidden = root.join("dev/inputplumber/by-hidden");
+        write(&by_hidden.join("event3"), "");
+        assert!(input_devices(&config).is_empty());
+        fs::remove_file(by_hidden.join("event3")).unwrap();
+        fs::set_permissions(dev_input.join("event3"), fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(input_devices(&config).is_empty());
 
         let _ = fs::remove_dir_all(root);
     }
