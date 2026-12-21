@@ -1,6 +1,6 @@
-From 1a90579970bad153ebdd0b3fceb8313ac20f9a85 Mon Sep 17 00:00:00 2001
+From 4ed2fe3626bc6c13da2d7104c970af38d05c90e0 Mon Sep 17 00:00:00 2001
 From: cerroverb <84094990+cerroverb@users.noreply.github.com>
-Date: Sat, 19 Dec 2026 02:32:25 +0000
+Date: Mon, 21 Dec 2026 00:22:07 +0000
 Subject: [PATCH] input: rsinput: optional Xbox face codes and Quick Access
  chord
 
@@ -21,17 +21,18 @@ xpad target (src/input/target/xpad.rs, MIN_CHORD_TIME). The steps run
 from a delayed work, and a status frame and a chord step never report in
 the middle of each other. The chord's Guide and A are held on their own,
 so a physical Guide or A is not released by the chord and the other way
-round. Chords are queued in due order and never share a step; a press
+round. Chords are queued in due order and never share a step. A press
 without room for its whole chord is dropped with its release.
 
 Each option is latched while no affected button is held, so changing it
-cannot leave a key down.
+cannot leave a key down. Suspend cancels a pending chord and clears its
+state, since the MCU is powered down across sleep.
 ---
- drivers/input/joystick/rsinput.c | 161 ++++++++++++++++++++++++++++++-
- 1 file changed, 156 insertions(+), 5 deletions(-)
+ drivers/input/joystick/rsinput.c | 171 ++++++++++++++++++++++++++++++-
+ 1 file changed, 166 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 6ec675e..60f4003 100644
+index 6ec675e..a934856 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
 @@ -19,6 +19,8 @@
@@ -95,7 +96,7 @@ index 6ec675e..60f4003 100644
  static const unsigned int keymap[] = {
      BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT,
      BTN_NORTH,   BTN_WEST,	    BTN_EAST,	   BTN_SOUTH,
-@@ -161,6 +196,107 @@ static const unsigned int keymap[] = {
+@@ -161,6 +196,109 @@ static const unsigned int keymap[] = {
      BTN_THUMBL,  BTN_THUMBR,    BTN_MODE,	   BTN_BACK
  };
  
@@ -150,6 +151,8 @@ index 6ec675e..60f4003 100644
 +    rsinput_chord_send(drv, &drv->chord[0]);
 +    drv->chord_len--;
 +    memmove(drv->chord, drv->chord + 1, drv->chord_len * sizeof(drv->chord[0]));
++    if (!drv->chord_len && time_after(jiffies, drv->chord_last_due))
++        drv->chord_last_due = jiffies;
 +    if (drv->chord_len && time_before(drv->chord[0].due, jiffies + step)) {
 +        unsigned long late = jiffies + step - drv->chord[0].due;
 +
@@ -178,7 +181,7 @@ index 6ec675e..60f4003 100644
 +    drv->chord[drv->chord_len++] = (struct rsinput_chord_step){ due, pressed ? BTN_MODE : BTN_SOUTH, pressed };
 +    drv->chord[drv->chord_len++] = (struct rsinput_chord_step){ due + step, pressed ? BTN_SOUTH : BTN_MODE, pressed };
 +    drv->chord_last_due = due + step;
-+    mod_delayed_work(system_wq, &drv->chord_work, 0);
++    mod_delayed_work(system_percpu_wq, &drv->chord_work, 0);
 +}
 +
 +static void rsinput_chord_work(struct work_struct *work)
@@ -196,14 +199,14 @@ index 6ec675e..60f4003 100644
 +    spin_unlock_irqrestore(&drv->report_lock, flags);
 +
 +    if (more)
-+        mod_delayed_work(system_wq, &drv->chord_work,
++        mod_delayed_work(system_percpu_wq, &drv->chord_work,
 +                         time_after(next, jiffies) ? next - jiffies : 0);
 +}
 +
  static uint8_t compute_checksum(const uint8_t *data, size_t len) {
      uint8_t checksum = 0;
  
-@@ -309,9 +445,8 @@ static void handle_cmd_commod(struct rsinput_driver *drv, const uint8_t *data, s
+@@ -309,9 +447,8 @@ static void handle_cmd_commod(struct rsinput_driver *drv, const uint8_t *data, s
  
  static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, size_t payload_length) {
      if (payload_length >= 6) {
@@ -214,7 +217,7 @@ index 6ec675e..60f4003 100644
      int i;
  
      if (update_params) {
-@@ -336,10 +471,20 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+@@ -336,10 +473,20 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
          update_params = 0;
      }
  
@@ -237,7 +240,7 @@ index 6ec675e..60f4003 100644
      }
  
      int16_t raw_trig_l = (data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8));
-@@ -374,7 +519,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+@@ -374,7 +521,7 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
      input_report_abs(drv->input, ABS_RY, drv->invert_ry ? ry * (-1) : ry);
  
      input_sync(drv->input);
@@ -246,7 +249,7 @@ index 6ec675e..60f4003 100644
  
      } else {
          dev_warn(&drv->serdev->dev, "Invalid CMD_STATUS response length\n");
-@@ -551,6 +696,9 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -551,6 +698,9 @@ static int rsinput_probe(struct serdev_device *serdev) {
      return -ENOMEM;
  
      init_completion(&drv->version_ack);
@@ -256,7 +259,7 @@ index 6ec675e..60f4003 100644
  
      drv->invert_x = device_property_present(&serdev->dev, "invert-x");
      drv->invert_y = device_property_present(&serdev->dev, "invert-y");
-@@ -700,6 +848,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -700,6 +850,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
      error = rsinput_init_commands(drv);
      if (error < 0) {
          serdev_device_close(serdev);
@@ -265,7 +268,7 @@ index 6ec675e..60f4003 100644
          return error;
      }
  
-@@ -710,6 +860,7 @@ static void rsinput_remove(struct serdev_device *serdev) {
+@@ -710,6 +862,7 @@ static void rsinput_remove(struct serdev_device *serdev) {
      struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
  
      serdev_device_close(serdev);
@@ -273,6 +276,25 @@ index 6ec675e..60f4003 100644
      input_unregister_device(drv->input);
      if (drv->enable_gpio)
          gpiod_set_value_cansleep(drv->enable_gpio, 0);
--- 
-2.56.1
-
+@@ -724,6 +877,7 @@ static void rsinput_remove(struct serdev_device *serdev) {
+ static int rsinput_suspend(struct device *dev)
+ {
+     struct rsinput_driver *drv = dev_get_drvdata(dev);
++    unsigned long flags;
+     int error;
+ 
+     /*
+@@ -746,6 +900,13 @@ static int rsinput_suspend(struct device *dev)
+         drv->vdd_off = true;
+     }
+ 
++    cancel_delayed_work_sync(&drv->chord_work);
++    spin_lock_irqsave(&drv->report_lock, flags);
++    drv->chord_len = 0;
++    drv->chord_guide = drv->chord_a = drv->chord_dropped = false;
++    drv->buttons = 0;
++    spin_unlock_irqrestore(&drv->report_lock, flags);
++
+     return 0;
+ }
+ 

@@ -25,6 +25,7 @@ case "${cmd}" in
   disable) rm -f "${state}/enabled-$1"; [[ "${now}" -eq 0 ]] || rm -f "${state}/active-$1" ;;
   enable)
     [[ ! -e "${state}/masked-$1" ]] || { echo "unit $1 is masked" >&2; exit 1; }
+    [[ ! -e "${THORCH_DIRECT_INPUT_STATE}" ]] || printf 'enabled while direct mode was saved\n' >> "${state}/calls"
     touch "${state}/enabled-$1"; [[ "${now}" -eq 0 ]] || touch "${state}/active-$1" ;;
   mask) touch "${state}/masked-$1" ;;
   unmask) rm -f "${state}/masked-$1" ;;
@@ -42,7 +43,9 @@ chmod 755 "${tmp}/systemctl" "${tmp}/udevadm"
 params="${tmp}/sys/module/rsinput/parameters"
 rules="${tmp}/run/udev/rules.d"
 state_dir="${tmp}/systemd"
-mkdir -p "${params}" "${rules}" "${state_dir}"
+hidden="${tmp}/dev/inputplumber/sources"
+mkdir -p "${params}" "${rules}" "${state_dir}" "${hidden}" "${tmp}/dev/input"
+touch "${hidden}/event9" "${hidden}/js0"
 printf 'N\n' > "${params}/xbox_face_codes"
 printf 'N\n' > "${params}/qam_chord"
 touch "${state_dir}/enabled-inputplumber.service" "${state_dir}/active-inputplumber.service"
@@ -55,6 +58,8 @@ export THORCH_DIRECT_INPUT_DROPIN="${tmp}/etc/systemd/system/thorch-inputd.servi
 export THORCH_DIRECT_INPUT_UDEV_RULES="${rules}"
 export THORCH_DIRECT_INPUT_SYSTEMCTL="${tmp}/systemctl"
 export THORCH_DIRECT_INPUT_UDEVADM="${tmp}/udevadm"
+export THORCH_DIRECT_INPUT_HIDDEN="${hidden}"
+export THORCH_DIRECT_INPUT_DEV="${tmp}/dev/input"
 
 [[ "$("${script}" status)" == "off" ]] || fail "direct mode must start off"
 
@@ -66,6 +71,8 @@ export THORCH_DIRECT_INPUT_UDEVADM="${tmp}/udevadm"
 [[ ! -e "${state_dir}/enabled-inputplumber.service" ]] || fail "on must disable InputPlumber"
 [[ ! -e "${rules}/73-inputplumber-hide-event9.rules" ]] || fail "on must drop InputPlumber's hide rules"
 [[ -e "${rules}/50-other.rules" ]] || fail "on must keep other udev rules"
+[[ -e "${tmp}/dev/input/event9" && -e "${tmp}/dev/input/js0" && ! -e "${hidden}/event9" ]] ||
+  fail "on must move nodes a crashed InputPlumber left hidden back to /dev/input"
 grep -qx 'Environment=THORCH_INPUTD_MOUSE_ENABLE=1' "${THORCH_DIRECT_INPUT_DROPIN}" ||
   fail "on must give thorch-inputd the Desktop Mouse"
 grep -qx 'udevadm trigger --subsystem-match=input --action=add' "${state_dir}/calls" ||
@@ -92,6 +99,8 @@ THORCH_MOUSE_STATE_FILE="${tmp}/run/thorch/controller-mouse.state" THORCH_MOUSEC
 [[ -e "${state_dir}/enabled-inputplumber.service" && -e "${state_dir}/active-inputplumber.service" ]] ||
   fail "off must enable and start InputPlumber"
 [[ ! -e "${THORCH_DIRECT_INPUT_DROPIN}" ]] || fail "off must remove the thorch-inputd drop-in"
+! grep -q 'enabled while direct mode was saved' "${state_dir}/calls" ||
+  fail "off must remove the saved state before InputPlumber starts (its thorch-mousectl apply)"
 
 # apply with direct mode off leaves the options alone.
 "${script}" apply
@@ -100,10 +109,27 @@ THORCH_MOUSE_STATE_FILE="${tmp}/run/thorch/controller-mouse.state" THORCH_MOUSEC
 # A kernel without the options fails loudly and leaves InputPlumber running.
 rm "${params}/qam_chord"
 if "${script}" on 2>"${tmp}/err"; then
-  fail "on must fail without rsinput patch 1066"
+  fail "on must fail without rsinput patch 1312"
 fi
-grep -q 'lacks rsinput patch 1066' "${tmp}/err" || fail "the error must name the missing kernel patch"
+grep -q 'lacks rsinput patch 1312' "${tmp}/err" || fail "the error must name the missing kernel patch"
 [[ -e "${state_dir}/active-inputplumber.service" ]] || fail "a failed switch must leave InputPlumber running"
 [[ "$("${script}" status)" == "off" ]] || fail "a failed switch must not save direct mode"
+
+# A kernel without the options (Image.bak) still gets InputPlumber back.
+printf 'N\n' > "${params}/qam_chord"
+"${script}" on >/dev/null
+rm "${params}/qam_chord"
+[[ "$("${script}" off)" == "off" ]] || fail "off must work on a kernel without the options"
+[[ -e "${state_dir}/active-inputplumber.service" ]] || fail "off must start InputPlumber on a kernel without the options"
+
+# Without root the error says so instead of blaming the kernel.
+if [[ "${EUID}" -ne 0 ]]; then
+  printf 'N\n' > "${params}/qam_chord"
+  chmod 444 "${params}/xbox_face_codes"
+  if "${script}" on 2>"${tmp}/err"; then
+    fail "on must fail when the options are not writable"
+  fi
+  grep -q 'run it as root' "${tmp}/err" || fail "the error must ask for root"
+fi
 
 printf 'thorch-direct-input fake test passed\n'

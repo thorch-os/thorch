@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Direct controller mode: InputPlumber is stopped and masked, so games and Steam read the rsinput
-# gamepad node itself. rsinput sends Xbox face codes and Steam's Quick Access chord, thorch-inputd
-# keeps the hotkeys and gives the Desktop Mouse.
+# Direct controller mode: InputPlumber masked, games and Steam read the rsinput gamepad node.
 set -euo pipefail
 
 state_file="${THORCH_DIRECT_INPUT_STATE:-/var/lib/thorch/direct-input}"
 params_dir="${THORCH_DIRECT_INPUT_PARAMS:-/sys/module/rsinput/parameters}"
 inputd_dropin="${THORCH_DIRECT_INPUT_DROPIN:-/etc/systemd/system/thorch-inputd.service.d/50-direct-input.conf}"
 hide_rules_dir="${THORCH_DIRECT_INPUT_UDEV_RULES:-/run/udev/rules.d}"
+hidden_dir="${THORCH_DIRECT_INPUT_HIDDEN:-/dev/inputplumber/sources}"
+input_dir="${THORCH_DIRECT_INPUT_DEV:-/dev/input}"
 systemctl_cmd="${THORCH_DIRECT_INPUT_SYSTEMCTL:-systemctl}"
 udevadm_cmd="${THORCH_DIRECT_INPUT_UDEVADM:-udevadm}"
 
@@ -25,19 +25,30 @@ read_state() {
 }
 
 set_rsinput_options() {
-  local value="$1" option
+  local value="$1" option param
   for option in xbox_face_codes qam_chord; do
-    [[ -w "${params_dir}/${option}" ]] || {
-      echo "thorch-direct-input: ${params_dir}/${option} is missing; the kernel lacks rsinput patch 1066" >&2
+    param="${params_dir}/${option}"
+    if [[ ! -e "${param}" ]]; then
+      # A kernel without the options (Image.bak, a downgrade) must still get InputPlumber back.
+      [[ "${value}" == 0 ]] && continue
+      echo "thorch-direct-input: ${param} is missing, the kernel lacks rsinput patch 1312" >&2
+      return 1
+    fi
+    [[ -w "${param}" ]] || {
+      echo "thorch-direct-input: ${param} is not writable, run it as root" >&2
       return 1
     }
-    printf '%s\n' "${value}" > "${params_dir}/${option}"
+    printf '%s\n' "${value}" > "${param}"
   done
 }
 
-# InputPlumber hides the devices it owns with runtime udev rules, which outlive its stop.
+# After an InputPlumber crash its hide rules and the nodes it moved stay behind.
 show_hidden_devices() {
+  local node
   rm -f "${hide_rules_dir}"/*-inputplumber-hide-*.rules
+  for node in "${hidden_dir}"/event* "${hidden_dir}"/js*; do
+    [[ -e "${node}" ]] && mv "${node}" "${input_dir}/"
+  done
   "${udevadm_cmd}" control --reload
   "${udevadm_cmd}" trigger --subsystem-match=input --action=add
   "${udevadm_cmd}" settle
@@ -68,15 +79,16 @@ case "${1:-status}" in
     read_state
     ;;
   on)
-    # Saved only once the switch went through, so a kernel without 1066 leaves it off.
+    # Saved only once the switch went through, so a kernel without 1312 leaves it off.
     apply_on
     mkdir -p "$(dirname "${state_file}")"
     : > "${state_file}"
     read_state
     ;;
   off)
-    apply_off
+    # inputplumber.service runs thorch-mousectl apply, which skips while this file exists.
     rm -f "${state_file}"
+    apply_off
     read_state
     ;;
   apply)
