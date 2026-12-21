@@ -32,7 +32,6 @@ for specification in \
   "${bsp_preset}:thorch-rgb.service" \
   "${bsp_preset}:thorch-rgb-battery.service" \
   "${bsp_preset}:thorch-rgb-effect.service" \
-  "${bsp_preset}:thorch-rgb-effect-resume.service" \
   "${bsp_preset}:thorch-rgb-poweroff.service" \
   "${gaming_preset}:udisks2.service" \
   "${desktop_preset}:NetworkManager.service" \

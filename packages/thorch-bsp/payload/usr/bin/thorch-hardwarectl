@@ -75,16 +75,32 @@ is_uint() {
   [[ "${1:-}" =~ ^[0-9]+$ ]]
 }
 
+normalize_uint() {
+  local value="$1"
+  is_uint "${value}" || return 1
+  value="${value#"${value%%[!0]*}"}"
+  value="${value:-0}"
+  ((${#value} <= 10)) || return 1
+  printf '%s\n' "${value}"
+}
+
+parse_uint_range() {
+  local value="$1" min="$2" max="$3" normalized
+  normalized="$(normalize_uint "${value}")" || return 1
+  ((10#${normalized} >= min && 10#${normalized} <= max)) || return 1
+  printf '%s\n' "${normalized}"
+}
+
 require_byte() {
   local name="$1" value="$2"
-  if ! is_uint "${value}" || ((value < 0 || value > 255)); then
+  if ! parse_uint_range "${value}" 0 255 >/dev/null; then
     die "${name} must be an integer from 0 to 255"
   fi
 }
 
 require_uint_range() {
   local name="$1" value="$2" min="$3" max="$4"
-  if ! is_uint "${value}" || ((value < min || value > max)); then
+  if ! parse_uint_range "${value}" "${min}" "${max}" >/dev/null; then
     die "${name} must be an integer from ${min} to ${max}"
   fi
 }
@@ -123,23 +139,19 @@ load_config() {
     off|battery|static|gradient|effect) ;;
     *) rgb_mode="battery" ;;
   esac
-  if ! is_uint "${rgb_brightness}" || ((rgb_brightness > 255)); then rgb_brightness="255"; fi
-  if ! is_uint "${rgb_static_r}" || ((rgb_static_r > 255)); then rgb_static_r="0"; fi
-  if ! is_uint "${rgb_static_g}" || ((rgb_static_g > 255)); then rgb_static_g="128"; fi
-  if ! is_uint "${rgb_static_b}" || ((rgb_static_b > 255)); then rgb_static_b="255"; fi
-  if ! is_uint "${rgb_gradient_r2}" || ((rgb_gradient_r2 > 255)); then rgb_gradient_r2="255"; fi
-  if ! is_uint "${rgb_gradient_g2}" || ((rgb_gradient_g2 > 255)); then rgb_gradient_g2="0"; fi
-  if ! is_uint "${rgb_gradient_b2}" || ((rgb_gradient_b2 > 255)); then rgb_gradient_b2="128"; fi
+  rgb_brightness="$(parse_uint_range "${rgb_brightness}" 0 255 || printf '255\n')"
+  rgb_static_r="$(parse_uint_range "${rgb_static_r}" 0 255 || printf '0\n')"
+  rgb_static_g="$(parse_uint_range "${rgb_static_g}" 0 255 || printf '128\n')"
+  rgb_static_b="$(parse_uint_range "${rgb_static_b}" 0 255 || printf '255\n')"
+  rgb_gradient_r2="$(parse_uint_range "${rgb_gradient_r2}" 0 255 || printf '255\n')"
+  rgb_gradient_g2="$(parse_uint_range "${rgb_gradient_g2}" 0 255 || printf '0\n')"
+  rgb_gradient_b2="$(parse_uint_range "${rgb_gradient_b2}" 0 255 || printf '128\n')"
   case "${rgb_effect}" in
     breathing|rainbow|wave|spiral) ;;
     *) rgb_effect="breathing" ;;
   esac
-  if ! is_uint "${rgb_effect_speed}" || ((rgb_effect_speed < 1 || rgb_effect_speed > 10)); then
-    rgb_effect_speed="5"
-  fi
-  if ! is_uint "${rgb_effect_fps}" || ((rgb_effect_fps < 1 || rgb_effect_fps > 30)); then
-    rgb_effect_fps="15"
-  fi
+  rgb_effect_speed="$(parse_uint_range "${rgb_effect_speed}" 1 10 || printf '5\n')"
+  rgb_effect_fps="$(parse_uint_range "${rgb_effect_fps}" 1 30 || printf '15\n')"
   haptics_clicks="${THORCH_HAPTICS_CLICKS:-${haptics_clicks}}"
   haptics_strength="${THORCH_HAPTICS_STRENGTH:-${haptics_strength}}"
   case "${haptics_clicks}" in
@@ -685,6 +697,9 @@ set_cpu_clocks() {
   require_uint_range policy0_khz "${p0}" 0 5000000
   require_uint_range policy3_khz "${p3}" 0 5000000
   require_uint_range policy7_khz "${p7}" 0 5000000
+  p0="$(normalize_uint "${p0}")"
+  p3="$(normalize_uint "${p3}")"
+  p7="$(normalize_uint "${p7}")"
 
   write_config_values \
     "THORCH_PERF_PROFILE=custom" \
@@ -706,7 +721,9 @@ set_gpu_clocks() {
   local min_mhz="$1" max_mhz="$2"
   require_uint_range gpu_min_mhz "${min_mhz}" 0 2000
   require_uint_range gpu_max_mhz "${max_mhz}" 0 2000
-  if (( min_mhz > 0 && max_mhz > 0 && min_mhz > max_mhz )); then
+  min_mhz="$(normalize_uint "${min_mhz}")"
+  max_mhz="$(normalize_uint "${max_mhz}")"
+  if (( 10#${min_mhz} > 0 && 10#${max_mhz} > 0 && 10#${min_mhz} > 10#${max_mhz} )); then
     die "gpu-clocks MIN_MHZ (${min_mhz}) cannot exceed MAX_MHZ (${max_mhz})"
   fi
 
@@ -832,6 +849,10 @@ set_rgb_state() {
   require_byte red "${red}"
   require_byte green "${green}"
   require_byte blue "${blue}"
+  brightness_value="$(normalize_uint "${brightness_value}")"
+  red="$(normalize_uint "${red}")"
+  green="$(normalize_uint "${green}")"
+  blue="$(normalize_uint "${blue}")"
 
   write_config_values \
     "THORCH_RGB_MODE=${mode_value}" \
@@ -876,6 +897,12 @@ set_rgb_gradient() {
   require_byte red2 "${r2}"
   require_byte green2 "${g2}"
   require_byte blue2 "${b2}"
+  r1="$(normalize_uint "${r1}")"
+  g1="$(normalize_uint "${g1}")"
+  b1="$(normalize_uint "${b1}")"
+  r2="$(normalize_uint "${r2}")"
+  g2="$(normalize_uint "${g2}")"
+  b2="$(normalize_uint "${b2}")"
 
   write_config_values \
     "THORCH_RGB_MODE=gradient" \
@@ -910,6 +937,7 @@ set_rgb_effect() {
     speed_value="${rgb_effect_speed}"
   fi
   require_uint_range rgb-effect-speed "${speed_value}" 1 10
+  speed_value="$(normalize_uint "${speed_value}")"
 
   write_config_values \
     "THORCH_RGB_MODE=effect" \

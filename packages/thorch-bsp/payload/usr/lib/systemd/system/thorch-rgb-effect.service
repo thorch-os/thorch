@@ -1,9 +1,9 @@
 [Unit]
 Description=Animate Thorch Thor RGB LED effects
 After=systemd-udevd.service thorch-rgb.service
-Conflicts=sleep.target
-Before=sleep.target
+Conflicts=thorch-rgb-battery.service
 ConditionPathExists=/sys/class/leds
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

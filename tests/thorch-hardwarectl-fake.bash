@@ -256,6 +256,46 @@ if run_ctl set rgb-effect invalid >/dev/null 2>&1; then
   fail "invalid rgb-effect unexpectedly succeeded"
 fi
 
+if run_ctl set rgb-effect rainbow 0 >/dev/null 2>&1; then
+  fail "zero rgb-effect speed unexpectedly succeeded"
+fi
+
+if run_ctl set rgb-effect rainbow 11 >/dev/null 2>&1; then
+  fail "out-of-range rgb-effect speed unexpectedly succeeded"
+fi
+
+if run_ctl set rgb-effect rainbow 09999 >/dev/null 2>&1; then
+  fail "leading-zero out-of-range rgb-effect speed unexpectedly succeeded"
+fi
+
+if run_ctl set rgb-gradient 0999 0 0 0377 0 0 >/dev/null 2>&1; then
+  fail "leading-zero out-of-range rgb-gradient unexpectedly succeeded"
+fi
+
+: > "${log}"
+run_ctl set rgb-gradient 000 090 255 255 000 008
+grep -qx 'THORCH_RGB_STATIC_R=0' "${tmp}/hardware.conf" || fail "rgb-gradient did not canonicalize R1"
+grep -qx 'THORCH_RGB_STATIC_G=90' "${tmp}/hardware.conf" || fail "rgb-gradient did not canonicalize G1"
+grep -qx 'THORCH_RGB_GRADIENT_B2=8' "${tmp}/hardware.conf" || fail "rgb-gradient did not canonicalize B2"
+grep -qx 'rgb gradient 0 90 255 255 0 8' "${log}" || fail "rgb-gradient did not pass canonicalized values"
+
+: > "${log}"
+run_ctl set rgb-brightness 128
+grep -qx 'THORCH_RGB_MODE=gradient' "${tmp}/hardware.conf" || fail "rgb-brightness did not preserve gradient mode"
+grep -qx 'THORCH_RGB_BRIGHTNESS=128' "${tmp}/hardware.conf" || fail "rgb-brightness did not persist 128"
+
+: > "${log}"
+run_ctl set rgb-effect wave
+grep -qx 'THORCH_RGB_MODE=effect' "${tmp}/hardware.conf" || fail "rgb-effect without speed did not switch mode"
+grep -qx 'THORCH_RGB_EFFECT=wave' "${tmp}/hardware.conf" || fail "rgb-effect without speed did not persist effect"
+grep -qx 'THORCH_RGB_EFFECT_SPEED=8' "${tmp}/hardware.conf" || fail "rgb-effect without speed did not preserve existing speed"
+grep -qx 'rgb effect wave 8' "${log}" || fail "rgb-effect without speed did not apply existing speed"
+
+: > "${log}"
+run_ctl set rgb-gradient 10 20 30 200 100 50
+run_ctl set rgb-effect rainbow 08
+grep -qx 'THORCH_RGB_EFFECT_SPEED=8' "${tmp}/hardware.conf" || fail "rgb-effect did not canonicalize leading-zero speed"
+
 rgb_status="$(run_ctl status)"
 grep -q '^rgb_mode: effect$' <<< "${rgb_status}" || fail "status did not report effect rgb_mode"
 grep -q '^rgb_gradient_to: 200 100 50$' <<< "${rgb_status}" || fail "status did not report rgb_gradient_to"
@@ -278,17 +318,23 @@ PY
 bad_rgb_cfg="${tmp}/bad-rgb.conf"
 cat > "${bad_rgb_cfg}" <<'EOF'
 THORCH_RGB_MODE=bogus
+THORCH_RGB_STATIC_R=0999
 THORCH_RGB_GRADIENT_R2=notanint
+THORCH_RGB_GRADIENT_G2=0377
 THORCH_RGB_EFFECT=bogus
-THORCH_RGB_EFFECT_SPEED=99
-THORCH_RGB_EFFECT_FPS=0
+THORCH_RGB_EFFECT_SPEED=09999
+THORCH_RGB_EFFECT_FPS=099999
 EOF
-bad_rgb_json="$(THORCH_HARDWARE_CONFIG="${bad_rgb_cfg}" THORCH_HARDWARE_SCHEDULER=regular "${script}" status-json)"
+bad_rgb_err="${tmp}/bad-rgb.stderr"
+bad_rgb_json="$(THORCH_HARDWARE_CONFIG="${bad_rgb_cfg}" THORCH_HARDWARE_SCHEDULER=regular "${script}" status-json 2>"${bad_rgb_err}")"
+[[ ! -s "${bad_rgb_err}" ]] || fail "malformed leading-zero config emitted stderr: $(cat "${bad_rgb_err}")"
 python - "${bad_rgb_json}" <<'PY'
 import json, sys
 d = json.loads(sys.argv[1])
 assert d["rgb_mode"] == "battery"
+assert d["rgb_static"] == [0, 128, 255]
 assert d["rgb_gradient_to"] == [255, 0, 128]
+assert d["rgb_gradient_to_hex"] == "#FF0080"
 assert d["rgb_effect"] == "breathing"
 assert d["rgb_effect_speed"] == 5
 assert d["rgb_effect_fps"] == 15
