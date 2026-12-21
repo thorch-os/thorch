@@ -1,7 +1,7 @@
 # AYN Thor Hardware, Dual Displays & Controls
 
 > **Full user guides & screenshots live on [thorch.org](https://thorch.org/):**
-> [AYN Thor Status](https://thorch.org/devices/ayn-thor/) · [Dual Screens, Deck & Themes](https://thorch.org/guides/dual-screen-and-desktop/) · [Controls, Mouse & Hotkeys](https://thorch.org/guides/controls-and-hotkeys/) · [Performance, Battery & Hardware](https://thorch.org/guides/hardware-and-power/) · [Troubleshooting](https://thorch.org/system/troubleshooting/)
+> [AYN Thor Status](https://thorch.org/devices/ayn-thor/) · [Dual Screens, Deck & Themes](https://thorch.org/guides/dual-screen-and-desktop/) · [Controls, Mouse & Hotkeys](https://thorch.org/guides/controls-and-hotkeys/) · [InputPlumber & Direct Mode](https://thorch.org/guides/input-modes/) · [Performance, Battery & Hardware](https://thorch.org/guides/hardware-and-power/) · [Troubleshooting](https://thorch.org/system/troubleshooting/)
 
 ## Dual Displays, Bottom Deck & Themes
 
@@ -20,10 +20,20 @@ thorch-screenctl keyboard top|bottom|auto|opposite
 thorch-run-bottom <command> [args...] # Launch app directly on the bottom screen
 ```
 
-## Gamepad, Desktop Mouse, Calibration & Hotkeys
+## Gamepad, InputPlumber, Direct Mode, Calibration & Hotkeys
 
-- **Desktop Mouse & Gamepad Modes**: Your built-in controls switch cleanly between **Desktop Mouse Mode** (Right Stick cursor with **Magnetic Mouse** smart button snapping and click stabilization, Left Stick smooth scrolling, D-Pad arrows, L1/R1 wheel, R2/A left-click, L2/B right-click, X middle-click, R3 toggle) and **Steam Deck Gamepad Mode** (activated automatically when launching Steam Deck Gaming Mode or Gamepad Tester). Configure Magnetic Mouse in **Thorch Tools → Controller** or via `thorch-magneticctl`.
-- **Stick & Trigger Calibration**: Open **Thorch Tools → Controller / Gamepad** or run `sudo thorch-gamepad-calibration calibrate` to tune stick and trigger deadzones and bounds.
+- **InputPlumber Mode *(default)***: Routes the built-in `rsinput` gamepad (~220 Hz MCU stream) and AYN button through **InputPlumber**, switching cleanly between **Desktop Mouse Mode** (Right Stick cursor with **Magnetic Mouse** smart button snapping and click stabilization, Left Stick 120 Hz inertial scrolling, D-Pad arrows, L1/R1 wheel, R2/A left-click, L2/B right-click, X middle-click, R3 toggle) and **Steam Deck Gamepad Mode** (virtual `deck-uhid` controller activated automatically when launching Steam Deck Gaming Mode or Gamepad Tester). Configure Magnetic Mouse in **Thorch Tools → Controller** or via `thorch-magneticctl`.
+- **Direct Controller Mode *(opt-in)***: For lowest gamepad latency (~0.05 ms stick / ~0.07 ms button evdev delivery without InputPlumber's 8 ms stick tick), mask InputPlumber so Steam and games read the kernel `rsinput` gamepad node directly while in-kernel options (`xbox_face_codes`, `qam_chord`) fix SDL X/Y mapping and Steam's Quick Access chord and `thorch-inputd` handles hotkeys, the AYN button, and a fallback Desktop Mouse (`Guide + R3` toggle, Left Stick cursor, Right Stick scroll):
+
+```bash
+thorch-direct-input status      # Check active mode (off = InputPlumber, on = Direct)
+sudo thorch-direct-input on     # Enable direct controller mode (persists across reboots)
+sudo thorch-direct-input off    # Restore default InputPlumber mode
+```
+
+See [docs/input.md](input.md) for the full InputPlumber vs. Direct Controller Mode architecture, control mappings, calibration workflow, and troubleshooting guide.
+
+- **Stick & Trigger Calibration**: Open **Thorch Tools → Controller / Gamepad** or run `sudo thorch-gamepad-calibration calibrate` to tune stick and trigger deadzones and bounds (saved calibration restores automatically at boot in both InputPlumber and Direct modes; switch to InputPlumber temporarily when running interactive calibration).
 - **Hardware Hotkeys**: Volume Up and Volume Down act normally on their own, and unlock shortcuts when combined with modifier buttons:
   - **AYN button**: Toggle the Bottom Deck control center *(decoupled from `Back`, so `Back` and `Home + A` open Steam's `...` Quick Access Menu cleanly in Gamepad Mode)*
   - **R3** or **Guide + R3**: Toggle **Desktop Mouse ↔ Gamepad Mode**

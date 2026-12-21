@@ -26,6 +26,7 @@ Full, searchable documentation lives at **[thorch.org](https://thorch.org/)**, w
 | **OpenABL Bootloader Setup** | [thorch.org/getting-started/openabl/](https://thorch.org/getting-started/openabl/) | [docs/install.md](docs/install.md) |
 | **Install to Internal Storage** | [thorch.org/getting-started/internal-storage/](https://thorch.org/getting-started/internal-storage/) | [docs/install.md](docs/install.md) |
 | **Dual Screens, Deck & Controls** | [thorch.org/guides/dual-screen-and-desktop/](https://thorch.org/guides/dual-screen-and-desktop/) · [Controls & Hotkeys](https://thorch.org/guides/controls-and-hotkeys/) | [docs/hardware.md](docs/hardware.md) |
+| **InputPlumber & Direct Controller Mode** | [thorch.org/guides/input-modes/](https://thorch.org/guides/input-modes/) | [docs/input.md](docs/input.md) |
 | **Steam, Games & Apps** | [thorch.org/guides/gaming/](https://thorch.org/guides/gaming/) | [docs/install.md](docs/install.md) |
 | **Performance, Battery & Hardware** | [thorch.org/guides/hardware-and-power/](https://thorch.org/guides/hardware-and-power/) · [AYN Thor Status](https://thorch.org/devices/ayn-thor/) | [docs/hardware.md](docs/hardware.md) |
 | **System Updates & Rollback** | [thorch.org/system/ota-and-updates/](https://thorch.org/system/ota-and-updates/) · [Snapshots](https://thorch.org/system/snapshots-and-rollback/) | [docs/ota.md](docs/ota.md) |
