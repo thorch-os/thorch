@@ -31,6 +31,5 @@ Full, searchable documentation lives at **[thorch.org](https://thorch.org/)**, w
 | **System Updates & Rollback** | [thorch.org/system/ota-and-updates/](https://thorch.org/system/ota-and-updates/) · [Snapshots](https://thorch.org/system/snapshots-and-rollback/) | [docs/ota.md](docs/ota.md) |
 | **Troubleshooting & FAQ** | [thorch.org/system/troubleshooting/](https://thorch.org/system/troubleshooting/) | — |
 | **Building from Source** | [thorch.org/development/building/](https://thorch.org/development/building/) | [docs/build.md](docs/build.md) |
-| **Repo & Key Operations** | [thorch.org/development/repo-operations/](https://thorch.org/development/repo-operations/) | [docs/ota.md](docs/ota.md) |
 
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Notices](NOTICE.md)

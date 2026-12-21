@@ -11,11 +11,13 @@ high.
 
 Undo the enable on every error after it, the same way remove does.
 ---
- drivers/input/joystick/rsinput.c | 38 ++++++++++++++++++++++++++------------
- 1 file changed, 26 insertions(+), 12 deletions(-)
+ drivers/input/joystick/rsinput.c | 42 ++++++++++++++++++++++++++------------
+ 1 file changed, 29 insertions(+), 13 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-@@ -620,8 +620,10 @@
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -770,8 +770,10 @@ static int rsinput_probe(struct serdev_device *serdev) {
      }
  
      error = serdev_device_open(serdev);
@@ -28,7 +30,7 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
  
      drv->serdev = serdev;
      drv->sequence_number = 0;
-@@ -629,14 +631,18 @@
+@@ -779,14 +781,18 @@ static int rsinput_probe(struct serdev_device *serdev) {
      serdev_device_set_drvdata(serdev, drv);
  
      error = serdev_device_set_baudrate(serdev, 115200);
@@ -51,7 +53,7 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
  
      drv->input->phys = "rsinput-gamepad/input0";
  
-@@ -685,7 +691,7 @@
+@@ -835,7 +841,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
      error = input_ff_create(drv->input, 1);
      if (error) {
          pr_err("Unable to create force feedback dev!\n");
@@ -60,7 +62,7 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
      }
  
      drv->input->ff->upload = rsinput_rumble_upload;
-@@ -693,17 +699,25 @@
+@@ -843,19 +849,27 @@ static int rsinput_probe(struct serdev_device *serdev) {
  
      error = input_register_device(drv->input);
      if (error)
@@ -72,6 +74,8 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
      error = rsinput_init_commands(drv);
 -    if (error < 0) {
 -        serdev_device_close(serdev);
+-        /* A BTN_BACK change during init can have queued the chord. */
+-        cancel_delayed_work_sync(&drv->chord_work);
 -        return error;
 -    }
 +    if (error < 0)
@@ -81,10 +85,12 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
 +
 +err_close:
 +    serdev_device_close(serdev);
++    /* A BTN_BACK change during init can have queued the chord. */
++    cancel_delayed_work_sync(&drv->chord_work);
 +err_vdd:
-+    if (drv->enable_gpio)
++    if (!IS_ERR_OR_NULL(drv->enable_gpio))
 +        gpiod_set_value_cansleep(drv->enable_gpio, 0);
-+    if (drv->reset_gpio)
++    if (!IS_ERR_OR_NULL(drv->reset_gpio))
 +        gpiod_set_value_cansleep(drv->reset_gpio, 0);
 +    regulator_disable(drv->vdd);
 +    return error;
@@ -93,4 +99,3 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
  static void rsinput_remove(struct serdev_device *serdev) {
 -- 
 2.55.0
-

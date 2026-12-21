@@ -107,13 +107,13 @@ restore_rgb_mode() {
 
   mode="$(cat "${state_dir}/rgb-mode" 2>/dev/null || true)"
   case "${mode}" in
-    battery|static) ;;
+    battery|static|gradient|effect) ;;
     *) mode="battery" ;;
   esac
 
   case "${mode}" in
-    battery)
-      "${hardware_cmd}" set rgb-mode battery
+    battery|gradient|effect)
+      "${hardware_cmd}" set rgb-mode "${mode}"
       ;;
     static)
       read -r red green blue < <(rgb_static_values)

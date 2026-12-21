@@ -26,6 +26,12 @@ rgb_brightness="255"
 rgb_static_r="0"
 rgb_static_g="128"
 rgb_static_b="255"
+rgb_gradient_r2="255"
+rgb_gradient_g2="0"
+rgb_gradient_b2="128"
+rgb_effect="breathing"
+rgb_effect_speed="5"
+rgb_effect_fps="15"
 haptics_clicks="1"
 haptics_strength="medium"
 
@@ -47,9 +53,11 @@ usage:
   thorch-hardwarectl set fan-profile quiet|moderate|aggressive|custom
   thorch-hardwarectl set fan-sensor-mode max|average
   thorch-hardwarectl set fan-state PROFILE SENSOR_MODE
-  thorch-hardwarectl set rgb-mode off|battery|static
+  thorch-hardwarectl set rgb-mode off|battery|static|gradient|effect
   thorch-hardwarectl set rgb-brightness 0..255
   thorch-hardwarectl set rgb-color R G B
+  thorch-hardwarectl set rgb-gradient R1 G1 B1 R2 G2 B2
+  thorch-hardwarectl set rgb-effect breathing|rainbow|wave|spiral [1..10]
   thorch-hardwarectl set rgb-state MODE BRIGHTNESS R G B
   thorch-hardwarectl set haptics-clicks on|off
   thorch-hardwarectl set haptics-strength light|medium|strong
@@ -67,16 +75,32 @@ is_uint() {
   [[ "${1:-}" =~ ^[0-9]+$ ]]
 }
 
+normalize_uint() {
+  local value="$1"
+  is_uint "${value}" || return 1
+  value="${value#"${value%%[!0]*}"}"
+  value="${value:-0}"
+  ((${#value} <= 10)) || return 1
+  printf '%s\n' "${value}"
+}
+
+parse_uint_range() {
+  local value="$1" min="$2" max="$3" normalized
+  normalized="$(normalize_uint "${value}")" || return 1
+  ((10#${normalized} >= min && 10#${normalized} <= max)) || return 1
+  printf '%s\n' "${normalized}"
+}
+
 require_byte() {
   local name="$1" value="$2"
-  if ! is_uint "${value}" || ((value < 0 || value > 255)); then
+  if ! parse_uint_range "${value}" 0 255 >/dev/null; then
     die "${name} must be an integer from 0 to 255"
   fi
 }
 
 require_uint_range() {
   local name="$1" value="$2" min="$3" max="$4"
-  if ! is_uint "${value}" || ((value < min || value > max)); then
+  if ! parse_uint_range "${value}" "${min}" "${max}" >/dev/null; then
     die "${name} must be an integer from ${min} to ${max}"
   fi
 }
@@ -105,6 +129,29 @@ load_config() {
   rgb_static_r="${THORCH_RGB_STATIC_R:-${rgb_static_r}}"
   rgb_static_g="${THORCH_RGB_STATIC_G:-${rgb_static_g}}"
   rgb_static_b="${THORCH_RGB_STATIC_B:-${rgb_static_b}}"
+  rgb_gradient_r2="${THORCH_RGB_GRADIENT_R2:-${rgb_gradient_r2}}"
+  rgb_gradient_g2="${THORCH_RGB_GRADIENT_G2:-${rgb_gradient_g2}}"
+  rgb_gradient_b2="${THORCH_RGB_GRADIENT_B2:-${rgb_gradient_b2}}"
+  rgb_effect="${THORCH_RGB_EFFECT:-${rgb_effect}}"
+  rgb_effect_speed="${THORCH_RGB_EFFECT_SPEED:-${rgb_effect_speed}}"
+  rgb_effect_fps="${THORCH_RGB_EFFECT_FPS:-${rgb_effect_fps}}"
+  case "${rgb_mode}" in
+    off|battery|static|gradient|effect) ;;
+    *) rgb_mode="battery" ;;
+  esac
+  rgb_brightness="$(parse_uint_range "${rgb_brightness}" 0 255 || printf '255\n')"
+  rgb_static_r="$(parse_uint_range "${rgb_static_r}" 0 255 || printf '0\n')"
+  rgb_static_g="$(parse_uint_range "${rgb_static_g}" 0 255 || printf '128\n')"
+  rgb_static_b="$(parse_uint_range "${rgb_static_b}" 0 255 || printf '255\n')"
+  rgb_gradient_r2="$(parse_uint_range "${rgb_gradient_r2}" 0 255 || printf '255\n')"
+  rgb_gradient_g2="$(parse_uint_range "${rgb_gradient_g2}" 0 255 || printf '0\n')"
+  rgb_gradient_b2="$(parse_uint_range "${rgb_gradient_b2}" 0 255 || printf '128\n')"
+  case "${rgb_effect}" in
+    breathing|rainbow|wave|spiral) ;;
+    *) rgb_effect="breathing" ;;
+  esac
+  rgb_effect_speed="$(parse_uint_range "${rgb_effect_speed}" 1 10 || printf '5\n')"
+  rgb_effect_fps="$(parse_uint_range "${rgb_effect_fps}" 1 30 || printf '15\n')"
   haptics_clicks="${THORCH_HAPTICS_CLICKS:-${haptics_clicks}}"
   haptics_strength="${THORCH_HAPTICS_STRENGTH:-${haptics_strength}}"
   case "${haptics_clicks}" in
@@ -241,6 +288,12 @@ allowed = {
     "THORCH_RGB_STATIC_G",
     "THORCH_RGB_STATIC_B",
     "THORCH_RGB_POLL_SECONDS",
+    "THORCH_RGB_GRADIENT_R2",
+    "THORCH_RGB_GRADIENT_G2",
+    "THORCH_RGB_GRADIENT_B2",
+    "THORCH_RGB_EFFECT",
+    "THORCH_RGB_EFFECT_SPEED",
+    "THORCH_RGB_EFFECT_FPS",
 }
 
 def parse(path: Path):
@@ -361,6 +414,14 @@ apply_rgb_mode() {
     static)
       "${rgb_cmd}" set "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}"
       ;;
+    gradient)
+      "${rgb_cmd}" gradient \
+        "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}" \
+        "${rgb_gradient_r2}" "${rgb_gradient_g2}" "${rgb_gradient_b2}"
+      ;;
+    effect)
+      "${rgb_cmd}" effect "${rgb_effect}" "${rgb_effect_speed}"
+      ;;
   esac
 }
 
@@ -385,6 +446,10 @@ print_status() {
   printf 'rgb_mode: %s\n' "${rgb_mode}"
   printf 'rgb_brightness: %s\n' "${rgb_brightness}"
   printf 'rgb_static: %s %s %s\n' "${rgb_static_r}" "${rgb_static_g}" "${rgb_static_b}"
+  printf 'rgb_gradient_to: %s %s %s\n' "${rgb_gradient_r2}" "${rgb_gradient_g2}" "${rgb_gradient_b2}"
+  printf 'rgb_effect: %s\n' "${rgb_effect}"
+  printf 'rgb_effect_speed: %s\n' "${rgb_effect_speed}"
+  printf 'rgb_effect_fps: %s\n' "${rgb_effect_fps}"
   printf 'haptics_clicks: %s\n' "${haptics_clicks}"
   printf 'haptics_strength: %s\n' "${haptics_strength}"
 }
@@ -393,6 +458,12 @@ print_status_json() {
   local scheduler
   load_config
   scheduler="$(current_scheduler)"
+  THORCH_STATUS_RGB_GRADIENT_R2="${rgb_gradient_r2}" \
+  THORCH_STATUS_RGB_GRADIENT_G2="${rgb_gradient_g2}" \
+  THORCH_STATUS_RGB_GRADIENT_B2="${rgb_gradient_b2}" \
+  THORCH_STATUS_RGB_EFFECT="${rgb_effect}" \
+  THORCH_STATUS_RGB_EFFECT_SPEED="${rgb_effect_speed}" \
+  THORCH_STATUS_RGB_EFFECT_FPS="${rgb_effect_fps}" \
   python - \
     "${cpu_boost}" "${disable_cpu0_idle_state1}" "${cpu_governor}" "${gpu_governor}" \
     "${fan_profile}" "${fan_sensor_mode}" "${rgb_mode}" "${rgb_brightness}" \
@@ -401,12 +472,16 @@ print_status_json() {
     "${cpu_max_policy7}" "${gpu_min_mhz}" "${gpu_max_mhz}" "${sysfs_root}" \
     "${haptics_clicks}" "${haptics_strength}" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 
 r = int(sys.argv[9])
 g = int(sys.argv[10])
 b = int(sys.argv[11])
+r2 = int(os.environ["THORCH_STATUS_RGB_GRADIENT_R2"])
+g2 = int(os.environ["THORCH_STATUS_RGB_GRADIENT_G2"])
+b2 = int(os.environ["THORCH_STATUS_RGB_GRADIENT_B2"])
 fan_profile = sys.argv[5]
 sysfs_root = Path(sys.argv[20])
 
@@ -491,6 +566,14 @@ print(json.dumps({
     "rgb_static_b": b,
     "rgb_static": [r, g, b],
     "rgb_static_hex": f"#{r:02X}{g:02X}{b:02X}",
+    "rgb_gradient_r2": r2,
+    "rgb_gradient_g2": g2,
+    "rgb_gradient_b2": b2,
+    "rgb_gradient_to": [r2, g2, b2],
+    "rgb_gradient_to_hex": f"#{r2:02X}{g2:02X}{b2:02X}",
+    "rgb_effect": os.environ["THORCH_STATUS_RGB_EFFECT"],
+    "rgb_effect_speed": int(os.environ["THORCH_STATUS_RGB_EFFECT_SPEED"]),
+    "rgb_effect_fps": int(os.environ["THORCH_STATUS_RGB_EFFECT_FPS"]),
     "haptics_clicks": sys.argv[21],
     "haptics_clicks_enabled": sys.argv[21] == "1",
     "haptics_strength": sys.argv[22],
@@ -614,6 +697,9 @@ set_cpu_clocks() {
   require_uint_range policy0_khz "${p0}" 0 5000000
   require_uint_range policy3_khz "${p3}" 0 5000000
   require_uint_range policy7_khz "${p7}" 0 5000000
+  p0="$(normalize_uint "${p0}")"
+  p3="$(normalize_uint "${p3}")"
+  p7="$(normalize_uint "${p7}")"
 
   write_config_values \
     "THORCH_PERF_PROFILE=custom" \
@@ -635,7 +721,9 @@ set_gpu_clocks() {
   local min_mhz="$1" max_mhz="$2"
   require_uint_range gpu_min_mhz "${min_mhz}" 0 2000
   require_uint_range gpu_max_mhz "${max_mhz}" 0 2000
-  if (( min_mhz > 0 && max_mhz > 0 && min_mhz > max_mhz )); then
+  min_mhz="$(normalize_uint "${min_mhz}")"
+  max_mhz="$(normalize_uint "${max_mhz}")"
+  if (( 10#${min_mhz} > 0 && 10#${max_mhz} > 0 && 10#${min_mhz} > 10#${max_mhz} )); then
     die "gpu-clocks MIN_MHZ (${min_mhz}) cannot exceed MAX_MHZ (${max_mhz})"
   fi
 
@@ -754,13 +842,17 @@ set_rgb_state() {
   local mode_value="$1" brightness_value="$2" red="$3" green="$4" blue="$5"
 
   case "${mode_value}" in
-    off|battery|static) ;;
-    *) die "rgb-mode must be off, battery, or static" ;;
+    off|battery|static|gradient|effect) ;;
+    *) die "rgb-mode must be off, battery, static, gradient, or effect" ;;
   esac
   require_byte rgb-brightness "${brightness_value}"
   require_byte red "${red}"
   require_byte green "${green}"
   require_byte blue "${blue}"
+  brightness_value="$(normalize_uint "${brightness_value}")"
+  red="$(normalize_uint "${red}")"
+  green="$(normalize_uint "${green}")"
+  blue="$(normalize_uint "${blue}")"
 
   write_config_values \
     "THORCH_RGB_MODE=${mode_value}" \
@@ -794,6 +886,69 @@ set_rgb_color() {
   local red="$1" green="$2" blue="$3"
   load_config
   set_rgb_state static "${rgb_brightness}" "${red}" "${green}" "${blue}"
+}
+
+set_rgb_gradient() {
+  local r1="$1" g1="$2" b1="$3" r2="$4" g2="$5" b2="$6"
+
+  require_byte red1 "${r1}"
+  require_byte green1 "${g1}"
+  require_byte blue1 "${b1}"
+  require_byte red2 "${r2}"
+  require_byte green2 "${g2}"
+  require_byte blue2 "${b2}"
+  r1="$(normalize_uint "${r1}")"
+  g1="$(normalize_uint "${g1}")"
+  b1="$(normalize_uint "${b1}")"
+  r2="$(normalize_uint "${r2}")"
+  g2="$(normalize_uint "${g2}")"
+  b2="$(normalize_uint "${b2}")"
+
+  write_config_values \
+    "THORCH_RGB_MODE=gradient" \
+    "THORCH_RGB_STATIC_R=${r1}" \
+    "THORCH_RGB_STATIC_G=${g1}" \
+    "THORCH_RGB_STATIC_B=${b1}" \
+    "THORCH_RGB_GRADIENT_R2=${r2}" \
+    "THORCH_RGB_GRADIENT_G2=${g2}" \
+    "THORCH_RGB_GRADIENT_B2=${b2}"
+
+  load_config
+  rgb_mode="gradient"
+  rgb_static_r="${r1}"
+  rgb_static_g="${g1}"
+  rgb_static_b="${b1}"
+  rgb_gradient_r2="${r2}"
+  rgb_gradient_g2="${g2}"
+  rgb_gradient_b2="${b2}"
+  apply_rgb_mode
+}
+
+set_rgb_effect() {
+  local effect_value="$1" speed_value="${2:-}"
+
+  case "${effect_value}" in
+    breathing|rainbow|wave|spiral) ;;
+    *) die "rgb-effect must be breathing, rainbow, wave, or spiral" ;;
+  esac
+
+  load_config
+  if [[ -z "${speed_value}" ]]; then
+    speed_value="${rgb_effect_speed}"
+  fi
+  require_uint_range rgb-effect-speed "${speed_value}" 1 10
+  speed_value="$(normalize_uint "${speed_value}")"
+
+  write_config_values \
+    "THORCH_RGB_MODE=effect" \
+    "THORCH_RGB_EFFECT=${effect_value}" \
+    "THORCH_RGB_EFFECT_SPEED=${speed_value}"
+
+  load_config
+  rgb_mode="effect"
+  rgb_effect="${effect_value}"
+  rgb_effect_speed="${speed_value}"
+  apply_rgb_mode
 }
 
 set_haptics_state() {
@@ -906,6 +1061,14 @@ case "${cmd}" in
       rgb-color)
         [[ "$#" -eq 4 ]] || usage
         set_rgb_color "$2" "$3" "$4"
+        ;;
+      rgb-gradient)
+        [[ "$#" -eq 7 ]] || usage
+        set_rgb_gradient "$2" "$3" "$4" "$5" "$6" "$7"
+        ;;
+      rgb-effect)
+        [[ "$#" -eq 2 || "$#" -eq 3 ]] || usage
+        set_rgb_effect "$2" "${3:-}"
         ;;
       rgb-state)
         [[ "$#" -eq 6 ]] || usage

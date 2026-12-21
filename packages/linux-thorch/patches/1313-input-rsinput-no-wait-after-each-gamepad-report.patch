@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 02:00:00 +0000
+Subject: [PATCH] input: rsinput: no wait after each gamepad report
+
+The second SET_PAR value is not a report period. The Thor's gamepad
+MCU waits that many milliseconds after every report it sends, on top of
+the time a report already takes. With 4 the stock firmware sends about
+125 reports per second, with 0 about 220, measured on a Thor.
+
+Keep the 6-count change threshold and send 0.
+---
+ drivers/input/joystick/rsinput.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -396,12 +396,12 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+         return -ETIMEDOUT;
+     }
+ 
+-    /* Report every 4 ms with a 6-count change threshold (~250 Hz active polling). */
++    /* 6-count change threshold, no wait after each report (the MCU sleeps this many ms after every report) */
+     uint8_t mcu_params[] = {
+         DATA_COMMOD_SET_PAR,
+         0x01,
+         0x00, 0x00, 0x00, 0x06,
+-        0x00, 0x00, 0x00, 0x04
++        0x00, 0x00, 0x00, 0x00
+     };
+     error = rsinput_send_command(drv, CMD_COMMOD, mcu_params, sizeof(mcu_params));
+     if (error < 0) {
+-- 
+2.55.0
