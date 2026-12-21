@@ -1,0 +1,274 @@
+name: Stable Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2026.12.22)"
+        required: true
+        type: string
+      title:
+        description: "Release title (leave empty for 'Thorch <tag>')"
+        required: false
+        type: string
+        default: ""
+      previous_tag:
+        description: "Previous tag to diff against (leave empty for automatic)"
+        required: false
+        type: string
+        default: ""
+      summary_note:
+        description: "Optional highlight paragraph shown at the top of the release notes"
+        required: false
+        type: string
+        default: ""
+      draft:
+        description: "Create as a draft release for review before publishing"
+        required: true
+        type: boolean
+        default: true
+      image_size:
+        description: "THORCH_IMAGE_SIZE"
+        required: true
+        type: string
+        default: "auto"
+      root_fstype:
+        description: "THORCH_ROOT_FSTYPE"
+        required: true
+        type: choice
+        options:
+          - btrfs
+          - ext4
+        default: "btrfs"
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: thorch-stable-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Stable Release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    permissions:
+      contents: write
+      packages: read
+    env:
+      # ARM64 image published by Builder Image run 29935184834. Keep in sync with nightly.yml.
+      THORCH_BUILDER_DIGEST: sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+      THORCH_DOCKER_IMAGE: ghcr.io/${{ github.repository_owner }}/thorch-build@sha256:8ef74e85679bbca19ed34ccd031ad11394d215cc38726e2bf0746e032fc9f541
+      THORCH_REPO_CHANNEL: stable
+      THORCH_IMAGE_SIZE: ${{ inputs.image_size || 'auto' }}
+      THORCH_ROOT_FSTYPE: ${{ inputs.root_fstype || 'btrfs' }}
+      THORCH_OUTPUT_DIR: output
+      THORCH_BUILD_DIR: build
+      THORCH_ROOTFS_RUNNER: chroot
+      THORCH_KERNEL_JOBS: ${{ vars.THORCH_KERNEL_JOBS || '4' }}
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Validate release inputs
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_PREV_TAG: ${{ inputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          [[ "${INPUT_TAG}" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]] || {
+            echo "::error::Invalid release tag '${INPUT_TAG}' (expected e.g. v2026.12.22 or v1.0.0)"
+            exit 1
+          }
+          if [[ -n "${INPUT_PREV_TAG}" && ! "${INPUT_PREV_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid previous_tag '${INPUT_PREV_TAG}'"
+            exit 1
+          fi
+          if existing_draft="$(gh release view "${INPUT_TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [[ "${existing_draft}" != "true" ]]; then
+              echo "::error::Release '${INPUT_TAG}' is already published; choose a new version tag."
+              exit 1
+            fi
+          fi
+          title="${INPUT_TITLE:-Thorch ${INPUT_TAG}}"
+          build_date="$(date -u +%Y%m%d)"
+          asset_base="thorch-arch-aarch64-${INPUT_TAG}"
+          {
+            printf 'tag=%s\n' "${INPUT_TAG}"
+            printf 'title=%s\n' "${title}"
+            printf 'build_date=%s\n' "${build_date}"
+            printf 'asset_base=%s\n' "${asset_base}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Load committed source pins
+        run: |
+          set -euo pipefail
+          source config/thorch.conf
+          [[ "${ROCKNIX_REF}" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::ROCKNIX_REF must be a full committed SHA, got ${ROCKNIX_REF}"
+            exit 1
+          }
+          [[ -n "${THORCH_KERNEL_REF:-}" ]] || {
+            echo "::error::THORCH_KERNEL_REF must be set"
+            exit 1
+          }
+          {
+            printf 'ROCKNIX_REF=%s\n' "${ROCKNIX_REF}"
+            printf 'THORCH_KERNEL_REF=%s\n' "${THORCH_KERNEL_REF}"
+            printf 'THORCH_SOC=%s\n' "${THORCH_SOC:-sm8550}"
+            printf 'THORCH_BASE_SNAPSHOT=%s\n' "${THORCH_BASE_SNAPSHOT:-}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Prepare host runner
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          sudo modprobe loop || true
+          command -v docker
+          command -v gh
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull immutable Thorch builder image
+        run: |
+          set -euo pipefail
+          if ! make docker-image-pull; then
+            echo '::error::Unable to pull the pinned builder. Verify GHCR package read access.'
+            exit 1
+          fi
+          repo_digests="$(docker image inspect "${THORCH_DOCKER_IMAGE}" --format '{{json .RepoDigests}}')"
+          grep -Fq "@${THORCH_BUILDER_DIGEST}" <<< "${repo_digests}" || {
+            echo "::error::Pulled builder did not report the required digest ${THORCH_BUILDER_DIGEST}"
+            exit 1
+          }
+
+      - name: Build and validate stable image in Thorch builder
+        run: |
+          set -euo pipefail
+          make docker-nightly
+          sudo chown -R "$(id -u):$(id -g)" output vendor build 2>/dev/null || true
+
+      - name: Package release assets and generate release notes
+        id: package
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+          ASSET_BASE: ${{ steps.meta.outputs.asset_base }}
+          PREV_TAG: ${{ inputs.previous_tag }}
+          SUMMARY_NOTE: ${{ inputs.summary_note }}
+        run: |
+          set -euo pipefail
+          image="${THORCH_OUTPUT_DIR}/thorch-arch-aarch64.img"
+          asset_dir="${THORCH_OUTPUT_DIR}/release"
+          asset="${asset_dir}/${ASSET_BASE}.img.zst"
+          checksum="${asset}.sha256"
+          notes="${asset_dir}/${ASSET_BASE}.notes.md"
+
+          mkdir -p "${asset_dir}"
+          zstd -T0 -19 -f -o "${asset}" "${image}"
+          (
+            cd "${asset_dir}"
+            sha256sum "$(basename "${asset}")" > "$(basename "${checksum}")"
+          )
+
+          asset_size_bytes="$(stat -c '%s' "${asset}")"
+          asset_sha256="$(awk '{ print $1; exit }' "${checksum}")"
+
+          notes_args=(
+            --repo "${GITHUB_REPOSITORY}"
+            --tag "${TAG}"
+            --channel stable
+            --head-commit "${GITHUB_SHA}"
+            --source-ref "${GITHUB_REF_NAME}"
+            --build-date "${BUILD_DATE}"
+            --soc "${THORCH_SOC:-sm8550}"
+            --rocknix-ref "${ROCKNIX_REF}"
+            --kernel-ref "${THORCH_KERNEL_REF}"
+            --root-fstype "${THORCH_ROOT_FSTYPE}"
+            --base-snapshot "${THORCH_BASE_SNAPSHOT:-}"
+            --builder-image "${THORCH_DOCKER_IMAGE}"
+            --asset-name "$(basename "${asset}")"
+            --checksum-name "$(basename "${checksum}")"
+            --asset-size-bytes "${asset_size_bytes}"
+            --asset-sha256 "${asset_sha256}"
+            --fetch-github
+            --output "${notes}"
+          )
+          if [[ -n "${PREV_TAG:-}" ]]; then
+            notes_args+=(--prev-tag "${PREV_TAG}")
+          fi
+          if [[ -f "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE" ]]; then
+            notes_args+=(--kernel-provenance "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE")
+          fi
+          if [[ -n "${SUMMARY_NOTE:-}" ]]; then
+            notes_args+=(--summary-note "${SUMMARY_NOTE}")
+          fi
+
+          python3 scripts/generate-release-notes.py "${notes_args[@]}"
+
+          {
+            printf 'asset=%s\n' "${asset}"
+            printf 'checksum=%s\n' "${checksum}"
+            printf 'notes=%s\n' "${notes}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Publish GitHub Release
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          NOTES: ${{ steps.package.outputs.notes }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+          IS_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSET}" "${CHECKSUM}" --clobber
+            edit_args=(--title "${TITLE}" --notes-file "${NOTES}" --target "${GITHUB_SHA}")
+            if [[ "${IS_DRAFT}" == "true" ]]; then
+              edit_args+=(--draft)
+            else
+              edit_args+=(--draft=false --latest)
+            fi
+            gh release edit "${TAG}" "${edit_args[@]}"
+          else
+            create_args=(
+              --title "${TITLE}"
+              --notes-file "${NOTES}"
+              --target "${GITHUB_SHA}"
+            )
+            if [[ "${IS_DRAFT}" == "true" ]]; then
+              create_args+=(--draft)
+            else
+              create_args+=(--latest)
+            fi
+            gh release create "${TAG}" "${ASSET}" "${CHECKSUM}" "${create_args[@]}"
+          fi
+
+          {
+            if [[ "${IS_DRAFT}" == "true" ]]; then
+              printf '## Created Draft Stable Release: `%s`\n\n' "${TAG}"
+              printf 'Review and publish from the [Releases page](https://github.com/%s/releases).\n\n' "${GITHUB_REPOSITORY}"
+            else
+              printf '## Published Stable Release: `%s`\n\n' "${TAG}"
+              printf 'Release URL: https://github.com/%s/releases/tag/%s\n\n' "${GITHUB_REPOSITORY}" "${TAG}"
+            fi
+            printf '> Reminder: run **Promote Nightly OTA to Stable** (`.github/workflows/promote-stable.yml`) if the `stable` OTA channel has not yet been promoted to match this release.\n\n'
+            cat "${NOTES}"
+          } >> "${GITHUB_STEP_SUMMARY}"

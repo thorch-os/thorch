@@ -68,6 +68,7 @@ jobs:
           declare -A PROMOTE_DST=()
           declare -A PROMOTE_STAGE=()
           declare -A PROMOTE_GRACE_FILTER=()
+          declare -A PROMOTE_SUMMARY=()
 
           # Check if a frozen [thorch-base] exists on nightly so it promotes in lockstep.
           # Never swallow transport/auth errors from R2.
@@ -153,7 +154,10 @@ jobs:
             grace_filter="${work}/grace-${repo_name}.filter"
             : > "${grace_filter}"
             PROMOTE_GRACE_FILTER["${repo_name}"]="${grace_filter}"
-            python3 - "${stage}" "${repo_name}" "${stage}/${repo_name}.db" "${cur_stable}/${repo_name}.db" "${grace_filter}" <<'PY'
+            summary_md="${work}/summary-${repo_name}.md"
+            : > "${summary_md}"
+            PROMOTE_SUMMARY["${repo_name}"]="${summary_md}"
+            python3 - "${stage}" "${repo_name}" "${stage}/${repo_name}.db" "${cur_stable}/${repo_name}.db" "${grace_filter}" "${summary_md}" <<'PY'
           import hashlib, pathlib, re, subprocess, sys, tarfile
 
           stage = pathlib.Path(sys.argv[1])
@@ -161,6 +165,7 @@ jobs:
           new_db = pathlib.Path(sys.argv[3])
           old_db = pathlib.Path(sys.argv[4])
           grace_filter = pathlib.Path(sys.argv[5])
+          summary_md = pathlib.Path(sys.argv[6])
           fn_re = re.compile(r"^[A-Za-z0-9@._+:-]+\.pkg\.tar\.[A-Za-z0-9]+$")
           sha_re = re.compile(r"^[0-9a-f]{64}$")
 
@@ -340,6 +345,28 @@ jobs:
                       rules.append(f"- /{old_fn}.sig\n")
               grace_filter.write_text("".join(rules), encoding="utf-8")
 
+          summary_lines = [f"### `{repo_name}` ({len(new_pkgs)} packages)\n\n"]
+          changes = []
+          for name in sorted(set(new_pkgs) | set(old_pkgs)):
+              old_ver = old_pkgs[name][0] if name in old_pkgs else None
+              new_ver = new_pkgs[name][0] if name in new_pkgs else None
+              if old_ver == new_ver:
+                  continue
+              if old_ver is None:
+                  changes.append((name, f"`{new_ver}` *(new)*"))
+              elif new_ver is None:
+                  changes.append((name, f"`{old_ver}` *(removed)*"))
+              else:
+                  changes.append((name, f"`{old_ver}` → `{new_ver}`"))
+          if changes:
+              summary_lines.append("| Package | Change |\n| --- | --- |\n")
+              for name, change in changes:
+                  summary_lines.append(f"| `{name}` | {change} |\n")
+          else:
+              summary_lines.append("No package version changes (already in sync with nightly).\n")
+          summary_lines.append("\n")
+          summary_md.write_text("".join(summary_lines), encoding="utf-8")
+
           print(f"Verified {len(new_pkgs)} active packages (+ {len(verified_fns) - len(new_pkgs)} grace packages) in {new_db.name}")
           PY
           done
@@ -374,4 +401,12 @@ jobs:
               "${PROMOTE_STAGE[${repo_name}]}" "${PROMOTE_DST[${repo_name}]}"
           done
 
-          printf 'Promoted verified nightly OTA repos (%s) to `stable`.\n' "${PROMOTE_REPOS[*]}" >> "${GITHUB_STEP_SUMMARY}"
+          {
+            printf '## Promoted Verified Nightly OTA Repos to `stable`\n\n'
+            printf 'Repositories promoted: `%s`\n\n' "${PROMOTE_REPOS[*]}"
+            for repo_name in "${PROMOTE_REPOS[@]}"; do
+              if [[ -s "${PROMOTE_SUMMARY[${repo_name}]}" ]]; then
+                cat "${PROMOTE_SUMMARY[${repo_name}]}"
+              fi
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"

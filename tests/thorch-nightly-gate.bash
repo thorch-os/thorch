@@ -50,10 +50,13 @@ assert_case "non-publishable only" "${sha_a}" "${sha_b}" '{
     {"filename": "README.md"},
     {"filename": "docs/ota.md"},
     {"filename": "tests/thorch-ota-publish.bash"},
+    {"filename": ".github/release.yml"},
     {"filename": ".github/workflows/ci.yml"},
     {"filename": ".github/workflows/promote-stable.yml"},
+    {"filename": ".github/workflows/release.yml"},
     {"filename": "scripts/ci.sh"},
     {"filename": "scripts/audit-release.sh"},
+    {"filename": "scripts/generate-release-notes.py"},
     {"filename": "Dockerfile"},
     {"filename": ".gitignore"}
   ]

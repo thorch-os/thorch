@@ -35,6 +35,11 @@ on:
         required: true
         type: boolean
         default: false
+      summary_note:
+        description: "Optional highlight note shown at the top of the release notes"
+        required: false
+        type: string
+        default: ""
   schedule:
     - cron: "37 13 * * *"
 
@@ -75,6 +80,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
 
       - name: Load committed source pins
         run: |
@@ -91,6 +98,8 @@ jobs:
           {
             printf 'ROCKNIX_REF=%s\n' "${ROCKNIX_REF}"
             printf 'THORCH_KERNEL_REF=%s\n' "${THORCH_KERNEL_REF}"
+            printf 'THORCH_SOC=%s\n' "${THORCH_SOC:-sm8550}"
+            printf 'THORCH_BASE_SNAPSHOT=%s\n' "${THORCH_BASE_SNAPSHOT:-}"
           } >> "${GITHUB_ENV}"
 
       - name: Check for an unpublished Thorch commit
@@ -101,8 +110,10 @@ jobs:
         run: |
           set -euo pipefail
           command -v gh
+          command -v jq
           command -v python3
           asset_dir="${THORCH_OUTPUT_DIR}/nightly"
+          mkdir -p "${asset_dir}"
           config="$(
             printf '%s\n' \
               "${GITHUB_REF}" \
@@ -114,9 +125,12 @@ jobs:
               cut -c1-16
           )"
           manifest_asset="thorch-nightly-${config}.build-manifest"
+          releases_json="${asset_dir}/releases.json"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "${releases_json}"
           previous_asset_id="$(
-            gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq "[.[] | select(.prerelease) | .assets[] | select(.name == \"${manifest_asset}\")][0].id // empty"
+            jq -r --arg name "${manifest_asset}" \
+              '[.[] | select(.prerelease and (.draft | not)) | .assets[] | select(.name == $name)][0].id // empty' \
+              "${releases_json}"
           )"
 
           changed=true
@@ -266,26 +280,38 @@ jobs:
         run: |
           set -euo pipefail
           build_date="$(date -u +%Y%m%d)"
+          build_date_iso="$(date -u +%Y-%m-%d)"
           config="${{ steps.changes.outputs.config }}"
           tag="nightly-${build_date}-${config}"
           asset_base="thorch-arch-aarch64-${tag}"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" && "${THORCH_ROOT_FSTYPE}" == "btrfs" && "${THORCH_IMAGE_SIZE}" == "auto" ]]; then
+            title="Thorch Nightly ${build_date_iso}"
+          else
+            title="Thorch Nightly ${build_date_iso} (${THORCH_ROOT_FSTYPE}, ${config:0:8})"
+          fi
           {
             printf 'build_date=%s\n' "${build_date}"
             printf 'tag=%s\n' "${tag}"
-            printf 'title=Thorch nightly %s [%s]\n' "${build_date}" "${config}"
+            printf 'title=%s\n' "${title}"
             printf 'asset_base=%s\n' "${asset_base}"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Package release assets
         if: ${{ steps.changes.outputs.changed == 'true' }}
         id: package
+        env:
+          SUMMARY_NOTE: ${{ inputs.summary_note }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+          ASSET_BASE: ${{ steps.meta.outputs.asset_base }}
+          MANIFEST_ASSET: ${{ steps.changes.outputs.manifest_asset }}
         run: |
           set -euo pipefail
           image="${THORCH_OUTPUT_DIR}/thorch-arch-aarch64.img"
           asset_dir="${THORCH_OUTPUT_DIR}/nightly"
-          asset="${asset_dir}/${{ steps.meta.outputs.asset_base }}.img.zst"
+          asset="${asset_dir}/${ASSET_BASE}.img.zst"
           checksum="${asset}.sha256"
-          notes="${asset_dir}/${{ steps.meta.outputs.asset_base }}.notes.md"
+          notes="${asset_dir}/${ASSET_BASE}.notes.md"
 
           mkdir -p "${asset_dir}"
           zstd -T0 -19 -f -o "${asset}" "${image}"
@@ -294,21 +320,44 @@ jobs:
             sha256sum "$(basename "${asset}")" > "$(basename "${checksum}")"
           )
 
-          {
-            printf 'Automated Thorch nightly build.\n\n'
-            printf -- '- Commit: `%s`\n' "${GITHUB_SHA}"
-            printf -- '- Source ref: `%s`\n' "${GITHUB_REF_NAME}"
-            printf -- '- ROCKNIX_REF: `%s`\n' "${ROCKNIX_REF}"
-            printf -- '- THORCH_KERNEL_REF: `%s`\n' "${THORCH_KERNEL_REF}"
-            printf -- '- THORCH_ROOT_FSTYPE: `%s`\n' "${THORCH_ROOT_FSTYPE}"
-            printf -- '- Builder: `%s`\n' "${THORCH_DOCKER_IMAGE}"
-            printf -- '- Image asset: `%s`\n\n' "$(basename "${asset}")"
-            if [[ -f "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE" ]]; then
-              printf '## Kernel Provenance\n\n```text\n'
-              cat "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE" || true
-              printf '```\n'
-            fi
-          } > "${notes}"
+          asset_size_bytes="$(stat -c '%s' "${asset}")"
+          asset_sha256="$(awk '{ print $1; exit }' "${checksum}")"
+
+          notes_args=(
+            --repo "${GITHUB_REPOSITORY}"
+            --tag "${TAG}"
+            --channel nightly
+            --head-commit "${GITHUB_SHA}"
+            --source-ref "${GITHUB_REF_NAME}"
+            --build-date "${BUILD_DATE}"
+            --soc "${THORCH_SOC:-sm8550}"
+            --rocknix-ref "${ROCKNIX_REF}"
+            --kernel-ref "${THORCH_KERNEL_REF}"
+            --root-fstype "${THORCH_ROOT_FSTYPE}"
+            --base-snapshot "${THORCH_BASE_SNAPSHOT:-}"
+            --builder-image "${THORCH_DOCKER_IMAGE}"
+            --asset-name "$(basename "${asset}")"
+            --checksum-name "$(basename "${checksum}")"
+            --asset-size-bytes "${asset_size_bytes}"
+            --asset-sha256 "${asset_sha256}"
+            --manifest-asset "${MANIFEST_ASSET}"
+            --fetch-github
+            --output "${notes}"
+          )
+          if [[ -f "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE" ]]; then
+            notes_args+=(--kernel-provenance "${THORCH_KERNEL_OUT_DIR:-build/kernel-out}/PROVENANCE")
+          fi
+          if [[ -f "${asset_dir}/releases.json" ]]; then
+            notes_args+=(--releases-json "${asset_dir}/releases.json")
+          fi
+          if [[ -f "${asset_dir}/compare.json" ]]; then
+            notes_args+=(--compare-json "${asset_dir}/compare.json")
+          fi
+          if [[ -n "${SUMMARY_NOTE:-}" ]]; then
+            notes_args+=(--summary-note "${SUMMARY_NOTE}")
+          fi
+
+          python3 scripts/generate-release-notes.py "${notes_args[@]}"
 
           {
             printf 'asset=%s\n' "${asset}"
@@ -318,29 +367,35 @@ jobs:
 
       - name: Publish prerelease
         if: ${{ steps.changes.outputs.changed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          NOTES: ${{ steps.package.outputs.notes }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
         run: |
           set -euo pipefail
-          tag="${{ steps.meta.outputs.tag }}"
-          title="${{ steps.meta.outputs.title }}"
-          notes="${{ steps.package.outputs.notes }}"
-          asset="${{ steps.package.outputs.asset }}"
-          checksum="${{ steps.package.outputs.checksum }}"
-
           # Upload image + checksum now; the .build-manifest cursor is uploaded by
           # finalize-manifest AFTER publish-ota succeeds so a failed OTA run is
           # automatically retried on the next scheduled nightly.
-          if gh release view "${tag}" >/dev/null 2>&1; then
-            git tag --force "${tag}" "${GITHUB_SHA}"
-            git push --force origin "refs/tags/${tag}"
-            gh release upload "${tag}" "${asset}" "${checksum}" --clobber
-            gh release edit "${tag}" --title "${title}" --notes-file "${notes}" --prerelease
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            git tag --force "${TAG}" "${GITHUB_SHA}"
+            git push --force origin "refs/tags/${TAG}"
+            gh release upload "${TAG}" "${ASSET}" "${CHECKSUM}" --clobber
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file "${NOTES}" --target "${GITHUB_SHA}" --prerelease
           else
-            gh release create "${tag}" "${asset}" "${checksum}" \
-              --title "${title}" \
-              --notes-file "${notes}" \
+            gh release create "${TAG}" "${ASSET}" "${CHECKSUM}" \
+              --title "${TITLE}" \
+              --notes-file "${NOTES}" \
               --target "${GITHUB_SHA}" \
               --prerelease
           fi
+
+          {
+            printf '## Published Nightly Prerelease: `%s`\n\n' "${TAG}"
+            printf 'Release URL: https://github.com/%s/releases/tag/%s\n\n' "${GITHUB_REPOSITORY}" "${TAG}"
+            cat "${NOTES}"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload build manifest cursor artifact
         if: ${{ steps.changes.outputs.changed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_release) }}

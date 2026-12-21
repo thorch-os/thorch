@@ -40,6 +40,7 @@ NON_PUBLISHABLE_EXACT = frozenset(
         "scripts/check-thorch-image.sh",
         "scripts/ci.sh",
         "scripts/doctor.sh",
+        "scripts/generate-release-notes.py",
         "scripts/snapshot-base.sh",
         "scripts/test-rust-components.sh",
         "scripts/write-image.sh",

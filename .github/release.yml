@@ -1,0 +1,31 @@
+# GitHub automatic release notes configuration for Thorch.
+# Used by GitHub's "Generate release notes" UI/API and consumed by
+# scripts/generate-release-notes.py for PR categorization and new contributors.
+
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - github-actions[bot]
+  categories:
+    - title: Features & Enhancements
+      labels:
+        - enhancement
+        - feature
+    - title: Fixes & Improvements
+      labels:
+        - bug
+        - fix
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Build, CI & Dependencies
+      labels:
+        - dependencies
+        - github_actions
+        - ci
+    - title: Other Changes
+      labels:
+        - "*"
