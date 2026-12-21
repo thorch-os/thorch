@@ -25,6 +25,8 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
 - **1313** RSInput: no wait after each report. The MCU sleeps the second
   `SET_PAR` value in milliseconds after every report, so 1063's 4 held the
   Thor at about 125 reports/s. 0 gives about 220.
+- **1314** RSInput: power the MCU down when probe fails after enabling its
+  supply, instead of leaving it on and warning in `_regulator_put`.
 - **1019, 1023** Thermal (`qcom-tsens`)
   Skip spurious `uplow` wake IRQ on SM8550 and mask lower-threshold IRQs
   across suspend.
