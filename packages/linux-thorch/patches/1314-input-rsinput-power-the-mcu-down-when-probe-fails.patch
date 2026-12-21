@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 02:30:00 +0000
+Subject: [PATCH] input: rsinput: power the MCU down when probe fails
+
+Probe enables the MCU supply and then returns on every later error
+without disabling it. When the MCU does not answer the version
+handshake, the devm regulator release then warns in _regulator_put
+with the supply still enabled, and the enable and reset lines stay
+high.
+
+Undo the enable on every error after it, the same way remove does.
+---
+ drivers/input/joystick/rsinput.c | 38 ++++++++++++++++++++++++++------------
+ 1 file changed, 26 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+@@ -620,8 +620,10 @@
+     }
+ 
+     error = serdev_device_open(serdev);
+-    if (error)
+-        return dev_err_probe(&serdev->dev, error, "Unable to open UART device\n");
++    if (error) {
++        dev_err_probe(&serdev->dev, error, "Unable to open UART device\n");
++        goto err_vdd;
++    }
+ 
+     drv->serdev = serdev;
+     drv->sequence_number = 0;
+@@ -629,14 +631,18 @@
+     serdev_device_set_drvdata(serdev, drv);
+ 
+     error = serdev_device_set_baudrate(serdev, 115200);
+-    if (error < 0)
+-        return dev_err_probe(&serdev->dev, error, "Failed to set up host baud rate\n");
++    if (error < 0) {
++        dev_err_probe(&serdev->dev, error, "Failed to set up host baud rate\n");
++        goto err_close;
++    }
+ 
+     serdev_device_set_flow_control(serdev, false);
+ 
+     drv->input = devm_input_allocate_device(&serdev->dev);
+-    if (!drv->input)
+-        return -ENOMEM;
++    if (!drv->input) {
++        error = -ENOMEM;
++        goto err_close;
++    }
+ 
+     drv->input->phys = "rsinput-gamepad/input0";
+ 
+@@ -685,7 +691,7 @@
+     error = input_ff_create(drv->input, 1);
+     if (error) {
+         pr_err("Unable to create force feedback dev!\n");
+-        return error;
++        goto err_close;
+     }
+ 
+     drv->input->ff->upload = rsinput_rumble_upload;
+@@ -693,17 +699,25 @@
+ 
+     error = input_register_device(drv->input);
+     if (error)
+-        return error;
++        goto err_close;
+ 
+     serdev_device_set_client_ops(serdev, &rsinput_rx_ops);
+ 
+     error = rsinput_init_commands(drv);
+-    if (error < 0) {
+-        serdev_device_close(serdev);
+-        return error;
+-    }
++    if (error < 0)
++        goto err_close;
+ 
+     return 0;
++
++err_close:
++    serdev_device_close(serdev);
++err_vdd:
++    if (drv->enable_gpio)
++        gpiod_set_value_cansleep(drv->enable_gpio, 0);
++    if (drv->reset_gpio)
++        gpiod_set_value_cansleep(drv->reset_gpio, 0);
++    regulator_disable(drv->vdd);
++    return error;
+ }
+ 
+ static void rsinput_remove(struct serdev_device *serdev) {
+-- 
+2.55.0
+

@@ -19,6 +19,8 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   System sleep quiesce + 3.3 V supply gating, MCU version handshake with
   retries, 250 Hz report interval, decoupled trigger reference, and UART
   frame reassembly.
+- **1314** RSInput: power the MCU down when probe fails after enabling its
+  supply, instead of leaving it on and warning in `_regulator_put`.
 - **1019, 1023** Thermal (`qcom-tsens`)
   Skip spurious `uplow` wake IRQ on SM8550 and mask lower-threshold IRQs
   across suspend.
