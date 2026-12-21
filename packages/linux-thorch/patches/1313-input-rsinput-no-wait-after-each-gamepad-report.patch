@@ -14,7 +14,9 @@ Keep the 6-count change threshold and send 0.
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-@@ -258,12 +258,12 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -396,12 +396,12 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
          return -ETIMEDOUT;
      }
  
@@ -31,4 +33,3 @@ diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
      if (error < 0) {
 -- 
 2.55.0
-

@@ -17,8 +17,11 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   SM8550 300 MHz UniPro HS-G5 gear mapping.
 - **1004, 1009, 1055, 1063, 1064, 1065** RSInput gamepad MCU fixes
   System sleep quiesce + 3.3 V supply gating, MCU version handshake with
-  retries, 250 Hz report interval, decoupled trigger reference, and UART
-  frame reassembly.
+  retries, 6-count change threshold (report delay lowered in 1313),
+  decoupled trigger reference, and UART frame reassembly.
+- **1312** RSInput direct controller mode options (off by default, runtime
+  writable): Xbox face codes and Steam's Quick Access chord for `BTN_BACK`,
+  set by `thorch-direct-input` when InputPlumber is masked.
 - **1313** RSInput: no wait after each report. The MCU sleeps the second
   `SET_PAR` value in milliseconds after every report, so 1063's 4 held the
   Thor at about 125 reports/s. 0 gives about 220.

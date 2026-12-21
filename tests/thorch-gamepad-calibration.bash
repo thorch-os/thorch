@@ -33,6 +33,8 @@ grep -qx 'enable thorch-gamepad-calibration.service' "${preset}" ||
   fail "gamepad calibration preset does not enable service"
 grep -qx 'Before=inputplumber.service' "${unit}" ||
   fail "calibration restore unit is not ordered before inputplumber.service"
+grep -qx 'Before=thorch-inputd.service' "${unit}" ||
+  fail "calibration restore unit is not ordered before thorch-inputd.service"
 
 status_json="$(python3 "${cli}" status --json)"
 python3 - "${status_json}" <<'PY'
