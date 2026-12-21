@@ -19,6 +19,9 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   System sleep quiesce + 3.3 V supply gating, MCU version handshake with
   retries, 250 Hz report interval, decoupled trigger reference, and UART
   frame reassembly.
+- **1313** RSInput: no wait after each report. The MCU sleeps the second
+  `SET_PAR` value in milliseconds after every report, so 1063's 4 held the
+  Thor at about 125 reports/s. 0 gives about 220.
 - **1019, 1023** Thermal (`qcom-tsens`)
   Skip spurious `uplow` wake IRQ on SM8550 and mask lower-threshold IRQs
   across suspend.
