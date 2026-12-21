@@ -1,7 +1,7 @@
 # Thorch OTA Updates, Snapshots, and Repository Operations
 
-> **User & maintainer guides on [thorch.org](https://thorch.org/):**
-> [System Updates](https://thorch.org/system/ota-and-updates/) · [Snapshots & Rollback](https://thorch.org/system/snapshots-and-rollback/) · [Repository & Key Operations](https://thorch.org/development/repo-operations/)
+> **User guides on [thorch.org](https://thorch.org/):**
+> [System Updates](https://thorch.org/system/ota-and-updates/) · [Snapshots & Rollback](https://thorch.org/system/snapshots-and-rollback/)
 
 Thorch delivers Over-The-Air (OTA) system updates through signed, multi-SoC Pacman repositories hosted on Cloudflare R2 (`https://repo.thorch.org`), backed by automatic Btrfs pre-update snapshots and atomic rollback that preserve your `/home` files, games, saves, and Flatpak apps.
 

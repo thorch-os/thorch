@@ -90,6 +90,13 @@ case "${1:-}" in
     printf 'static\n' > "${mode_file}"
     printf '%s %s %s\n' "$2" "$3" "$4" > "${static_file}"
     ;;
+  gradient)
+    [[ "$#" -eq 7 ]] || exit 2
+    printf 'gradient\n' > "${mode_file}"
+    ;;
+  effect)
+    printf 'effect\n' > "${mode_file}"
+    ;;
   *)
     echo "unexpected fake rgb command: ${1:-}" >&2
     exit 2
@@ -112,6 +119,8 @@ case "${1:-}" in
           off) "${rgb}" off ;;
           battery) "${rgb}" battery ;;
           static) exit 0 ;;
+          gradient) "${rgb}" gradient 0 128 255 255 0 128 ;;
+          effect) "${rgb}" effect ;;
           *) exit 2 ;;
         esac
         ;;
@@ -204,5 +213,21 @@ run_helper rgb toggle
 assert_status rgb on
 assert_rgb_mode static
 grep -qx '9 8 7' "${tmp}/rgb-state/static" || fail "RGB static color was not preserved"
+
+FAKE_RGB_STATE="${tmp}/rgb-state" "${tmp}/rgb" gradient 0 128 255 255 0 128
+run_helper rgb toggle
+assert_status rgb off
+grep -qx 'gradient' "${tmp}/quicksetting-state/rgb-mode" || fail "RGB previous gradient mode was not saved"
+run_helper rgb toggle
+assert_status rgb on
+assert_rgb_mode gradient
+
+FAKE_RGB_STATE="${tmp}/rgb-state" "${tmp}/rgb" effect
+run_helper rgb toggle
+assert_status rgb off
+grep -qx 'effect' "${tmp}/quicksetting-state/rgb-mode" || fail "RGB previous effect mode was not saved"
+run_helper rgb toggle
+assert_status rgb on
+assert_rgb_mode effect
 
 printf 'thorch quicksetting toggle fake systemd tests passed\n'

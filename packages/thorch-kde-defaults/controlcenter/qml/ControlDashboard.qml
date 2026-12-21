@@ -423,7 +423,16 @@ Item {
                                             if (!root.backend || root.backend.rgbMode === "off")
                                                 return "Off";
 
-                                            return root.backend.rgbMode === "static" ? "Static" : "Battery";
+                                            if (root.backend.rgbMode === "static")
+                                                return "Static";
+
+                                            if (root.backend.rgbMode === "gradient")
+                                                return "Gradient";
+
+                                            if (root.backend.rgbMode === "effect")
+                                                return "Effect";
+
+                                            return "Battery";
                                         }
                                         activeState: root.backend ? (root.backend.rgbMode !== "off") : false
                                         onTapped: {
