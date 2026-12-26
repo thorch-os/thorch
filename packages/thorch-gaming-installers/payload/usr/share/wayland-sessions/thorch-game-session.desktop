@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Plasma with Game Mode on its own (Thorch)
+Comment=Plasma Desktop, closed while Game Mode runs
+Exec=/usr/bin/thorch-game-session
+TryExec=/usr/bin/thorch-game-session
+Type=Application

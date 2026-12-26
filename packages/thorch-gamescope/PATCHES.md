@@ -10,7 +10,7 @@ Launch: logical landscape -W/-H, rotation autodetected from the primary plane (s
 sm8550 via kernel 0066, composite on sm8250); POCKNIX_PANEL_ROTATE_SHADER=1 forces
 --force-composition-rotation for panels past the 1088-line rotator cap.
 
-Last rebased: 2026-11-11 (0017-0019 panel profiles).
+Last rebased: 2026-12-26 (0020-0030 bottom panel lease).
 
 ## Carried
 
@@ -75,6 +75,34 @@ Last rebased: 2026-11-11 (0017-0019 panel profiles).
 - **0019** A panel profiled with exact Display P3 primaries counts as wide gamut, so vibrance 0
   is accurate sRGB and Steam's 0.5 a mild boost (`BIsWideGamut` wanted red y < 0.320; P3 red
   is 0.320). Source: armada 0019, verbatim.
+
+### Bottom panel lease
+
+Used only by the desktop-game session (`thorch-game-session`), where gamescope owns the display.
+
+- **0020** `--lease-connector` leases a second panel to companion apps over a socket, and
+  `--ignore-touch-device` keeps its touchscreen away from the main screen.
+  Source: OpenGamingCollective/gamescope e52dd05, `main.hpp` re-anchored.
+- **0021** A boot console plane no longer stays above the main screen after it is leased.
+  Needs: 0020. Source: OpenGamingCollective/gamescope#17, verbatim.
+- **0022** The leased panel is also offered through the standard `wp_drm_lease_device_v1`
+  protocol, so dslease games find it. Needs: 0020 and wayland-protocols >= 1.22.
+  Source: armada 0011, `main.hpp` re-anchored.
+- **0023** The WSI layer passes VK_KHR_display swapchains through without the hook warning.
+  Source: armada 0012, adapted to the older layer: a present of only display swapchains is
+  forwarded before any Gamescope handling.
+- **0024** gamescope can run as a second compositor on the leased panel. Needs: 0022.
+  Source: armada 0013, hunks re-anchored. 0027 and 0028 build on it.
+- **0025** The ignored touchscreen never reaches the main screen, held lease or not.
+  Needs: 0020. Source: armada 0014, verbatim.
+- **0026** The leased panel goes blank when a game returns it instead of keeping its last frame.
+  Needs: 0022. Source: armada 0015, verbatim.
+- **0027** A socket companion gives the panel up when a protocol client asks for it.
+  Needs: 0024. Source: armada 0016, hunks re-anchored.
+- **0028** A lease compositor no longer feeds the main session's mangoapp.
+  Needs: 0024. Source: armada 0022, one hunk re-anchored.
+- **0029** An idle lease compositor powers its panel down. Needs: 0024. Source: armada 0023, verbatim.
+- **0030** The leased panel sleeps with the main screen. Needs: 0027. Source: armada 0029, verbatim.
 
 ### Steam focus
 

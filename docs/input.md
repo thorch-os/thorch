@@ -62,6 +62,8 @@ thorch-magneticctl status       # Inspect Magnetic Mouse snapping & scroll setti
 
 `thorch-steamos-mode` automatically saves your Desktop Mouse state, switches to Gamepad Mode while Steam Deck Gaming Mode is running, and restores Desktop Mouse when you exit back to Plasma.
 
+`thorch-switch-session desktop-game` (reboots) closes Plasma while Game Mode runs and offers the bottom screen to games as a DRM lease. Without Plasma, the Bottom Deck, its button shortcuts and Plasma's brightness and volume overlays are not available. `thorch-switch-session desktop` turns it off.
+
 ---
 
 ## Direct Controller Mode (`thorch-direct-input`)

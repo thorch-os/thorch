@@ -6,7 +6,7 @@
 pkgname=thorch-gamescope
 epoch=1
 pkgver=3.16.31.r0
-pkgrel=2
+pkgrel=3
 _commit=f6916aacdecb4476f05746fef4dc49a650c28f05
 pkgdesc='SteamOS session compositing WM patched for AYN Thor / SM8550'
 arch=(aarch64)
@@ -85,6 +85,17 @@ source=(
   '0017-drm-synthesize-edid-for-edidless-internal-panels.patch'
   '0018-drm-support-known-display-profiles-for-edidless-panels.patch'
   '0019-color-p3-red-is-wide-gamut.patch'
+  '0020-drm-lease-connector-for-dual-screen-devices.patch'
+  '0021-drm-detach-plane-before-creating-the-lease.patch'
+  '0022-wlserver-implement-drm-lease-v1.patch'
+  '0023-wsi-layer-pass-through-display-surface-swapchains.patch'
+  '0024-drm-run-a-compositor-from-the-leased-output.patch'
+  '0025-wlserver-always-swallow-ignored-touch-device.patch'
+  '0026-drm-blank-leased-connector-on-release.patch'
+  '0027-drm-let-a-socket-lease-holder-yield-to-protocol-clients.patch'
+  '0028-mangoapp-keep-a-lease-client-off-the-shared-queue.patch'
+  '0029-drm-power-down-an-idle-lease-companion-output.patch'
+  '0030-drm-mirror-internal-screen-sleep-to-the-lease-companion.patch'
 )
 sha256sums=(
   'SKIP'
@@ -103,6 +114,17 @@ sha256sums=(
   '6ba23c2d1e260c571127225f1aab8dc8b5105cd45e680c5aff75564ad3fac416'
   '78401d0488617fdec3c2bc0adde6a6cf9d388fa91106a378e7b7d1b40ac2a158'
   '02409db0abeaec793d4a7f729487ab645e5bd2b866325e4f531bd28fad800622'
+  '28cf7e4bad740eeaab5c0259eea80fa4dc4798d0ef74690bc34ce2401057edc6'
+  'c128e08ce214c90db8591b2fa2473e093ba2df9ac8c60aa7a66508c752375860'
+  'ade920b3e71a87b003d858442540a76ad5e69d0d5dbeae70d16fd4fdb8a42e54'
+  'fe2dcd2ae2cae068d8f1e177e58659b5eda5c4cb1d0b6e6f5b785fd0a4375e90'
+  '0297d574b1422bcba7c1ae200fdfc940098d5ad19f7296e0e41d8e30a01a944e'
+  'a268deb682c8217ae1eb7b5ddf8cbdda3c57040123de0530fa3a597bc8a7e51e'
+  '0864225fcaf46d03fb796ca5dd9ac686dc4c9d0b55828cbe711158a86ba3158b'
+  '5fd26c0174f8e40ad186502826a1db2c6090f8828598771f7af1fb404c9708ea'
+  '936a784440221ef045e19e8bb13d64749bcc4442a821891647cb4789c40900ac'
+  'abcea6142d8f9869cda37654a774fa4d38ba0d4dafffe4dadfe68fe2e2e520df'
+  '00258575965a631ce7bd0d3d126d1655312d842fd38cd8f44a16706a7b04b828'
 )
 
 prepare() {
@@ -124,7 +146,18 @@ prepare() {
     0016-drm-sdr-color-management-through-dpu-output-luts.patch \
     0017-drm-synthesize-edid-for-edidless-internal-panels.patch \
     0018-drm-support-known-display-profiles-for-edidless-panels.patch \
-    0019-color-p3-red-is-wide-gamut.patch; do
+    0019-color-p3-red-is-wide-gamut.patch \
+    0020-drm-lease-connector-for-dual-screen-devices.patch \
+    0021-drm-detach-plane-before-creating-the-lease.patch \
+    0022-wlserver-implement-drm-lease-v1.patch \
+    0023-wsi-layer-pass-through-display-surface-swapchains.patch \
+    0024-drm-run-a-compositor-from-the-leased-output.patch \
+    0025-wlserver-always-swallow-ignored-touch-device.patch \
+    0026-drm-blank-leased-connector-on-release.patch \
+    0027-drm-let-a-socket-lease-holder-yield-to-protocol-clients.patch \
+    0028-mangoapp-keep-a-lease-client-off-the-shared-queue.patch \
+    0029-drm-power-down-an-idle-lease-companion-output.patch \
+    0030-drm-mirror-internal-screen-sleep-to-the-lease-companion.patch; do
     patch -p1 < "${srcdir}/${p}"
   done
 }

@@ -2,7 +2,7 @@
 
 pkgname=thorch-gaming-installers
 pkgver=1
-pkgrel=57
+pkgrel=58
 pkgdesc='Steam ARM64 and required FEX gaming setup for Thorch'
 arch=(aarch64)
 license=(GPL-2.0-or-later)
@@ -31,6 +31,7 @@ package() {
   chmod 755 "${pkgdir}/usr/bin/thorch-setup-steam-arm64"
   chmod 755 "${pkgdir}/usr/bin/thorch-start-steam-arm64"
   chmod 755 "${pkgdir}/usr/bin/thorch-steamos-mode"
+  chmod 755 "${pkgdir}/usr/bin/thorch-game-session"
   chmod 755 "${pkgdir}/usr/bin/steamos-session-select"
   chmod 755 "${pkgdir}/usr/bin/steamos-select-branch"
   chmod 755 "${pkgdir}/usr/bin/steamos-update"
