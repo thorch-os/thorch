@@ -27,6 +27,12 @@ Applied sequentially with zero fuzz (`git apply`) on top of upstream Linux
   Thor at about 125 reports/s. 0 gives about 220.
 - **1314** RSInput: power the MCU down when probe fails after enabling its
   supply, instead of leaving it on and warning in `_regulator_put`.
+- **1316** `misc: fastrpc`: fix a use-after-free in the dma-buf ops when the
+  FastRPC file closes before its buffer (Shawn Guo, on the list for stable).
+- **1317** `sm8550.dtsi`, `qcs8550.dtsi`: add the remote heap the ADSP sensors
+  process needs to start (Armada 0623, from justjoseorg's Odin 2 gyro work).
+- **1318** RSInput: `motion_sensors` device attribute, off by default, that adds
+  a Motion Sensors node with the gamepad's uniq for `thorch-gyro` (Armada 1321).
 - **1019, 1023** Thermal (`qcom-tsens`)
   Skip spurious `uplow` wake IRQ on SM8550 and mask lower-threshold IRQs
   across suspend.

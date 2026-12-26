@@ -1,0 +1,137 @@
+From: cerroverb <84094990+cerroverb@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:00:00 +0000
+Subject: [PATCH] input: rsinput: optional motion sensors node for direct mode
+
+The gamepad IMU sits behind the Snapdragon Sensor Core, which only
+userspace (libssc) can read. Without InputPlumber, SDL and Steam pair a
+motion sensors evdev node with a gamepad only when both report the same
+uniq, rsinput sets none, and uinput cannot set one.
+
+Add a motion_sensors device attribute, off by default. While it is 1, the
+gamepad has uniq = the serdev device name and a second input device
+(phys rsinput-gamepad/input1) is registered with the same uniq,
+INPUT_PROP_ACCELEROMETER, MSC_TIMESTAMP, accelerometer axes at 4096 per g
+and gyro axes at 16 per degree per second. A userspace service writes the
+IMU samples into that node. While it is 0 the driver behaves as before.
+
+Modelled on steam_sensors_register() in drivers/hid/hid-steam.c. Ported
+from the motion_sensors module parameter of Armada patch 1321, as an
+attribute because rsinput is built in here and direct mode is switched at
+runtime.
+---
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index f79611c..5e7f693 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -145,6 +145,8 @@ struct rsinput_chord_step {
+ struct rsinput_driver {
+     struct serdev_device *serdev;
+     struct input_dev *input;
++    /* Filled from userspace: only libssc can read the IMU behind the sensor DSP. */
++    struct input_dev *sensors;
+     struct platform_device *platform_dev;
+     struct regulator *vdd;
+     bool vdd_off;
+@@ -685,6 +687,94 @@ static ssize_t rumble_enable_store(struct device *dev, struct device_attribute *
+ 
+ static DEVICE_ATTR_RW(rumble_enable);
+ 
++#define RSINPUT_ACCEL_RES_PER_G   4096
++#define RSINPUT_ACCEL_RANGE       32768
++#define RSINPUT_GYRO_RES_PER_DPS  16
++#define RSINPUT_GYRO_RANGE        32768
++
++static int rsinput_sensors_register(struct rsinput_driver *drv)
++{
++    struct device *dev = &drv->serdev->dev;
++    struct input_dev *sensors;
++    int error;
++
++    sensors = devm_input_allocate_device(dev);
++    if (!sensors)
++        return -ENOMEM;
++
++    sensors->name = "RSInput Motion Sensors";
++    sensors->phys = "rsinput-gamepad/input1";
++    sensors->uniq = dev_name(dev);
++    sensors->id = drv->input->id;
++
++    __set_bit(INPUT_PROP_ACCELEROMETER, sensors->propbit);
++    input_set_capability(sensors, EV_MSC, MSC_TIMESTAMP);
++
++    for (unsigned int axis = ABS_X; axis <= ABS_Z; axis++) {
++        input_set_abs_params(sensors, axis, -RSINPUT_ACCEL_RANGE, RSINPUT_ACCEL_RANGE, 0, 0);
++        input_abs_set_res(sensors, axis, RSINPUT_ACCEL_RES_PER_G);
++    }
++    for (unsigned int axis = ABS_RX; axis <= ABS_RZ; axis++) {
++        input_set_abs_params(sensors, axis, -RSINPUT_GYRO_RANGE, RSINPUT_GYRO_RANGE, 0, 0);
++        input_abs_set_res(sensors, axis, RSINPUT_GYRO_RES_PER_DPS);
++    }
++
++    error = input_register_device(sensors);
++    if (error) {
++        input_free_device(sensors);
++        return error;
++    }
++
++    /* SDL pairs the two nodes by uniq, as for hid-steam. */
++    drv->input->uniq = sensors->uniq;
++    drv->sensors = sensors;
++    return 0;
++}
++
++static ssize_t motion_sensors_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++    struct rsinput_driver *drv = dev_get_drvdata(dev);
++
++    return sysfs_emit(buf, "%d\n", !!drv->sensors);
++}
++
++/* Two writers can hold the attribute open at once. */
++static DEFINE_MUTEX(rsinput_sensors_lock);
++
++static ssize_t motion_sensors_store(struct device *dev, struct device_attribute *attr,
++                                    const char *buf, size_t count)
++{
++    struct rsinput_driver *drv = dev_get_drvdata(dev);
++    bool enable;
++    int error;
++
++    error = kstrtobool(buf, &enable);
++    if (error)
++        return error;
++
++    guard(mutex)(&rsinput_sensors_lock);
++
++    if (enable && !drv->sensors) {
++        error = rsinput_sensors_register(drv);
++        if (error)
++            return error;
++    } else if (!enable && drv->sensors) {
++        input_unregister_device(drv->sensors);
++        drv->sensors = NULL;
++        drv->input->uniq = NULL;
++    }
++
++    return count;
++}
++
++static DEVICE_ATTR_RW(motion_sensors);
++
++static struct attribute *rsinput_attrs[] = {
++    &dev_attr_motion_sensors.attr,
++    NULL
++};
++ATTRIBUTE_GROUPS(rsinput);
++
+ static int rsinput_probe(struct serdev_device *serdev) {
+     struct rsinput_driver *drv;
+     u32 gamepad_bus = 0;
+@@ -956,6 +1046,7 @@ static struct serdev_device_driver rsinput_driver = {
+         .name = "rsinput",
+         .of_match_table = rsinput_of_match,
+         .pm = pm_sleep_ptr(&rsinput_pm_ops),
++        .dev_groups = rsinput_groups,
+     },
+ };
+ 
