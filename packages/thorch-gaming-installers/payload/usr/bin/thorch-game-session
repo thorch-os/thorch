@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Ported from pocknix-session: one logind session for both, a fresh one leaves kwin without DRM master.
+set -euo pipefail
+
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+pid_file="${runtime_dir}/thorch-game-session.pid"
+request_file="${runtime_dir}/thorch-game-session.request"
+plasma_entry="${THORCH_GAME_SESSION_PLASMA:-/usr/share/wayland-sessions/plasma.desktop}"
+steamos_mode="${THORCH_GAME_SESSION_STEAMOS_MODE:-/usr/bin/thorch-steamos-mode}"
+# SDDM sets this from DesktopNames, which desktop-file-validate rejects.
+export XDG_CURRENT_DESKTOP=KDE
+
+run_plasma() {
+  local -a command
+  read -ra command < <(sed -n 's/^Exec=//p' "${plasma_entry}")
+  "${command[@]}" || echo "thorch-game-session: Plasma exited with $?" >&2
+}
+
+# kwin is a user service that outlives its launcher by seconds and keeps DRM master meanwhile.
+release_display() {
+  local holder tick
+  timeout 15 systemctl --user stop graphical-session.target ||
+    echo "thorch-game-session: stopping graphical-session.target failed" >&2
+  for ((tick = 0; tick < 50; ++tick)); do
+    # kwin's file caps hide its fds from the card scan, so its unit state is checked first.
+    holder="$(systemctl --user list-jobs --no-legend --plain)"
+    [[ -n "${holder}" ]] || holder="$(systemctl --user list-units --state=deactivating --no-legend --plain)"
+    [[ -n "${holder}" ]] ||
+      holder="$(find /proc/[0-9]*/fd -lname '/dev/dri/card*' -print -quit 2>/dev/null || true)"
+    [[ -n "${holder}" ]] || return 0
+    sleep 0.2
+  done
+  echo "thorch-game-session: ${holder} still holds the display after 10s, starting anyway" >&2
+}
+
+# A crashed gamescope leaves its DPU_3D_LUT set and kwin does not know it.
+clear_output_luts() {
+  local crtc property
+  proptest -M msm |
+    awk '/^CRTC /{crtc=$2} /^\t[0-9]+ DPU_3D_LUT:/{print crtc, $1}' |
+    while read -r crtc property; do
+      proptest -M msm "${crtc}" crtc "${property}" 0 >/dev/null ||
+        echo "thorch-game-session: could not clear DPU_3D_LUT on CRTC ${crtc}" >&2
+    done || true
+}
+
+run_game_mode() {
+  THORCH_STEAMOS_GAMESCOPE_BACKEND=drm "${steamos_mode}" run ||
+    echo "thorch-game-session: Game Mode exited with $?, returning to Plasma" >&2
+  "${steamos_mode}" stop
+}
+
+echo "$$" > "${pid_file}"
+trap 'rm -f "${pid_file}" "${request_file}"' EXIT
+rm -f "${request_file}"
+
+while true; do
+  run_plasma
+  [[ -e "${request_file}" ]] || exit 0
+  # Removed first: however Game Mode ends, the next session is Plasma.
+  rm -f "${request_file}"
+  release_display
+  run_game_mode
+  release_display
+  clear_output_luts
+done

@@ -6,7 +6,8 @@ usage() {
 usage: thorch-steamos-mode start|stop|restart|status|is-running|enable|disable|move-windows-bottom|move-steam-top|move-active-top|move-active-bottom
 
 SteamOS mode keeps Plasma/KWin as the real two-screen session, then runs Steam
-inside nested gamescope on the configured Steam output.
+inside nested gamescope on the configured Steam output. In the desktop-game
+session (thorch-sessionctl) Plasma ends first and gamescope runs without it.
 EOF
   exit 2
 }
@@ -43,6 +44,8 @@ else
 fi
 self_command="${THORCH_STEAMOS_SELF:-/usr/bin/thorch-steamos-mode}"
 mouse_restore_file="${runtime_dir}/thorch-steamos-mouse-restore"
+game_session_pid_file="${runtime_dir}/thorch-game-session.pid"
+game_session_request="${runtime_dir}/thorch-game-session.request"
 
 detect_display() {
   local sock last
@@ -309,19 +312,27 @@ running() {
 }
 
 supervisor_running() {
-  local args pid
+  pid_file_runs "${pid_file}" "thorch-steamos-mode run"
+}
 
-  [[ -r "${pid_file}" ]] || return 1
-  pid="$(cat "${pid_file}" 2>/dev/null || true)"
+game_session_running() {
+  pid_file_runs "${game_session_pid_file}" "thorch-game-session"
+}
+
+pid_file_runs() {
+  local file="$1" command="$2" args pid
+
+  [[ -r "${file}" ]] || return 1
+  pid="$(cat "${file}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 1
   kill -0 "${pid}" >/dev/null 2>&1 || return 1
   args="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
-  [[ "${args}" == *"thorch-steamos-mode run"* ]]
+  [[ "${args}" == *"${command}"* ]]
 }
 
 set_second_screen_for_mode() {
   local desired="$1"
-  [[ "${backend}" == "drm" || "${THORCH_STEAMOS_DISABLE_SECOND_SCREEN:-0}" == "1" ]] || return 0
+  [[ "${THORCH_STEAMOS_DISABLE_SECOND_SCREEN:-0}" == "1" ]] || return 0
   command -v thorch-second-screen >/dev/null 2>&1 || return 0
   thorch-second-screen "${desired}" >/dev/null 2>&1 || true
 }
@@ -383,6 +394,8 @@ run_mode() {
       THORCH_STEAM_GAMESCOPE_HEIGHT="${height}" \
       THORCH_STEAM_GAMESCOPE_REFRESH="${refresh}" \
       THORCH_STEAM_GAMESCOPE_BACKEND="${backend}" \
+      THORCH_STEAM_GAMESCOPE_OUTPUT="${steam_output}" \
+      THORCH_STEAM_LEASE_OUTPUT="${control_output}" \
       THORCH_STEAM_BRANCH="${steam_branch}" \
       THORCH_STEAM_MANGOHUD="${THORCH_STEAM_MANGOHUD:-auto}" \
       THORCH_STEAM_SKIP_BOOTSTRAP="${THORCH_STEAM_SKIP_BOOTSTRAP:-1}" \
@@ -453,6 +466,16 @@ start_mode() {
   fi
 
   ensure_launcher
+  if game_session_running; then
+    touch "${game_session_request}"
+    if ! qdbus6 org.kde.Shutdown /Shutdown org.kde.Shutdown.logout; then
+      rm -f "${game_session_request}"
+      echo "Plasma did not accept the logout; Game Mode was not started." >&2
+      return 1
+    fi
+    echo "Closing Plasma to start SteamOS mode."
+    return 0
+  fi
   load_kwin_mode_script
 
   setsid env \
@@ -499,6 +522,10 @@ start_mode() {
 
 stop_mode() {
   local sup_pid=""
+  # gamescopereaper kills everything below gamescope, including a stop called from Steam.
+  if [[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]] && game_session_running; then
+    exec systemd-run --user --collect --quiet "${self_command}" stop
+  fi
   ensure_session_env
 
   if supervisor_running; then
@@ -807,6 +834,10 @@ is_running_mode() {
 }
 
 enable_autostart() {
+  if game_session_running; then
+    echo "Autostart would reopen Game Mode on every return to Plasma in the desktop-game session." >&2
+    return 1
+  fi
   install -d -m 0755 "${autostart_dir}"
   cat > "${autostart_file}" <<'EOF'
 [Desktop Entry]

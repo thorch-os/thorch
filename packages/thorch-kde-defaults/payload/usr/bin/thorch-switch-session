@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: thorch-switch-session desktop|mobile|steamos|steamos-mobile|steamos-desktop" >&2
+  echo "usage: thorch-switch-session desktop|desktop-game|mobile|steamos|steamos-mobile|steamos-desktop" >&2
   exit 2
 }
 
@@ -10,7 +10,7 @@ usage() {
 
 mode="$1"
 case "${mode}" in
-  desktop|mobile|steamos|steamos-mobile|steamos-desktop) ;;
+  desktop|desktop-game|mobile|steamos|steamos-mobile|steamos-desktop) ;;
   *) usage ;;
 esac
 

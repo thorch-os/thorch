@@ -8,6 +8,8 @@ gamescope_width="${THORCH_STEAM_GAMESCOPE_WIDTH:-1920}"
 gamescope_height="${THORCH_STEAM_GAMESCOPE_HEIGHT:-1080}"
 gamescope_refresh="${THORCH_STEAM_GAMESCOPE_REFRESH:-60}"
 gamescope_backend="${THORCH_STEAM_GAMESCOPE_BACKEND:-nested}"
+gamescope_output="${THORCH_STEAM_GAMESCOPE_OUTPUT:-DSI-2}"
+lease_output="${THORCH_STEAM_LEASE_OUTPUT:-DSI-1}"
 mangohud="${THORCH_STEAM_MANGOHUD:-auto}"
 mangohud_config="${THORCH_STEAM_MANGOHUD_CONFIG:-}"
 support_bin_dir="${steam_root}/thorch-steamos-bin"
@@ -363,10 +365,9 @@ if command -v gamescope >/dev/null 2>&1 && [[ "${use_gamescope}" == 1 ]]; then
       ;;
   esac
   if [[ "${gamescope_backend}" == "drm" ]]; then
-    if gamescope_supports_option "--force-composition-rotation"; then
-      gamescope_args+=(--force-composition-rotation)
-    elif gamescope_supports_option "--use-rotation-shader"; then
-      gamescope_args+=(--use-rotation-shader)
+    gamescope_args+=(--prefer-output "${gamescope_output}" --force-orientation right)
+    if gamescope_supports_option "--lease-connector"; then
+      gamescope_args+=(--lease-connector "${lease_output}" --ignore-touch-device bottom_touchscreen)
     fi
     run_with_fex_binfmt_suspended "${steam_affinity_prefix[@]}" env -u WAYLAND_DISPLAY gamescope "${gamescope_args[@]}" -- env "LD_LIBRARY_PATH=${steam_ld_library_path}" ./steam "${steam_args[@]}" "$@"
     exit $?

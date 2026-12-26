@@ -18,7 +18,7 @@ conf="${root_prefix}/etc/sddm.conf.d/90-thorch-local.conf"
 usage() {
   cat >&2 <<'EOF'
 usage:
-  thorch-sessionctl set desktop|mobile|steamos|steamos-mobile|steamos-desktop [--user USER] [--reboot|--restart-display-manager|--stage|--no-restart]
+  thorch-sessionctl set desktop|desktop-game|mobile|steamos|steamos-mobile|steamos-desktop [--user USER] [--reboot|--restart-display-manager|--stage|--no-restart]
   thorch-sessionctl status
   thorch-sessionctl recover
 
@@ -79,6 +79,9 @@ mode_session() {
     desktop|steamos-desktop)
       printf 'plasma.desktop\n'
       ;;
+    desktop-game)
+      printf 'thorch-game-session.desktop\n'
+      ;;
     mobile|steamos|steamos-mobile)
       printf 'plasma-mobile.desktop\n'
       ;;
@@ -91,6 +94,7 @@ mode_session() {
 mode_label() {
   case "$1" in
     desktop) printf 'Plasma Desktop\n' ;;
+    desktop-game) printf 'Plasma Desktop, closed during Game Mode\n' ;;
     mobile) printf 'Plasma Mobile\n' ;;
     steamos|steamos-mobile) printf 'Steam Mode with Plasma Mobile\n' ;;
     steamos-desktop) printf 'Steam Mode with Plasma Desktop\n' ;;
@@ -242,7 +246,7 @@ set_mode() {
     exit 1
   }
   if [[ ! -f "${root_prefix}/usr/share/wayland-sessions/${session}" && ! -f "${root_prefix}/usr/share/xsessions/${session}" ]]; then
-    echo "${label} is not installed. Install the matching Plasma package first." >&2
+    echo "${label} is not installed. Install the matching Plasma package first (desktop-game: thorch-gaming-installers)." >&2
     exit 1
   fi
 
