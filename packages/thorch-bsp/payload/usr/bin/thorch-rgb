@@ -512,6 +512,13 @@ def open_sysfs_wr(path: Path) -> int:
         sys.exit(1)
 
 
+def holds_value(path: Path, payload: bytes) -> bool:
+    try:
+        return path.read_bytes().strip() == payload.strip()
+    except OSError:
+        return False
+
+
 def write_sysfs_fd(fd: int, path: Path, payload: bytes) -> bool:
     try:
         if not is_sysfs:
@@ -645,6 +652,16 @@ try:
         if mc_zones:
             for i, (zone_idx, mi_fd, mi_path, b_fd, b_path, b_bytes, order) in enumerate(mc_zones):
                 rgb = colors[zone_idx]
+                # The LED core shows but does not store a brightness written while the
+                # previous intensity write is still queued, so later frames would fall
+                # back to the old level. Repeat it before the next intensity write
+                # until it reads back.
+                if prev_mc[i] is not None and not mc_brightness_set[i]:
+                    if holds_value(b_path, b_bytes):
+                        mc_brightness_set[i] = True
+                    elif not write_sysfs_fd(b_fd, b_path, b_bytes):
+                        frame_ok = False
+                first_write = prev_mc[i] is None
                 if prev_mc[i] != rgb:
                     if len(order) == 3 and order[0] >= 0 and order[1] >= 0 and order[2] >= 0:
                         payload = f"{rgb[order[0]]} {rgb[order[1]]} {rgb[order[2]]}\n".encode("ascii")
@@ -655,11 +672,8 @@ try:
                     else:
                         frame_ok = False
                         continue
-                if not mc_brightness_set[i]:
-                    if write_sysfs_fd(b_fd, b_path, b_bytes):
-                        mc_brightness_set[i] = True
-                    else:
-                        frame_ok = False
+                if first_write and not write_sysfs_fd(b_fd, b_path, b_bytes):
+                    frame_ok = False
         else:
             for i, (zone_idx, channels) in enumerate(raw_zones):
                 rgb = colors[zone_idx]
