@@ -43,6 +43,11 @@ KCM.SimpleKCM {
     property int rgbStaticR: 0
     property int rgbStaticG: 128
     property int rgbStaticB: 255
+    property int rgbGradientR2: 255
+    property int rgbGradientG2: 0
+    property int rgbGradientB2: 128
+    property string rgbEffect: "breathing"
+    property int rgbEffectSpeed: 5
     property string hapticsClicks: "1"
     property string hapticsStrength: "medium"
     property string pendingPerfProfile: "balanced"
@@ -63,6 +68,11 @@ KCM.SimpleKCM {
     property int pendingRgbStaticR: 0
     property int pendingRgbStaticG: 128
     property int pendingRgbStaticB: 255
+    property int pendingRgbGradientR2: 255
+    property int pendingRgbGradientG2: 0
+    property int pendingRgbGradientB2: 128
+    property string pendingRgbEffect: "breathing"
+    property int pendingRgbEffectSpeed: 5
     property string pendingHapticsClicks: "1"
     property string pendingHapticsStrength: "medium"
     readonly property string controlCommand: "thorch-hardwarectl"
@@ -75,15 +85,10 @@ KCM.SimpleKCM {
     readonly property bool cpuDirty: pendingCpuBoost !== cpuBoost
     readonly property bool governorsDirty: pendingCpuGovernor !== cpuGovernor || pendingGpuGovernor !== gpuGovernor
     readonly property bool coolingDirty: pendingFanProfile !== normalizedFanProfile || pendingFanSensorMode !== fanSensorMode
-    readonly property bool lightingDirty: pendingRgbMode !== rgbMode || pendingRgbBrightness !== rgbBrightness || pendingRgbStaticR !== rgbStaticR || pendingRgbStaticG !== rgbStaticG || pendingRgbStaticB !== rgbStaticB
+    readonly property bool lightingDirty: pendingRgbMode !== rgbMode || pendingRgbBrightness !== rgbBrightness || pendingRgbStaticR !== rgbStaticR || pendingRgbStaticG !== rgbStaticG || pendingRgbStaticB !== rgbStaticB || pendingRgbGradientR2 !== rgbGradientR2 || pendingRgbGradientG2 !== rgbGradientG2 || pendingRgbGradientB2 !== rgbGradientB2 || pendingRgbEffect !== rgbEffect || pendingRgbEffectSpeed !== rgbEffectSpeed
     readonly property bool hapticsDirty: pendingHapticsClicks !== hapticsClicks || pendingHapticsStrength !== hapticsStrength
-    readonly property color previewColor: Qt.rgba(pendingRgbStaticR * pendingRgbBrightness / 65025, pendingRgbStaticG * pendingRgbBrightness / 65025, pendingRgbStaticB * pendingRgbBrightness / 65025, 1)
-    readonly property string pendingRgbHex: "#" + hexByte(pendingRgbStaticR) + hexByte(pendingRgbStaticG) + hexByte(pendingRgbStaticB)
-
-    function hexByte(value) {
-        const hex = Number(value).toString(16).toUpperCase();
-        return hex.length < 2 ? "0" + hex : hex;
-    }
+    readonly property bool rgbUsesPrimaryColor: pendingRgbMode === "static" || pendingRgbMode === "gradient" || (pendingRgbMode === "effect" && pendingRgbEffect !== "rainbow")
+    readonly property bool rgbUsesSecondColor: pendingRgbMode === "gradient" || (pendingRgbMode === "effect" && (pendingRgbEffect === "wave" || pendingRgbEffect === "spiral"))
 
     function arrayOrDefault(candidate, fallback) {
         return Array.isArray(candidate) && candidate.length > 0 ? candidate : fallback;
@@ -162,6 +167,11 @@ KCM.SimpleKCM {
         rgbStaticR = payload.rgb_static_r;
         rgbStaticG = payload.rgb_static_g;
         rgbStaticB = payload.rgb_static_b;
+        rgbGradientR2 = payload.rgb_gradient_r2 ?? 255;
+        rgbGradientG2 = payload.rgb_gradient_g2 ?? 0;
+        rgbGradientB2 = payload.rgb_gradient_b2 ?? 128;
+        rgbEffect = payload.rgb_effect || "breathing";
+        rgbEffectSpeed = payload.rgb_effect_speed || 5;
         hapticsClicks = payload.haptics_clicks_enabled === false ? "0" : "1";
         hapticsStrength = payload.haptics_strength || "medium";
         if (!preservePendingOnRefresh || appliedSectionOnRefresh === "profile" || appliedSectionOnRefresh === "clocks" || appliedSectionOnRefresh === "gpuClocks" || appliedSectionOnRefresh === "cpu" || appliedSectionOnRefresh === "governors")
@@ -191,13 +201,9 @@ KCM.SimpleKCM {
             pendingFanProfile = fanProfile === "auto" ? "moderate" : fanProfile;
             pendingFanSensorMode = fanSensorMode;
         }
-        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "lighting") {
-            pendingRgbMode = rgbMode;
-            pendingRgbBrightness = rgbBrightness;
-            pendingRgbStaticR = rgbStaticR;
-            pendingRgbStaticG = rgbStaticG;
-            pendingRgbStaticB = rgbStaticB;
-        }
+        if (!preservePendingOnRefresh || appliedSectionOnRefresh === "lighting")
+            revertLighting();
+
         if (!preservePendingOnRefresh || appliedSectionOnRefresh === "haptics") {
             pendingHapticsClicks = hapticsClicks;
             pendingHapticsStrength = hapticsStrength;
@@ -256,7 +262,7 @@ KCM.SimpleKCM {
     }
 
     function saveLighting() {
-        runAction(controlCommand + " set rgb-state " + pendingRgbMode + " " + pendingRgbBrightness + " " + pendingRgbStaticR + " " + pendingRgbStaticG + " " + pendingRgbStaticB, qsTr("lighting"), "lighting");
+        runAction(controlCommand + " set rgb-state " + pendingRgbMode + " " + pendingRgbBrightness + " " + pendingRgbStaticR + " " + pendingRgbStaticG + " " + pendingRgbStaticB + " " + pendingRgbGradientR2 + " " + pendingRgbGradientG2 + " " + pendingRgbGradientB2 + " " + pendingRgbEffect + " " + pendingRgbEffectSpeed, qsTr("lighting"), "lighting");
     }
 
     function saveHaptics() {
@@ -303,6 +309,11 @@ KCM.SimpleKCM {
         pendingRgbStaticR = rgbStaticR;
         pendingRgbStaticG = rgbStaticG;
         pendingRgbStaticB = rgbStaticB;
+        pendingRgbGradientR2 = rgbGradientR2;
+        pendingRgbGradientG2 = rgbGradientG2;
+        pendingRgbGradientB2 = rgbGradientB2;
+        pendingRgbEffect = rgbEffect;
+        pendingRgbEffectSpeed = rgbEffectSpeed;
     }
 
     function revertHaptics() {
@@ -1099,6 +1110,22 @@ KCM.SimpleKCM {
                     text: qsTr("Static")
                     onClicked: page.pendingRgbMode = optionValue
                 }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingRgbMode
+                    description: qsTr("Blend two colors")
+                    optionValue: "gradient"
+                    text: qsTr("Gradient")
+                    onClicked: page.pendingRgbMode = optionValue
+                }
+
+                Components.ChoiceButton {
+                    currentValue: page.pendingRgbMode
+                    description: qsTr("Animated")
+                    optionValue: "effect"
+                    text: qsTr("Effect")
+                    onClicked: page.pendingRgbMode = optionValue
+                }
             }
 
             QQC2.Label {
@@ -1119,66 +1146,90 @@ KCM.SimpleKCM {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.largeSpacing
-                visible: page.pendingRgbMode === "static"
+                visible: page.pendingRgbMode === "effect"
 
                 QQC2.Label {
                     Layout.fillWidth: true
                     font.bold: true
-                    text: qsTr("Static color")
+                    text: qsTr("Effect")
                 }
 
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.largeSpacing
+                    columns: width >= Kirigami.Units.gridUnit * 28 ? 4 : 2
+                    columnSpacing: Kirigami.Units.smallSpacing
+                    rowSpacing: Kirigami.Units.smallSpacing
 
-                    Rectangle {
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 4
-                        Layout.preferredHeight: Kirigami.Units.gridUnit * 4
-                        radius: 8
-                        color: page.previewColor
-                        border.color: Kirigami.Theme.disabledTextColor
+                    Components.ChoiceButton {
+                        currentValue: page.pendingRgbEffect
+                        description: qsTr("Pulse one color")
+                        optionValue: "breathing"
+                        text: qsTr("Breathing")
+                        onClicked: page.pendingRgbEffect = optionValue
                     }
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-
-                        QQC2.Label {
-                            text: page.pendingRgbHex
-                        }
-
-                        QQC2.Label {
-                            color: Kirigami.Theme.disabledTextColor
-                            text: qsTr("Preview includes current brightness.")
-                            wrapMode: Text.Wrap
-                        }
+                    Components.ChoiceButton {
+                        currentValue: page.pendingRgbEffect
+                        description: qsTr("Cycle all hues")
+                        optionValue: "rainbow"
+                        text: qsTr("Rainbow")
+                        onClicked: page.pendingRgbEffect = optionValue
                     }
-                }
 
-                Components.ColorChannelControl {
-                    accentColor: "#D94A4A"
-                    label: qsTr("Red")
-                    value: page.pendingRgbStaticR
-                    onValueEdited: value => {
-                        return page.pendingRgbStaticR = value;
+                    Components.ChoiceButton {
+                        currentValue: page.pendingRgbEffect
+                        description: qsTr("Sweep two colors")
+                        optionValue: "wave"
+                        text: qsTr("Wave")
+                        onClicked: page.pendingRgbEffect = optionValue
                     }
-                }
 
-                Components.ColorChannelControl {
-                    accentColor: "#38B26D"
-                    label: qsTr("Green")
-                    value: page.pendingRgbStaticG
-                    onValueEdited: value => {
-                        return page.pendingRgbStaticG = value;
+                    Components.ChoiceButton {
+                        currentValue: page.pendingRgbEffect
+                        description: qsTr("Rotate two colors")
+                        optionValue: "spiral"
+                        text: qsTr("Spiral")
+                        onClicked: page.pendingRgbEffect = optionValue
                     }
                 }
 
                 Components.ColorChannelControl {
-                    accentColor: "#3D7CFF"
-                    label: qsTr("Blue")
-                    value: page.pendingRgbStaticB
+                    accentColor: Kirigami.Theme.highlightColor
+                    from: 1
+                    label: qsTr("Effect speed")
+                    to: 10
+                    value: page.pendingRgbEffectSpeed
                     onValueEdited: value => {
-                        return page.pendingRgbStaticB = value;
+                        return page.pendingRgbEffectSpeed = value;
                     }
+                }
+            }
+
+            Components.ColorEditor {
+                blue: page.pendingRgbStaticB
+                brightness: page.pendingRgbBrightness
+                green: page.pendingRgbStaticG
+                red: page.pendingRgbStaticR
+                title: page.rgbUsesSecondColor ? qsTr("First color") : qsTr("Color")
+                visible: page.rgbUsesPrimaryColor
+                onColorEdited: (red, green, blue) => {
+                    page.pendingRgbStaticR = red;
+                    page.pendingRgbStaticG = green;
+                    page.pendingRgbStaticB = blue;
+                }
+            }
+
+            Components.ColorEditor {
+                blue: page.pendingRgbGradientB2
+                brightness: page.pendingRgbBrightness
+                green: page.pendingRgbGradientG2
+                red: page.pendingRgbGradientR2
+                title: qsTr("Second color")
+                visible: page.rgbUsesSecondColor
+                onColorEdited: (red, green, blue) => {
+                    page.pendingRgbGradientR2 = red;
+                    page.pendingRgbGradientG2 = green;
+                    page.pendingRgbGradientB2 = blue;
                 }
             }
 

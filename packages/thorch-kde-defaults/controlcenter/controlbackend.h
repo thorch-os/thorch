@@ -67,6 +67,9 @@ class ControlBackend : public QObject
     Q_PROPERTY(QString rgbMode READ rgbMode NOTIFY controlsChanged)
     Q_PROPERTY(int rgbBrightness READ rgbBrightness NOTIFY controlsChanged)
     Q_PROPERTY(QString rgbStaticHex READ rgbStaticHex NOTIFY controlsChanged)
+    Q_PROPERTY(QString rgbGradientHex READ rgbGradientHex NOTIFY controlsChanged)
+    Q_PROPERTY(QString rgbEffect READ rgbEffect NOTIFY controlsChanged)
+    Q_PROPERTY(int rgbEffectSpeed READ rgbEffectSpeed NOTIFY controlsChanged)
     Q_PROPERTY(bool lavdEnabled READ lavdEnabled NOTIFY controlsChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY controlsChanged)
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY controlsChanged)
@@ -180,6 +183,9 @@ public:
     QString rgbMode() const { return m_rgbMode; }
     int rgbBrightness() const { return m_rgbBrightness; }
     QString rgbStaticHex() const { return m_rgbStaticHex; }
+    QString rgbGradientHex() const { return m_rgbGradient.name().toUpper(); }
+    QString rgbEffect() const { return m_rgbEffect; }
+    int rgbEffectSpeed() const { return m_rgbEffectSpeed; }
     bool lavdEnabled() const { return m_lavdEnabled; }
     bool wifiEnabled() const { return m_wifiEnabled; }
     bool wifiConnected() const { return m_wifiConnected; }
@@ -279,7 +285,8 @@ public:
     Q_INVOKABLE void setCpuUnderclock(const QString &preset);
     Q_INVOKABLE void setCpuBoost(bool enabled);
     Q_INVOKABLE void setFanSensorMode(const QString &mode);
-    Q_INVOKABLE void setRgbState(const QString &mode, int brightness, const QString &hexColor);
+    Q_INVOKABLE void setRgbState(const QString &mode, int brightness, const QString &hexColor,
+                                 const QString &gradientHex, const QString &effect, int effectSpeed);
     Q_INVOKABLE void suspendSystem();
     Q_INVOKABLE void rebootSystem();
     Q_INVOKABLE void poweroffSystem();
@@ -444,6 +451,9 @@ private:
     int m_rgbStaticG = 128;
     int m_rgbStaticB = 255;
     QString m_rgbStaticHex = QStringLiteral("#0080FF");
+    QColor m_rgbGradient = QColor(255, 0, 128);
+    QString m_rgbEffect = QStringLiteral("breathing");
+    int m_rgbEffectSpeed = 5;
     bool m_lavdEnabled = true;
     bool m_wifiEnabled = true;
     bool m_wifiConnected = false;

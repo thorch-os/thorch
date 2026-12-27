@@ -58,7 +58,7 @@ usage:
   thorch-hardwarectl set rgb-color R G B
   thorch-hardwarectl set rgb-gradient R1 G1 B1 R2 G2 B2
   thorch-hardwarectl set rgb-effect breathing|rainbow|wave|spiral [1..10]
-  thorch-hardwarectl set rgb-state MODE BRIGHTNESS R G B
+  thorch-hardwarectl set rgb-state MODE BRIGHTNESS R G B [R2 G2 B2 EFFECT SPEED]
   thorch-hardwarectl set haptics-clicks on|off
   thorch-hardwarectl set haptics-strength light|medium|strong
   thorch-hardwarectl set haptics-state on|off light|medium|strong
@@ -838,8 +838,17 @@ set_fan_sensor_mode() {
   set_fan_state "${fan_profile}" "${value}"
 }
 
+require_rgb_effect() {
+  case "$1" in
+    breathing|rainbow|wave|spiral) ;;
+    *) die "rgb-effect must be breathing, rainbow, wave, or spiral" ;;
+  esac
+}
+
 set_rgb_state() {
   local mode_value="$1" brightness_value="$2" red="$3" green="$4" blue="$5"
+  local red2 green2 blue2 effect_value speed_value
+  local extra_values=()
 
   case "${mode_value}" in
     off|battery|static|gradient|effect) ;;
@@ -854,12 +863,30 @@ set_rgb_state() {
   green="$(normalize_uint "${green}")"
   blue="$(normalize_uint "${blue}")"
 
+  # The short form leaves the saved gradient and effect settings untouched.
+  if [[ "$#" -eq 10 ]]; then
+    red2="$6" green2="$7" blue2="$8" effect_value="$9" speed_value="${10}"
+    require_byte red2 "${red2}"
+    require_byte green2 "${green2}"
+    require_byte blue2 "${blue2}"
+    require_rgb_effect "${effect_value}"
+    require_uint_range rgb-effect-speed "${speed_value}" 1 10
+    extra_values=(
+      "THORCH_RGB_GRADIENT_R2=$(normalize_uint "${red2}")"
+      "THORCH_RGB_GRADIENT_G2=$(normalize_uint "${green2}")"
+      "THORCH_RGB_GRADIENT_B2=$(normalize_uint "${blue2}")"
+      "THORCH_RGB_EFFECT=${effect_value}"
+      "THORCH_RGB_EFFECT_SPEED=$(normalize_uint "${speed_value}")"
+    )
+  fi
+
   write_config_values \
     "THORCH_RGB_MODE=${mode_value}" \
     "THORCH_RGB_BRIGHTNESS=${brightness_value}" \
     "THORCH_RGB_STATIC_R=${red}" \
     "THORCH_RGB_STATIC_G=${green}" \
-    "THORCH_RGB_STATIC_B=${blue}"
+    "THORCH_RGB_STATIC_B=${blue}" \
+    "${extra_values[@]}"
 
   load_config
   rgb_mode="${mode_value}"
@@ -927,10 +954,7 @@ set_rgb_gradient() {
 set_rgb_effect() {
   local effect_value="$1" speed_value="${2:-}"
 
-  case "${effect_value}" in
-    breathing|rainbow|wave|spiral) ;;
-    *) die "rgb-effect must be breathing, rainbow, wave, or spiral" ;;
-  esac
+  require_rgb_effect "${effect_value}"
 
   load_config
   if [[ -z "${speed_value}" ]]; then
@@ -1071,8 +1095,8 @@ case "${cmd}" in
         set_rgb_effect "$2" "${3:-}"
         ;;
       rgb-state)
-        [[ "$#" -eq 6 ]] || usage
-        set_rgb_state "$2" "$3" "$4" "$5" "$6"
+        [[ "$#" -eq 6 || "$#" -eq 11 ]] || usage
+        set_rgb_state "${@:2}"
         ;;
       haptics-clicks)
         [[ "$#" -eq 2 ]] || usage

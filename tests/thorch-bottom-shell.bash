@@ -108,6 +108,54 @@ if command -v qmlscene6 >/dev/null 2>&1; then
   done
 fi
 
+# Verify the Bottom Deck sends the complete RGB state and keeps the active mode when a color changes
+if command -v qmlscene6 >/dev/null 2>&1; then
+  cat > "${tmp}/rgb.qml" <<EOF
+import QtQuick
+
+Loader {
+    id: loader
+
+    property QtObject fake: QtObject {
+        property string rgbMode: "off"
+        property int rgbBrightness: 32
+        property string rgbStaticHex: "#010203"
+        property string rgbGradientHex: "#040506"
+        property string rgbEffect: "wave"
+        property int rgbEffectSpeed: 7
+
+        function setRgbState(mode, brightness, color, color2, effect, speed) {
+            console.log("rgb-state", mode, brightness, color, color2, effect, speed);
+            rgbMode = mode;
+        }
+    }
+
+    source: "file://${kde_dir}/controlcenter/qml/SystemSettingsView.qml"
+    onLoaded: {
+        item.backend = fake;
+        item.applyRgbColor("#112233");
+        item.applyRgb({
+            "mode": "gradient"
+        });
+        item.rgbEditSecond = true;
+        item.applyRgbColor("#445566");
+        item.applyRgb({
+            "mode": "effect",
+            "effect": "spiral",
+            "speed": 2
+        });
+        Qt.callLater(Qt.quit);
+    }
+}
+EOF
+  rgb_out="$(QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen timeout 5 qmlscene6 "${tmp}/rgb.qml" 2>&1 || true)"
+  for expected in 'static 64 #112233 #040506 wave 7' 'gradient 32 #010203 #040506 wave 7' \
+    'gradient 64 #010203 #445566 wave 7' 'effect 32 #010203 #040506 spiral 2'; do
+    grep -Fq "rgb-state ${expected}" <<< "${rgb_out}" ||
+      fail "Bottom Deck did not send rgb-state ${expected}: ${rgb_out}"
+  done
+fi
+
 # Verify HapticEngine, VirtualInput, Laptop Keyboard+Trackpad tab, and haptics udev rule
 haptics_rule="${root}/packages/thorch-bsp/payload/usr/lib/udev/rules.d/90-thorch-haptics.rules"
 [[ -f "${haptics_rule}" ]] || fail "missing 90-thorch-haptics.rules"
