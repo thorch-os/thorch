@@ -364,6 +364,42 @@ if [[ "${EUID}" -ne 0 ]]; then
   chmod 0644 "${tmp}/sys/class/leds/rgb:l1/multi_intensity" "${tmp}/sys/class/leds/rgb:l1/brightness"
 fi
 
+# The kernel LED core does not store a brightness written while the previous
+# intensity write is still queued. Effects must still reach the configured level.
+rm -rf "${tmp}/sys/class/leds"
+make_multicolor_leds
+mkdir -p "${tmp}/pystub"
+cat > "${tmp}/pystub/sitecustomize.py" <<'EOF'
+import os
+import time
+
+real_pwrite = os.pwrite
+queued = {}
+
+
+def pwrite(fd, data, offset):
+    led, name = os.path.split(os.readlink(f"/proc/self/fd/{fd}"))
+    if name == "multi_intensity":
+        queued[led] = time.monotonic()
+    elif name == "brightness" and time.monotonic() - queued.get(led, 0) < 0.02:
+        real_pwrite(fd, b"255\n", offset)
+        return len(data)
+    return real_pwrite(fd, data, offset)
+
+
+os.pwrite = pwrite
+EOF
+for effect in breathing rainbow wave spiral; do
+  printf 'THORCH_RGB_MODE=effect\nTHORCH_RGB_BRIGHTNESS=64\nTHORCH_RGB_EFFECT=%s\n' "${effect}" > "${tmp}/hardware.conf"
+  for led in "${tmp}"/sys/class/leds/rgb:*; do
+    printf '255\n' > "${led}/brightness"
+  done
+  PYTHONPATH="${tmp}/pystub" run_rgb effect --loop --frames 4
+  for led in "${tmp}"/sys/class/leds/rgb:*; do
+    assert_file_value "${led}/brightness" 64
+  done
+done
+
 rm -rf "${tmp}/sys/class/leds"
 if run_rgb set 1 2 3 >/dev/null 2>&1; then
   fail "missing LED sysfs unexpectedly succeeded"

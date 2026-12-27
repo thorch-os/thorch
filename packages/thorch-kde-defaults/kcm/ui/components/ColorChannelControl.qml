@@ -9,6 +9,8 @@ ColumnLayout {
     required property string label
     required property color accentColor
     property int value: 0
+    property int from: 0
+    property int to: 255
 
     signal valueEdited(int value)
 
@@ -33,8 +35,8 @@ ColumnLayout {
         id: slider
 
         Layout.fillWidth: true
-        from: 0
-        to: 255
+        from: root.from
+        to: root.to
         stepSize: 1
         palette.highlight: root.accentColor
         onMoved: root.valueEdited(Math.round(value))

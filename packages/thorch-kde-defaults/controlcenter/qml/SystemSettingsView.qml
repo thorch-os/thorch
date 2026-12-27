@@ -23,6 +23,14 @@ Item {
     readonly property color colAmber: "#F59E0B"
     readonly property color colDanger: "#EF4444"
 
+    readonly property string rgbMode: backend ? backend.rgbMode : "off"
+    readonly property bool rgbRainbow: rgbMode === "effect" && backend.rgbEffect === "rainbow"
+    readonly property bool rgbTwoColors: rgbMode === "gradient" || (rgbMode === "effect" && (backend.rgbEffect === "wave" || backend.rgbEffect === "spiral"))
+    property bool rgbEditSecond: false
+    readonly property string rgbEditHex: backend ? (rgbTwoColors && rgbEditSecond ? backend.rgbGradientHex : backend.rgbStaticHex) : "#0080FF"
+    property real rgbHue: 0
+    property real rgbSaturation: 1
+
     signal openExternalSettings(string target)
     signal powerActionRequested(string action)
 
@@ -39,6 +47,41 @@ Item {
         return best;
     }
 
+    function applyRgb(changes) {
+        if (backend)
+            backend.setRgbState(changes.mode ?? backend.rgbMode, changes.brightness ?? backend.rgbBrightness, changes.color ?? backend.rgbStaticHex, changes.color2 ?? backend.rgbGradientHex, changes.effect ?? backend.rgbEffect, changes.speed ?? backend.rgbEffectSpeed);
+    }
+
+    // Colors stay in the current two-color or effect mode; battery and off switch to static.
+    function applyRgbColor(hex) {
+        if (!backend)
+            return;
+
+        const changes = {
+            "brightness": Math.max(64, backend.rgbBrightness)
+        };
+        if (rgbMode !== "gradient" && rgbMode !== "effect")
+            changes.mode = "static";
+
+        changes[rgbTwoColors && rgbEditSecond ? "color2" : "color"] = hex;
+        applyRgb(changes);
+    }
+
+    function applyRgbSliders() {
+        applyRgbColor(Qt.hsva(rgbHue, rgbSaturation, 1, 1).toString().toUpperCase());
+    }
+
+    function syncRgbSliders() {
+        const c = Qt.color(rgbEditHex);
+        // Greys have no hue, so keep the last one.
+        if (c.hsvHue >= 0)
+            rgbHue = c.hsvHue;
+
+        rgbSaturation = c.hsvSaturation;
+    }
+
+    onRgbEditHexChanged: syncRgbSliders()
+    Component.onCompleted: syncRgbSliders()
     onActiveSectionChanged: rightScroll.contentY = 0
 
     RowLayout {
@@ -590,6 +633,14 @@ Item {
                                         "label": "Static"
                                     },
                                     {
+                                        "id": "gradient",
+                                        "label": "Gradient"
+                                    },
+                                    {
+                                        "id": "effect",
+                                        "label": "Effect"
+                                    },
+                                    {
                                         "id": "off",
                                         "label": "Off"
                                     }
@@ -601,10 +652,9 @@ Item {
                                     Layout.fillWidth: true
                                     text: modelData.label
                                     selected: root.backend ? root.backend.rgbMode === modelData.id : false
-                                    onTapped: {
-                                        if (root.backend)
-                                            root.backend.setRgbState(modelData.id, root.backend.rgbBrightness, root.backend.rgbStaticHex);
-                                    }
+                                    onTapped: root.applyRgb({
+                                        "mode": modelData.id
+                                    })
                                 }
                             }
                         }
@@ -646,15 +696,119 @@ Item {
                                     Layout.fillWidth: true
                                     text: modelData.label
                                     selected: root.backend ? (root.nearestPreset(root.backend.rgbBrightness, [64, 128, 192, 255]) === modelData.val) : false
-                                    onTapped: {
-                                        if (root.backend)
-                                            root.backend.setRgbState(root.backend.rgbMode === "off" ? "static" : root.backend.rgbMode, modelData.val, root.backend.rgbStaticHex);
-                                    }
+                                    onTapped: root.applyRgb({
+                                        "mode": root.rgbMode === "off" ? "static" : root.rgbMode,
+                                        "brightness": modelData.val
+                                    })
                                 }
                             }
                         }
 
                         RowLayout {
+                            visible: root.rgbMode === "effect"
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    {
+                                        "id": "breathing",
+                                        "label": "Breathing"
+                                    },
+                                    {
+                                        "id": "rainbow",
+                                        "label": "Rainbow"
+                                    },
+                                    {
+                                        "id": "wave",
+                                        "label": "Wave"
+                                    },
+                                    {
+                                        "id": "spiral",
+                                        "label": "Spiral"
+                                    }
+                                ]
+
+                                SegPill {
+                                    required property var modelData
+
+                                    Layout.fillWidth: true
+                                    text: modelData.label
+                                    selected: root.backend ? root.backend.rgbEffect === modelData.id : false
+                                    onTapped: root.applyRgb({
+                                        "effect": modelData.id
+                                    })
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            visible: root.rgbMode === "effect"
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "Speed:"
+                                color: root.fgMuted
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+
+                            Repeater {
+                                model: [
+                                    {
+                                        "label": "Slow",
+                                        "val": 2
+                                    },
+                                    {
+                                        "label": "Medium",
+                                        "val": 5
+                                    },
+                                    {
+                                        "label": "Fast",
+                                        "val": 8
+                                    },
+                                    {
+                                        "label": "Max",
+                                        "val": 10
+                                    }
+                                ]
+
+                                SegPill {
+                                    required property var modelData
+
+                                    Layout.fillWidth: true
+                                    text: modelData.label
+                                    selected: root.backend ? (root.nearestPreset(root.backend.rgbEffectSpeed, [2, 5, 8, 10]) === modelData.val) : false
+                                    onTapped: root.applyRgb({
+                                        "speed": modelData.val
+                                    })
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            visible: root.rgbTwoColors
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            SegPill {
+                                Layout.fillWidth: true
+                                text: "First Color"
+                                selected: !root.rgbEditSecond
+                                onTapped: root.rgbEditSecond = false
+                            }
+
+                            SegPill {
+                                Layout.fillWidth: true
+                                text: "Second Color"
+                                selected: root.rgbEditSecond
+                                onTapped: root.rgbEditSecond = true
+                            }
+                        }
+
+                        RowLayout {
+                            visible: !root.rgbRainbow
                             Layout.fillWidth: true
                             spacing: 6
 
@@ -665,7 +819,7 @@ Item {
                                     id: rgbDot
 
                                     required property string modelData
-                                    readonly property bool selected: root.backend ? (root.backend.rgbMode === "static" && root.backend.rgbStaticHex === modelData) : false
+                                    readonly property bool selected: root.rgbMode !== "off" && root.rgbMode !== "battery" && root.rgbEditHex === modelData
 
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 30
@@ -689,12 +843,33 @@ Item {
                                         onClicked: {
                                             if (root.backend) {
                                                 root.backend.hapticClick();
-                                                root.backend.setRgbState("static", Math.max(64, root.backend.rgbBrightness), rgbDot.modelData);
+                                                root.applyRgbColor(rgbDot.modelData);
                                             }
                                         }
                                     }
                                 }
                             }
+                        }
+
+                        ColorStrip {
+                            visible: !root.rgbRainbow
+                            label: "Hue"
+                            value: root.rgbHue
+                            stops: ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"]
+                            handleColor: Qt.hsva(root.rgbHue, 1, 1, 1)
+                            // A hue of 1 is red again and would jump the handle back to the left.
+                            onMoved: position => root.rgbHue = Math.min(position, 0.998)
+                            onReleased: root.applyRgbSliders()
+                        }
+
+                        ColorStrip {
+                            visible: !root.rgbRainbow
+                            label: "Saturation"
+                            value: root.rgbSaturation
+                            stops: ["#FFFFFF", Qt.hsva(root.rgbHue, 1, 1, 1)]
+                            handleColor: Qt.hsva(root.rgbHue, root.rgbSaturation, 1, 1)
+                            onMoved: position => root.rgbSaturation = position
+                            onReleased: root.applyRgbSliders()
                         }
                     }
                 }
@@ -1460,6 +1635,100 @@ Item {
 
                 Layout.fillWidth: true
                 spacing: 7
+            }
+        }
+    }
+
+    component ColorStrip: RowLayout {
+        id: strip
+
+        property string label: ""
+        property real value: 0
+        property var stops: []
+        property color handleColor: "#FFFFFF"
+
+        signal moved(real position)
+        signal released
+
+        Layout.fillWidth: true
+        spacing: 6
+
+        Text {
+            Layout.preferredWidth: 62
+            text: strip.label
+            color: root.fgMuted
+            font.pixelSize: 11
+            font.bold: true
+        }
+
+        Item {
+            id: track
+
+            Layout.fillWidth: true
+            Layout.preferredHeight: 35
+
+            Row {
+                id: bar
+
+                anchors.verticalCenter: parent.verticalCenter
+                x: 13
+                width: parent.width - 26
+
+                Repeater {
+                    model: Math.max(0, strip.stops.length - 1)
+
+                    Rectangle {
+                        id: segment
+
+                        required property int index
+
+                        width: bar.width / (strip.stops.length - 1)
+                        height: 14
+
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+
+                            GradientStop {
+                                position: 0
+                                color: strip.stops[segment.index]
+                            }
+
+                            GradientStop {
+                                position: 1
+                                color: strip.stops[segment.index + 1]
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                x: strip.value * bar.width
+                width: 26
+                height: 26
+                radius: 13
+                color: strip.handleColor
+                border.color: root.fgPrimary
+                border.width: 2
+            }
+
+            MouseArea {
+                function move(position) {
+                    strip.moved(Math.max(0, Math.min(1, (position - bar.x) / bar.width)));
+                }
+
+                anchors.fill: parent
+                preventStealing: true
+                onPressed: mouse => move(mouse.x)
+                onPositionChanged: mouse => move(mouse.x)
+                onReleased: {
+                    if (root.backend)
+                        root.backend.hapticClick();
+
+                    strip.released();
+                }
+                onCanceled: root.syncRgbSliders()
             }
         }
     }

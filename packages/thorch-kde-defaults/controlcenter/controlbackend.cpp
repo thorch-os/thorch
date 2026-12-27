@@ -438,6 +438,14 @@ QString normalizeHapticStrength(const QString &value)
     return QStringLiteral("medium");
 }
 
+QString normalizeRgbEffect(const QString &value)
+{
+    if (value == QLatin1String("rainbow") || value == QLatin1String("wave") || value == QLatin1String("spiral")) {
+        return value;
+    }
+    return QStringLiteral("breathing");
+}
+
 bool parseBoolToken(const QString &value, bool fallback)
 {
     const QString low = value.trimmed().toLower();
@@ -1270,6 +1278,7 @@ void ControlBackend::pollSlowStatus(bool includeExternalQueries)
             m_hwConfSize = hwSize;
             QFile hwConf(hwPath);
             if (hwConf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                QColor nextGradient = m_rgbGradient;
                 while (!hwConf.atEnd()) {
                     const QString line = QString::fromUtf8(hwConf.readLine()).split(QLatin1Char('#')).first().trimmed();
                     const int eq = line.indexOf(QLatin1Char('='));
@@ -1326,6 +1335,24 @@ void ControlBackend::pollSlowStatus(bool includeExternalQueries)
                             m_rgbStaticB = b;
                             changed = true;
                         }
+                    } else if (k == QLatin1String("THORCH_RGB_GRADIENT_R2")) {
+                        nextGradient.setRed(qBound(0, v.toInt(), 255));
+                    } else if (k == QLatin1String("THORCH_RGB_GRADIENT_G2")) {
+                        nextGradient.setGreen(qBound(0, v.toInt(), 255));
+                    } else if (k == QLatin1String("THORCH_RGB_GRADIENT_B2")) {
+                        nextGradient.setBlue(qBound(0, v.toInt(), 255));
+                    } else if (k == QLatin1String("THORCH_RGB_EFFECT")) {
+                        const QString effect = normalizeRgbEffect(v);
+                        if (m_rgbEffect != effect) {
+                            m_rgbEffect = effect;
+                            changed = true;
+                        }
+                    } else if (k == QLatin1String("THORCH_RGB_EFFECT_SPEED")) {
+                        const int speed = qBound(1, v.toInt(), 10);
+                        if (m_rgbEffectSpeed != speed) {
+                            m_rgbEffectSpeed = speed;
+                            changed = true;
+                        }
                     } else if (!holdClickHaptics && k == QLatin1String("THORCH_HAPTICS_CLICKS")) {
                         const bool enabled = parseBoolToken(v, true);
                         if (m_clickHapticsEnabled != enabled) {
@@ -1343,6 +1370,10 @@ void ControlBackend::pollSlowStatus(bool includeExternalQueries)
                 const QString nextRgbHex = QColor(m_rgbStaticR, m_rgbStaticG, m_rgbStaticB).name().toUpper();
                 if (m_rgbStaticHex != nextRgbHex) {
                     m_rgbStaticHex = nextRgbHex;
+                    changed = true;
+                }
+                if (m_rgbGradient != nextGradient) {
+                    m_rgbGradient = nextGradient;
                     changed = true;
                 }
             }
@@ -2394,7 +2425,8 @@ void ControlBackend::setFanSensorMode(const QString &mode)
                           norm});
 }
 
-void ControlBackend::setRgbState(const QString &mode, int brightness, const QString &hexColor)
+void ControlBackend::setRgbState(const QString &mode, int brightness, const QString &hexColor,
+                                 const QString &gradientHex, const QString &effect, int effectSpeed)
 {
     const QString normMode = (mode == QLatin1String("battery")
                               || mode == QLatin1String("static")
@@ -2414,6 +2446,12 @@ void ControlBackend::setRgbState(const QString &mode, int brightness, const QStr
     m_rgbStaticG = col.green();
     m_rgbStaticB = col.blue();
     m_rgbStaticHex = col.name().toUpper();
+    const QColor gradient(gradientHex);
+    if (gradient.isValid()) {
+        m_rgbGradient = gradient;
+    }
+    m_rgbEffect = normalizeRgbEffect(effect);
+    m_rgbEffectSpeed = qBound(1, effectSpeed, 10);
     m_hwConfigUserMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT controlsChanged();
     runCommandAndRefresh(QStringLiteral("pkexec"),
@@ -2424,7 +2462,12 @@ void ControlBackend::setRgbState(const QString &mode, int brightness, const QStr
                           QString::number(normBright),
                           QString::number(m_rgbStaticR),
                           QString::number(m_rgbStaticG),
-                          QString::number(m_rgbStaticB)});
+                          QString::number(m_rgbStaticB),
+                          QString::number(m_rgbGradient.red()),
+                          QString::number(m_rgbGradient.green()),
+                          QString::number(m_rgbGradient.blue()),
+                          m_rgbEffect,
+                          QString::number(m_rgbEffectSpeed)});
 }
 
 void ControlBackend::suspendSystem()

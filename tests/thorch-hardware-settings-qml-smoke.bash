@@ -84,6 +84,44 @@ grep -Fq 'set haptics-state ' "${kcm_qml}" ||
 ! grep -R -q 'quicksetting\.scheduler' "${root}/packages" ||
   fail "scheduler control still ships as a Plasma quick setting"
 
+cat > "${tmp}/lighting.qml" <<EOF
+import QtQuick
+
+Loader {
+    source: "file://${kcm_qml}"
+    onLoaded: saveTimer.start()
+
+    Timer {
+        id: saveTimer
+
+        interval: 500
+        onTriggered: {
+            item.pendingRgbMode = "effect";
+            item.pendingRgbBrightness = 64;
+            item.pendingRgbStaticR = 1;
+            item.pendingRgbStaticG = 2;
+            item.pendingRgbStaticB = 3;
+            item.pendingRgbGradientR2 = 4;
+            item.pendingRgbGradientG2 = 5;
+            item.pendingRgbGradientB2 = 6;
+            item.pendingRgbEffect = "wave";
+            item.pendingRgbEffectSpeed = 7;
+            if (item.lightingDirty)
+                item.saveLighting();
+        }
+    }
+}
+EOF
+
+QT_QPA_PLATFORM=offscreen \
+PATH="${tmp}/bin:${PATH}" \
+THORCH_TEST_LOG="${log}" \
+  timeout 5 "${runner}" "${tmp}/lighting.qml" > /dev/null 2>> "${stderr_log}" || true
+grep -qx 'set rgb-state effect 64 1 2 3 4 5 6 wave 7' "${log}" || {
+  cat "${stderr_log}" >&2
+  fail "hardware settings UI did not save the complete lighting state"
+}
+
 if grep -E -n '(Error|ReferenceError|TypeError|is not installed|Cannot assign)' "${stderr_log}" >/dev/null 2>&1; then
   cat "${stderr_log}" >&2
   fail "hardware settings UI reported QML errors"

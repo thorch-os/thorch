@@ -296,6 +296,32 @@ run_ctl set rgb-gradient 10 20 30 200 100 50
 run_ctl set rgb-effect rainbow 08
 grep -qx 'THORCH_RGB_EFFECT_SPEED=8' "${tmp}/hardware.conf" || fail "rgb-effect did not canonicalize leading-zero speed"
 
+# The long rgb-state form saves every lighting value in one call
+: > "${log}"
+run_ctl set rgb-state gradient 64 1 2 3 4 5 6 spiral 07
+for expected in MODE=gradient BRIGHTNESS=64 STATIC_R=1 STATIC_G=2 STATIC_B=3 \
+  GRADIENT_R2=4 GRADIENT_G2=5 GRADIENT_B2=6 EFFECT=spiral EFFECT_SPEED=7; do
+  grep -qx "THORCH_RGB_${expected}" "${tmp}/hardware.conf" || fail "long rgb-state did not persist ${expected}"
+done
+grep -qx 'rgb gradient 1 2 3 4 5 6' "${log}" || fail "long rgb-state did not apply the gradient"
+
+# The short form keeps the saved gradient and effect
+run_ctl set rgb-state effect 64 1 2 3
+grep -qx 'THORCH_RGB_GRADIENT_R2=4' "${tmp}/hardware.conf" || fail "short rgb-state changed the gradient"
+grep -qx 'rgb effect spiral 7' "${log}" || fail "short rgb-state did not keep the saved effect"
+
+cp "${tmp}/hardware.conf" "${tmp}/before-invalid.conf"
+for invalid in "256 5 6 spiral 7" "4 5 6 strobe 7" "4 5 6 spiral 11" "4 5 6 spiral" "4 5 6"; do
+  read -r -a invalid_args <<< "${invalid}"
+  if run_ctl set rgb-state effect 64 1 2 3 "${invalid_args[@]}" >/dev/null 2>&1; then
+    fail "invalid rgb-state (${invalid}) unexpectedly succeeded"
+  fi
+done
+cmp -s "${tmp}/before-invalid.conf" "${tmp}/hardware.conf" || fail "invalid rgb-state modified the config"
+
+run_ctl set rgb-gradient 10 20 30 200 100 50
+run_ctl set rgb-effect rainbow 8
+
 rgb_status="$(run_ctl status)"
 grep -q '^rgb_mode: effect$' <<< "${rgb_status}" || fail "status did not report effect rgb_mode"
 grep -q '^rgb_gradient_to: 200 100 50$' <<< "${rgb_status}" || fail "status did not report rgb_gradient_to"
