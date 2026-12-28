@@ -42,6 +42,8 @@ grep -qx '# CONFIG_DEBUG_INFO_REDUCED is not set' "${fragment}" ||
   fail "kernel fragment leaves reduced debug info enabled"
 grep -qx '# CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE is not set' "${fragment}" ||
   fail "kernel fragment leaves the performance governor as the default"
+grep -qx 'CONFIG_EROFS_FS=m' "${fragment}" ||
+  fail "kernel fragment does not enable CONFIG_EROFS_FS=m"
 grep -qx 'CONFIG_HID_STEAM=m' "${fragment}" ||
   fail "kernel fragment does not enable CONFIG_HID_STEAM=m"
 grep -qx 'CONFIG_STEAM_FF=y' "${fragment}" ||
